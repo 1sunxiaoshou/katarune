@@ -99,7 +99,7 @@ function Invoke-Gui([string]$file, [string]$mode, [string]$selection) {
         } else {
             Assert-Test (@($events | Where-Object event -eq 'log-update').Count -gt 0) 'Actual uninstall details were not displayed'
         }
-        Assert-Test (-not ($events | Where-Object { $_.caption -or -not $_.rounded -or $_.multiline })) 'Window style, region or single-line input validation failed'
+        Assert-Test (-not ($events | Where-Object { -not $_.customFrame -or -not $_.roundingConfigured -or $_.multiline })) 'Window frame, corner configuration or single-line input validation failed'
         $repaints = @($events | Where-Object { $_.event -eq 'paint' -and $_.page -in @(1, 2, 4, 5) })
         Assert-Test ($repaints.Count -gt 0) 'GUI transition painting was not observed'
         Assert-Test (-not ($repaints | Where-Object { $_.x -lt 530 -or $_.y -lt 343 -or ($_.x + $_.width) -gt 904 -or ($_.y + $_.height) -gt 534 })) 'GUI transition or progress repainted outside the right content area'

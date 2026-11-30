@@ -12,6 +12,6 @@ $source = Join-Path $root 'resources/installer/skin.cpp'
 $exports = Join-Path $root 'resources/installer/skin.def'
 # One shell compiles only repository source. Static CRT keeps the installer standalone.
 $testFlag = if ($TestUI) { '/DKATARUNE_SKIN_TEST' } else { '' }
-$command = "`"$environment`" -no_logo -arch=x86 -host_arch=x64 && cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /DUNICODE /D_UNICODE $testFlag /LD `"$source`" /Fo`"$output/skin.obj`" /link /DEF:`"$exports`" /OUT:`"$output/KataruneSkin.dll`" /IMPLIB:`"$output/skin.lib`" user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib comctl32.lib"
+$command = "`"$environment`" -no_logo -arch=x86 -host_arch=x64 && cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /DUNICODE /D_UNICODE $testFlag /LD `"$source`" /Fo`"$output/skin.obj`" /link /DEF:`"$exports`" /OUT:`"$output/KataruneSkin.dll`" /IMPLIB:`"$output/skin.lib`" user32.lib gdi32.lib gdiplus.lib shell32.lib ole32.lib comctl32.lib dwmapi.lib"
 & $env:ComSpec /d /s /c $command
 if ($LASTEXITCODE -ne 0) { throw 'NSIS visual extension compilation failed.' }

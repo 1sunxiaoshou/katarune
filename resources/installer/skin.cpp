@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
@@ -31,6 +32,7 @@ int progressBase = 0, progressSpan = 10;
 constexpr UINT ProgressPhaseMessage = WM_APP + 41;
 struct PhaseUpdate { int base, span; const wchar_t* text; };
 bool checked = true, busy = false, closeRequested = false;
+bool useDwmCorners = false;
 float scale = 1;
 HICON folderIcon;
 HDC backdropDC;
@@ -54,11 +56,23 @@ void trace(const char* event, const RECT* rect = nullptr) {
     if (_wfopen_s(&file, testTrace, L"a") != 0 || !file) return;
     HRGN region = CreateRectRgn(0, 0, 0, 0);
     int regionType = GetWindowRgn(window, region);
-    bool roundedWindow = !PtInRegion(region, 0, 0) && PtInRegion(region, px(400), px(300));
+    bool roundingConfigured = !PtInRegion(region, 0, 0) && PtInRegion(region, px(400), px(300));
     DeleteObject(region);
-    fprintf(file, "{\"event\":\"%s\",\"page\":%d,\"percent\":%d,\"phase\":%d,\"caption\":%s,\"rounded\":%s,\"multiline\":%s,\"regionType\":%d,\"minimized\":%s,\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld}\n",
-        event, page, percent, progressBase, (GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) ? "true" : "false",
-        roundedWindow ? "true" : "false", pathEdit && (GetWindowLongPtrW(pathEdit, GWL_STYLE) & ES_MULTILINE) ? "true" : "false",
+    if (useDwmCorners) {
+        DWM_WINDOW_CORNER_PREFERENCE preference = DWMWCP_DEFAULT;
+        roundingConfigured = regionType == ERROR && SUCCEEDED(DwmGetWindowAttribute(
+            window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference))) && preference == DWMWCP_ROUND;
+    }
+    RECT outer{}, client{};
+    POINT clientOrigin{};
+    const bool customFrame = (GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION
+        && GetWindowRect(window, &outer) && GetClientRect(window, &client)
+        && ClientToScreen(window, &clientOrigin)
+        && clientOrigin.x == outer.left && clientOrigin.y == outer.top
+        && client.right == outer.right - outer.left && client.bottom == outer.bottom - outer.top;
+    fprintf(file, "{\"event\":\"%s\",\"page\":%d,\"percent\":%d,\"phase\":%d,\"customFrame\":%s,\"roundingConfigured\":%s,\"multiline\":%s,\"regionType\":%d,\"minimized\":%s,\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld}\n",
+        event, page, percent, progressBase, customFrame ? "true" : "false",
+        roundingConfigured ? "true" : "false", pathEdit && (GetWindowLongPtrW(pathEdit, GWL_STYLE) & ES_MULTILINE) ? "true" : "false",
         regionType, IsIconic(window) ? "true" : "false",
         rect ? std::lround(rect->left / scale) : 0, rect ? std::lround(rect->top / scale) : 0,
         rect ? std::lround(rect->right / scale) - std::lround(rect->left / scale) : 0,
@@ -177,7 +191,16 @@ void content(Graphics& g) {
     } else if (page == 2 || page == 5) {
         text(g, page == 2 ? L"安装完成" : L"卸载完成", 532, 385, 366, 50, 27, Color(255, 65, 60, 54), true);
     } else if (page == 3) {
-        text(g, L"卸载Katarune", 532, 374, 366, 30, 27);
+        FontFamily family(L"Microsoft YaHei UI");
+        GraphicsPath heading;
+        heading.AddString(L"卸载 Katarune", -1, &family, FontStyleRegular, 27, PointF(0, 0), nullptr);
+        RectF bounds;
+        heading.GetBounds(&bounds);
+        Matrix align;
+        align.Translate(ChoiceBounds.x - bounds.X, 374 + (30 - bounds.Height) / 2 - bounds.Y);
+        heading.Transform(&align);
+        SolidBrush ink(Color(255, 65, 60, 54));
+        g.FillPath(&ink, &heading);
     }
 }
 void paint(HDC dc, POINT origin = {0, 0}) {
@@ -265,9 +288,11 @@ void layout(float requestedScale, const RECT* anchor = nullptr) {
     SetWindowPos(window, nullptr, bounds.left, bounds.top, w, h,
         SWP_NOZORDER | SWP_NOACTIVATE | (resize ? SWP_FRAMECHANGED : 0));
     if (!resize) return;
-    // A real window region also works on Windows 10, independent of DWM heuristics.
-    if (auto region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(24), px(24))) {
-        if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+    // A window region prevents DWM rounding. Use it when the preference is unavailable.
+    if (!useDwmCorners) {
+        if (auto region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(24), px(24))) {
+            if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+        }
     }
     cacheBackdrop();
     positionControl(pathEdit, PathBounds);
@@ -312,12 +337,13 @@ void drawControl(DRAWITEMSTRUCT* item) {
         text(g, label, 0, 0, w, h, 20, Color(255, 255, 253, 248),
             true, L"Microsoft YaHei UI", FontStyleBold);
     } else if (item->CtlID == ChoiceId) {
+        const bool selected = SendMessageW(item->hwndItem, BM_GETCHECK, 0, 0) == BST_CHECKED;
         auto shape = rounded(0, (h - 15) / 2, 15, 15, 3);
-        SolidBrush gold(checked ? Color(255, 143, 127, 95) : Color(255, 255, 253, 248));
+        SolidBrush gold(selected ? Color(255, 143, 127, 95) : Color(255, 255, 253, 248));
         g.FillPath(&gold, shape.get());
         Pen edge(Color(255, 143, 127, 95));
         g.DrawPath(&edge, shape.get());
-        if (checked) {
+        if (selected) {
             Pen mark(Color(255, 255, 253, 248), 1.6f);
             g.DrawLine(&mark, 3.f, h / 2, 6.f, h / 2 + 3);
             g.DrawLine(&mark, 6.f, h / 2 + 3, 12.f, h / 2 - 4);
@@ -359,22 +385,6 @@ LRESULT CALLBACK captionButtonProcedure(HWND hwnd, UINT message, WPARAM wp, LPAR
     } else if (message == WM_NCDESTROY) {
         RemovePropW(hwnd, L"KataruneHovered");
         RemoveWindowSubclass(hwnd, captionButtonProcedure, id);
-    }
-    return DefSubclassProc(hwnd, message, wp, lp);
-}
-LRESULT CALLBACK choiceProcedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
-    if (message == WM_ERASEBKGND) return 1;
-    if (message == WM_PAINT) {
-        PAINTSTRUCT ps;
-        auto dc = BeginPaint(hwnd, &ps);
-        DRAWITEMSTRUCT item{};
-        item.hDC = dc;
-        item.hwndItem = hwnd;
-        item.CtlID = ChoiceId;
-        GetClientRect(hwnd, &item.rcItem);
-        drawControl(&item);
-        EndPaint(hwnd, &ps);
-        return 0;
     }
     return DefSubclassProc(hwnd, message, wp, lp);
 }
@@ -428,10 +438,7 @@ void showPage(int mode, const wchar_t* path) {
         checked = false;
         choice = control(L"BUTTON", L"删除全部本地数据", BS_AUTOCHECKBOX, ChoiceId, ChoiceBounds);
     }
-    if (choice) {
-        SetWindowSubclass(choice, choiceProcedure, 1, 0);
-        SendMessageW(choice, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
-    }
+    if (choice) SendMessageW(choice, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
     const wchar_t* caption = page == 0 ? L"立即安装" : page == 1 ? L"正在安装" :
         page == 2 ? L"启动Katarune" : page == 3 ? L"卸载" : page == 4 ? L"正在卸载" : L"完成";
     if (!busy) action = control(L"BUTTON", caption, BS_OWNERDRAW, ActionId, ActionBounds);
@@ -490,12 +497,29 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_DRAWITEM: drawControl(reinterpret_cast<DRAWITEMSTRUCT*>(lp)); return TRUE;
+    case WM_NOTIFY: {
+        const auto* notification = reinterpret_cast<const NMHDR*>(lp);
+        if (!choice || !notification || notification->hwndFrom != choice || notification->code != NM_CUSTOMDRAW) break;
+        // The checkbox can redraw synchronously on input as well as during WM_PAINT.
+        const auto& request = *reinterpret_cast<const NMCUSTOMDRAW*>(lp);
+        if (request.dwDrawStage != CDDS_PREERASE && request.dwDrawStage != CDDS_PREPAINT)
+            return CDRF_DODEFAULT;
+        DRAWITEMSTRUCT item{};
+        item.CtlID = ChoiceId;
+        item.hwndItem = choice;
+        item.hDC = request.hdc;
+        GetClientRect(choice, &item.rcItem);
+        drawControl(&item);
+        return CDRF_SKIPDEFAULT;
+    }
     case WM_CTLCOLOREDIT: {
         SetTextColor(reinterpret_cast<HDC>(wp), RGB(65, 60, 54));
         SetBkColor(reinterpret_cast<HDC>(wp), RGB(255, 253, 250));
         static HBRUSH paper = CreateSolidBrush(RGB(255, 253, 250));
         return reinterpret_cast<LRESULT>(paper);
     }
+    // Keep the caption style for system animations while drawing the entire frame ourselves.
+    case WM_NCCALCSIZE: return 0;
     case WM_NCHITTEST: {
         POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd, &point);
@@ -602,7 +626,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             case ChoiceId:
                 checked = SendMessageW(choice, BM_GETCHECK, 0, 0) == BST_CHECKED;
                 if (page == 3) SetWindowTextW(action, checked ? L"删除数据并卸载" : L"卸载");
-                InvalidateRect(choice, nullptr, TRUE);
+                InvalidateRect(choice, nullptr, FALSE);
                 return 0;
             case BrowseId: {
                 IFileOpenDialog* picker = nullptr;
@@ -677,9 +701,16 @@ __declspec(dllexport) void __cdecl Attach(HWND parent, const wchar_t* assets, co
     GdiplusStartup(&gdiplus, &input, nullptr);
     background = std::make_unique<Image>((std::wstring(assets) + L"\\background.png").c_str());
     logo = std::make_unique<Image>((std::wstring(assets) + L"\\logo.png").c_str());
-    SetWindowLongPtrW(window, GWL_STYLE, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN);
+    SetWindowLongPtrW(window, GWL_STYLE, WS_POPUP | WS_CAPTION | WS_MINIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN);
     SetWindowLongPtrW(window, GWL_EXSTYLE, WS_EX_APPWINDOW);
     previous = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(procedure)));
+    const DWM_WINDOW_CORNER_PREFERENCE preference = DWMWCP_ROUND;
+    useDwmCorners = SUCCEEDED(DwmSetWindowAttribute(
+        window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference)));
+    if (useDwmCorners) {
+        const COLORREF border = DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
+    }
     layout(windowDpiScale());
     closeButton = control(L"BUTTON", L"关闭", BS_OWNERDRAW, CloseId, CloseBounds);
     minimizeButton = control(L"BUTTON", L"最小化", BS_OWNERDRAW, MinimizeId, MinimizeBounds);

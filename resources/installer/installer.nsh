@@ -18,6 +18,7 @@ Var KataruneDialog
 !ifndef BUILD_UNINSTALLER
   Var KataruneChoice
   Var KataruneTarget
+  Var KataruneNativeDirectory
 !else
   Var KataruneDeleteAll
 !endif
@@ -62,7 +63,12 @@ FunctionEnd
 !macroend
 
 !macro customWelcomePage
-  Page custom KataruneOptions KataruneOptionsLeave
+  ; Use the native page lifecycle while the skin owns the visible directory UI.
+  PageEx directory
+    DirVar $KataruneNativeDirectory
+    DirVerify leave
+    PageCallbacks KataruneOptionsPre KataruneOptions KataruneOptionsLeave
+  PageExEnd
 !macroend
 !macro customPageAfterChangeDir
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW KataruneProgress
@@ -71,7 +77,7 @@ FunctionEnd
   Page custom KataruneFinished KataruneLaunch
 !macroend
 !macro customUnWelcomePage
-  UninstPage custom un.KataruneOptions un.KataruneOptionsLeave
+  UninstPage uninstConfirm "" un.KataruneOptions un.KataruneOptionsLeave
 !macroend
 !macro customUninstallPage
   UninstPage custom un.KataruneFinished
@@ -85,9 +91,17 @@ FunctionEnd
   System::Call '$PLUGINSDIR\KataruneSkin.dll::Page(i ${MODE}, w "$INSTDIR") v c'
   nsDialogs::Show
 !macroend
+!macro KataruneNativePage MODE
+  FindWindow $KataruneDialog "#32770" "" $HWNDPARENT
+  System::Call '$PLUGINSDIR\KataruneSkin.dll::HideNativePage(p $KataruneDialog) v c'
+  System::Call '$PLUGINSDIR\KataruneSkin.dll::Page(i ${MODE}, w "$INSTDIR") v c'
+!macroend
 !ifndef BUILD_UNINSTALLER
+Function KataruneOptionsPre
+  StrCpy $KataruneNativeDirectory $INSTDIR
+FunctionEnd
 Function KataruneOptions
-  !insertmacro KatarunePage 0
+  !insertmacro KataruneNativePage 0
 FunctionEnd
 Function KataruneOptionsLeave
   System::Call '$PLUGINSDIR\KataruneSkin.dll::ReadPath(w .r0, i ${NSIS_MAX_STRLEN}) v c'
@@ -109,9 +123,7 @@ Function KataruneValidateTarget
 FunctionEnd
 Function KataruneProgress
   StrCpy $INSTDIR $KataruneTarget
-  FindWindow $KataruneDialog "#32770" "" $HWNDPARENT
-  System::Call '$PLUGINSDIR\KataruneSkin.dll::HideNativePage(p $KataruneDialog) v c'
-  System::Call '$PLUGINSDIR\KataruneSkin.dll::Page(i 1, w "$INSTDIR") v c'
+  !insertmacro KataruneNativePage 1
 FunctionEnd
 Function KataruneFinished
   !insertmacro KatarunePage 2
@@ -124,7 +136,7 @@ Function KataruneLaunch
 FunctionEnd
 !else
 Function un.KataruneOptions
-  !insertmacro KatarunePage 3
+  !insertmacro KataruneNativePage 3
 FunctionEnd
 Function un.KataruneOptionsLeave
   System::Call '$PLUGINSDIR\KataruneSkin.dll::ReadChoice() i .r0 c'
@@ -135,9 +147,7 @@ Function un.KataruneOptionsLeave
   Call un.KataruneProgress
 FunctionEnd
 Function un.KataruneProgress
-  FindWindow $KataruneDialog "#32770" "" $HWNDPARENT
-  System::Call '$PLUGINSDIR\KataruneSkin.dll::HideNativePage(p $KataruneDialog) v c'
-  System::Call '$PLUGINSDIR\KataruneSkin.dll::Page(i 4, w "$INSTDIR") v c'
+  !insertmacro KataruneNativePage 4
 FunctionEnd
 Function un.KataruneFinished
   !insertmacro KatarunePage 5
