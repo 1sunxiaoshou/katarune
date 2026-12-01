@@ -16,11 +16,11 @@ namespace Katarune.Avatar
         private int _underruns, _maxRead;
         private long _consumed, _received;
         private bool _ended, _disposed, _buffering = true, _recovering;
-        public AvatarPcmBuffer(int sampleRate)
+        public AvatarPcmBuffer(int sampleRate, bool prebuffered = false)
         {
             _sampleRate = sampleRate;
             _samples = new float[sampleRate * 12];
-            _prebuffer = sampleRate * 5 / 4;
+            _prebuffer = prebuffered ? 1 : sampleRate * 5 / 4;
             _rebuffer = sampleRate * 3 / 2;
         }
         // Repeated starvation needs a larger safety margin, bounded to avoid an
@@ -78,7 +78,7 @@ namespace Katarune.Avatar
 
     public sealed class AvatarPcmStream : IDisposable
     {
-        [Serializable] private sealed class Header { public int sampleRate; public int channels; public string encoding; public AvatarSpeechSegment[] segments; }
+        [Serializable] private sealed class Header { public int sampleRate; public int channels; public string encoding; public bool prebuffered; public AvatarSpeechSegment[] segments; }
         private readonly NamedPipeClientStream _pipe;
         private volatile bool _disposed;
         public volatile AvatarPcmBuffer Buffer;
@@ -122,7 +122,7 @@ namespace Katarune.Avatar
                         if (header.encoding != "pcm-s16le" || header.channels != 1 || header.sampleRate < 8000 || header.sampleRate > 48000)
                             throw new InvalidDataException("Unsupported PCM format.");
                         SampleRate = header.sampleRate;
-                        Buffer = new AvatarPcmBuffer(SampleRate);
+                        Buffer = new AvatarPcmBuffer(SampleRate, header.prebuffered);
                     }
                     else if (Buffer == null) throw new InvalidDataException("Missing PCM format.");
                     else if (kind == 2) Buffer.Write(payload);

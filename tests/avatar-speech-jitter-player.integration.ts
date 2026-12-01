@@ -4,13 +4,17 @@ import { createServer, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
-import { createAvatarSpeechStream } from "../src/main/avatar/avatarSpeechStream";
+import { createAvatarSpeechStream, dialogueStartupPacketCount } from "../src/main/avatar/avatarSpeechStream";
 import { alignOriginalSubtitles } from "../src/main/speech/subtitleAlignment";
 import type { SpeechSegment } from "../src/shared/speechTiming";
 
 // Replay captured provider arrival times against the actual Unity AudioSource.
 // Only local, fixed test speech is used; no provider call or credential is needed here.
-const fixtureRoot = resolve(process.argv[2] ?? ".test-dist/fish-streaming-live");
+const args = process.argv.slice(2);
+const fixtureRoot = resolve(args.find(arg => !arg.startsWith("--")) ?? ".test-dist/fish-streaming-live");
+const filePlayback = args.includes("--file");
+const shortStream = args.includes("--short-stream");
+assert.ok(!filePlayback || !shortStream, "--short-stream requires streaming playback");
 const output = resolve(".test-dist/speech-jitter-player", String(Date.now()));
 await mkdir(output, { recursive: true });
 const executable = resolve("unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
@@ -44,7 +48,7 @@ const server = createServer(connection => {
     }
   });
 });
-const transfer = await createAvatarSpeechStream(lifetime.signal);
+const transfer = await createAvatarSpeechStream(lifetime.signal, dialogueStartupPacketCount);
 const timeout = setTimeout(() => { lifetime.abort(); child?.kill(); socket?.destroy(); }, 90_000);
 try {
   await new Promise<void>(done => server.listen(`\\\\.\\pipe\\${pipe}`, done));
@@ -55,14 +59,21 @@ try {
   await wait(m => m.type === "ready");
   const wav = await readFile(join(fixtureRoot, "speech.wav"));
   assert.equal(wav.toString("ascii", 36, 40), "data");
-  const pcm = wav.subarray(44), sampleRate = wav.readUInt32LE(24);
+  let pcm = wav.subarray(44);
+  const sampleRate = wav.readUInt32LE(24);
   const fixture = JSON.parse(await readFile(join(fixtureRoot, "events.json"), "utf8")) as {
     text: string; events: { type: string; elapsedMs: number; bytes?: number; segments?: SpeechSegment[] }[];
   };
+  if (shortStream) {
+    const packets = fixture.events.filter(event => event.type === "audio" && event.bytes).slice(0, 2);
+    assert.equal(packets.length, 2, "short-stream fixture requires at least two audio packets");
+    const audioBytes = packets.reduce((total, packet) => total + packet.bytes!, 0);
+    pcm = pcm.subarray(0, audioBytes);
+    fixture.events = [...packets, { type: "end", elapsedMs: packets[1]!.elapsedMs + 350 }];
+  }
   const runId = randomUUID();
   for (const event of [{ type: "text-start", id: "speech" }, { type: "text-delta", id: "speech", delta: fixture.text },
     { type: "text-end", id: "speech" }, { type: "finish" }]) send({ type: "event", runId, speechEnabled: true, event });
-  const filePlayback = process.argv.includes("--file");
   send({ type: "dialogue-audio", runId, dialogueId: "speech", streaming: !filePlayback,
     value: filePlayback ? join(fixtureRoot, "speech.wav") : transfer.name, text: fixture.text,
     segments: filePlayback ? alignOriginalSubtitles(fixture.text, fixture.events.filter(event => event.type === "alignment").at(-1)?.segments) ?? [] : [] });
@@ -70,9 +81,13 @@ try {
   const begin = performance.now(); let offset = 0;
   const firstAudio = fixture.events.find(event => event.type === "audio")!.elapsedMs;
   let discardedAlignments = 0;
+  let receivedPackets = 0;
+  let fourthPacketAt: number | undefined;
+  let streamEndedAt: number | undefined;
   for (const event of filePlayback ? [] : fixture.events.filter(event => ["audio", "alignment", "end"].includes(event.type))) {
     await delay(event.elapsedMs - firstAudio - (performance.now() - begin));
     if (event.type === "audio") {
+      if (event.bytes && ++receivedPackets === 4) fourthPacketAt = performance.now();
       await transfer.write({ type: "audio", audio: pcm.subarray(offset, offset + event.bytes!) });
       offset += event.bytes!;
     } else if (event.type === "alignment") {
@@ -85,11 +100,19 @@ try {
         discardedAlignments++;
         await transfer.write({ type: "alignment", segments: [] });
       }
+      streamEndedAt = performance.now();
       await transfer.write({ type: "end" });
     }
   }
   if (!filePlayback) assert.equal(offset, pcm.length);
   const started = await wait(m => m.type === "speech" && m.status === "started");
+  if (!filePlayback) {
+    assert.ok(streamEndedAt !== undefined);
+    assert.ok(started.receivedAt >= (fourthPacketAt ?? streamEndedAt), "Player started before the fourth provider packet or end of stream");
+    if (fourthPacketAt !== undefined && streamEndedAt - fourthPacketAt >= 500) {
+      assert.ok(started.receivedAt < streamEndedAt, "Player waited for the full stream despite buffering four provider packets");
+    }
+  }
   const completed = await wait(m => m.id === started.id && m.status === "completed");
   await delay(200);
   await new Promise<void>(done => { child!.once("exit", () => done()); child!.kill(); });
@@ -124,13 +147,13 @@ try {
     clockFreezesMs: freezes.filter(ms => ms >= 40), discardedAlignments, subtitleChanges, subtitleRegressions,
     subtitleBlanks, finalPageClearedAtEnd, subtitlesCleared };
   await writeFile(join(output, "summary.json"), JSON.stringify(summary, null, 2));
-  if (process.argv.includes("--expect-subtitles")) {
+  if (args.includes("--expect-subtitles")) {
     assert.ok(subtitleChanges > 1, "fixture must exercise subtitle page transitions");
     assert.equal(subtitleRegressions, 0, "subtitle pages must not rewind during playback");
     assert.notEqual(finalPageClearedAtEnd, false, "the final subtitle must clear at its segment end");
     assert.ok(subtitlesCleared, "playback completion must clear subtitles");
   }
-  if (process.argv.includes("--expect-continuous")) {
+  if (args.includes("--expect-continuous")) {
     assert.deepEqual(summary.clockFreezesMs, [], "provider trace must play continuously");
     const log = await readFile(join(output, "player.log"), "utf8");
     if (!filePlayback) assert.match(log, /KATARUNE_PCM_PLAYBACK status=completed .* underruns=0 /);

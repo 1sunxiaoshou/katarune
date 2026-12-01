@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { UIMessageChunk } from "ai";
 import type { SpeechService } from "../speech/ttsService";
 import { extractSpokenText } from "../speech/spokenText";
-import { createAvatarSpeechStream } from "./avatarSpeechStream";
+import { createAvatarSpeechStream, dialogueStartupPacketCount } from "./avatarSpeechStream";
 
 export class AvatarDialogueSpeech {
   get isIdle() { return this.stopped || (!this.generating && this.occupied.size === 0 && this.queue.length === 0 && this.blocks.size === 0); }
@@ -84,7 +84,7 @@ export class AvatarDialogueSpeech {
         const result = await this.service.generate(this.characterId, block.text, signal, true, async (event, speechContext) => {
           if (event.type === "format") {
             diagnostic("debug", "tts.first-audio", { ...context, durationMs: performance.now() - started });
-            const transfer = await createAvatarSpeechStream(signal);
+            const transfer = await createAvatarSpeechStream(signal, dialogueStartupPacketCount);
             streamed = true;
             this.transfers.set(block.id, transfer);
             this.send({ type: "dialogue-audio", runId: this.runId, dialogueId: block.id,
