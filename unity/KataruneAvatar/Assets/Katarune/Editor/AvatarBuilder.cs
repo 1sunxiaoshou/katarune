@@ -34,8 +34,15 @@ namespace Katarune.Avatar.Editor
 
         private static void BuildWindowsPlayer()
         {
-            if (Resources.Load<GameObject>("Immersive/IslandCoast") == null)
-                throw new InvalidOperationException("异世界海岸成品资源缺失。请先运行 AvatarIslandBaker.Bake；构建不会自动生成美术资源。");
+            var backgrounds = AvatarBackgroundCatalog.Entries;
+            if (backgrounds.Select(entry => entry.key).Distinct().Count() != backgrounds.Length)
+                throw new InvalidOperationException("内置背景目录包含重复的 key。");
+            AvatarBackgroundCatalog.Find(AvatarImmersiveBackdrop.DefaultBackgroundId);
+            foreach (var entry in backgrounds)
+            {
+                if (Resources.Load<UnityEngine.Object>(entry.Path) is not (Texture2D or Material or GameObject))
+                    throw new InvalidOperationException($"内置背景资源无法加载：{entry.displayName}");
+            }
             AvatarDefaultIdleBaker.Bake();
             var outputOverride = Environment.GetEnvironmentVariable("KATARUNE_AVATAR_BUILD_OUTPUT");
             var outputPath = string.IsNullOrEmpty(outputOverride) ? Path.GetFullPath(Path.Combine(

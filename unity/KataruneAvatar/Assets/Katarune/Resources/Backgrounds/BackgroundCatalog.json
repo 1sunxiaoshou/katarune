@@ -1,0 +1,14 @@
+{
+  "entries": [
+    {
+      "key": "film",
+      "displayName": "动态胶片",
+      "content": "Film/Film"
+    },
+    {
+      "key": "cloud-observatory",
+      "displayName": "背景1",
+      "content": "Bedroom/背景1"
+    }
+  ]
+}

@@ -9,12 +9,12 @@ namespace Katarune.Avatar.Editor
     {
         private void OnPreprocessTexture()
         {
-            if (!assetPath.StartsWith("Assets/Katarune/Resources/Immersive/", StringComparison.Ordinal)) return;
+            if (!assetPath.StartsWith("Assets/Katarune/Resources/Backgrounds/", StringComparison.Ordinal)) return;
             var importer = (TextureImporter)assetImporter;
             importer.npotScale = TextureImporterNPOTScale.None;
             importer.maxTextureSize = 4096;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
-            importer.wrapMode = assetPath.EndsWith("/CloudObservatory.png", StringComparison.Ordinal)
+            importer.wrapMode = assetPath.EndsWith("/背景1.png", StringComparison.Ordinal)
                 ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
             importer.filterMode = FilterMode.Bilinear;
             importer.mipmapEnabled = true;
@@ -29,8 +29,6 @@ namespace Katarune.Avatar.Editor
             if (!Application.isBatchMode) throw new InvalidOperationException("Run the background capture in a batch Editor.");
             var output = Path.GetFullPath(Path.Combine(Application.dataPath,"../../..",".test-dist/immersive-reference"));
             Directory.CreateDirectory(output);
-            foreach (var path in new[] { "Typography", "Film", "Frames", "CloudObservatory" })
-                AssetDatabase.ImportAsset($"Assets/Katarune/Resources/Immersive/{path}.png", ImportAssetOptions.ForceUpdate);
             var root = new GameObject("Immersive background capture camera");
             var camera = root.AddComponent<Camera>();
             try
@@ -49,16 +47,6 @@ namespace Katarune.Avatar.Editor
                 backdrop.SetBackground("cloud-observatory");
                 SaveFrame(camera,1920,1080,Path.Combine(output,"cloud-observatory-landscape.png"));
                 SaveFrame(camera,1080,1920,Path.Combine(output,"cloud-observatory-portrait.png"));
-                backdrop.SetBackground("island-coast");
-                camera.fieldOfView = 28;
-                camera.transform.position = new Vector3(0,1.15f,4.1f);
-                camera.transform.LookAt(new Vector3(0,.86f,0));
-                SaveFrame(camera,1920,1080,Path.Combine(output,"island-coast-fullbody.png"));
-                SaveFrame(camera,1080,1920,Path.Combine(output,"island-coast-portrait.png"));
-                camera.fieldOfView = 26;
-                camera.transform.position = new Vector3(0,1.4f,2.25f);
-                camera.transform.LookAt(new Vector3(0,1.3f,0));
-                SaveFrame(camera,1920,1080,Path.Combine(output,"island-coast-dialogue.png"));
             }
             finally
             {
@@ -66,7 +54,7 @@ namespace Katarune.Avatar.Editor
             }
         }
 
-        private static void SaveFrame(Camera camera, int width, int height, string path)
+        internal static void SaveFrame(Camera camera, int width, int height, string path)
         {
             var target = new RenderTexture(width,height,24,RenderTextureFormat.ARGB32);
             var pixels = new Texture2D(width,height,TextureFormat.RGB24,false);

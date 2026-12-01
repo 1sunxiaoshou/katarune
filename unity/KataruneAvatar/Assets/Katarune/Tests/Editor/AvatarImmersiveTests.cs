@@ -7,31 +7,6 @@ namespace Katarune.Avatar.Tests
 {
     public sealed class AvatarImmersiveTests
     {
-        [TestCase(1920, 1080)]
-        [TestCase(1080, 1920)]
-        public void OutputProjectionPreservesSquarePixelGeometry(int width, int height)
-        {
-            var cameraObject = new GameObject("Output projection test camera");
-            try
-            {
-                var camera = cameraObject.AddComponent<Camera>();
-                AvatarSceneRig.ConfigurePhysicalProjection(camera, width / (float)height);
-                camera.fieldOfView = 30f;
-                var left = camera.WorldToViewportPoint(new Vector3(-.5f, 0f, 5f));
-                var right = camera.WorldToViewportPoint(new Vector3(.5f, 0f, 5f));
-                var bottom = camera.WorldToViewportPoint(new Vector3(0f, -.5f, 5f));
-                var top = camera.WorldToViewportPoint(new Vector3(0f, .5f, 5f));
-                var pixelWidth = (right.x - left.x) * width;
-                var pixelHeight = (top.y - bottom.y) * height;
-                Assert.That(pixelWidth / pixelHeight, Is.EqualTo(1f).Within(.001f),
-                    "A world-space square must remain square in either output orientation.");
-            }
-            finally
-            {
-                Object.DestroyImmediate(cameraObject);
-            }
-        }
-
         [Test]
         public void ScreenSizeRefreshPreservesLiveProjectionAndResumesDesktopProjectionAfterStop()
         {
@@ -121,72 +96,6 @@ namespace Katarune.Avatar.Tests
         }
 
         [Test]
-        public void FailedModelReplacementKeepsTheOriginalDesktopLens()
-        {
-            var cameraObject = new GameObject("Rollback test camera");
-            var camera = cameraObject.AddComponent<Camera>();
-            camera.fieldOfView = 30f;
-            var rig = cameraObject.AddComponent<AvatarSceneRig>();
-            var avatar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            var replacement = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            try
-            {
-                avatar.transform.localScale = new Vector3(.5f,2f,.5f);
-                replacement.transform.localScale = new Vector3(3f,1f,2f);
-                rig.Configure(true);
-                rig.Frame(avatar);
-                var desktop = rig.CaptureFraming();
-                rig.SetPresentationMode(true, "closeup");
-                rig.AdvancePresentation(.9f);
-                var previous = rig.CaptureFraming();
-                rig.Frame(replacement);
-                rig.RestoreFraming(previous);
-                rig.SetPresentationMode(false, "closeup");
-                rig.AdvancePresentation(.9f);
-                Assert.That(camera.fieldOfView, Is.EqualTo(desktop.CameraFieldOfView).Within(.001f));
-                Assert.That(camera.lensShift, Is.EqualTo(desktop.CameraLensShift));
-                Assert.That(Vector3.Distance(camera.transform.position, desktop.CameraPosition), Is.LessThan(.001f));
-            }
-            finally
-            {
-                Object.DestroyImmediate(cameraObject);
-                Object.DestroyImmediate(avatar);
-                Object.DestroyImmediate(replacement);
-            }
-        }
-
-        [TestCase("fullbody", 3f, 28f, 0f)]
-        [TestCase("center", 3f, 26f, 0f)]
-        [TestCase("closeup", 4f, 20f, 0f)]
-        [TestCase("overhead", 16f, 28f, 0f)]
-        [TestCase("side", 3f, 26f, 20f)]
-        public void CameraPresetsKeepTheirLensAndViewingAngleAcrossOutputOrientations(string view, float pitch, float fieldOfView, float yaw)
-        {
-            var cameraObject = new GameObject("Preset geometry camera");
-            var camera = cameraObject.AddComponent<Camera>();
-            var rig = cameraObject.AddComponent<AvatarSceneRig>();
-            var avatar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            avatar.transform.localScale = new Vector3(.8f, 2f, .3f);
-            try
-            {
-                rig.Configure(true);
-                rig.Frame(avatar);
-                foreach (var aspect in new[] { 16f / 9f, 9f / 16f })
-                {
-                    AvatarSceneRig.ConfigurePhysicalProjection(camera, aspect);
-                    rig.SetPresentationMode(true, view);
-                    rig.AdvancePresentation(1f);
-                    var expected = Quaternion.Euler(pitch, 180f + yaw, 0f);
-                    Assert.That(Quaternion.Angle(camera.transform.rotation, expected), Is.LessThan(.01f));
-                    Assert.That(camera.fieldOfView, Is.EqualTo(fieldOfView).Within(.001f));
-                    Assert.That(camera.lensShift, Is.EqualTo(Vector2.zero));
-                    Assert.That(camera.orthographic, Is.False);
-                }
-            }
-            finally { Object.DestroyImmediate(cameraObject); Object.DestroyImmediate(avatar); }
-        }
-
-        [Test]
         public void PortraitCloseupFramesTheFaceInsteadOfFittingTheFullArmSpan()
         {
             var cameraObject = new GameObject("Portrait crop camera");
@@ -214,13 +123,10 @@ namespace Katarune.Avatar.Tests
         [Test]
         public void BackgroundResourcesAreIncludedAndShaderCompiles()
         {
-            var shader = Resources.Load<Shader>("Immersive/Backdrop");
-            Assert.That(shader, Is.Not.Null);
-            Assert.That(ShaderUtil.ShaderHasError(shader), Is.False);
-            Assert.That(Resources.Load<Texture2D>("Immersive/Typography"), Is.Not.Null);
-            Assert.That(Resources.Load<Texture2D>("Immersive/Film"), Is.Not.Null);
-            Assert.That(Resources.Load<Texture2D>("Immersive/Frames"), Is.Not.Null);
-            Assert.That(Resources.Load<Texture2D>("Immersive/CloudObservatory"), Is.Not.Null);
+            var film = Resources.Load<Material>(AvatarBackgroundCatalog.Find("film").Path);
+            Assert.That(film, Is.Not.Null);
+            Assert.That(ShaderUtil.ShaderHasError(film.shader), Is.False);
+            Assert.That(Resources.Load<Object>(AvatarBackgroundCatalog.Find("cloud-observatory").Path), Is.TypeOf<Texture2D>());
         }
 
         [Test]

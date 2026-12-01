@@ -157,37 +157,74 @@ namespace Katarune.Avatar
             catch (Exception) { _connected = false; }
         }
 
+        private Request _pendingBackgroundRequest;
+        private ResourceRequest _pendingBackgroundLoad;
+
         private void Update()
         {
             if (_runtime == null) return;
             foreach (var performance in _performances.Values.ToArray()) performance.Tick();
             if (!_connected)
             {
+                _pendingBackgroundRequest = null;
+                _pendingBackgroundLoad = null;
                 if (_lastCapabilities != null) ClearDisconnectedPlayback();
                 return;
             }
 
             PublishPresentation();
+            if (_pendingBackgroundLoad != null)
+            {
+                if (!_pendingBackgroundLoad.isDone) return;
+                if (_pendingBackgroundLoad.asset == null)
+                    RejectRequest(_pendingBackgroundRequest, new InvalidOperationException("内置背景资源无法加载。"));
+                else
+                    DispatchSafely(_pendingBackgroundRequest);
+                _pendingBackgroundRequest = null;
+                _pendingBackgroundLoad = null;
+            }
+
             while (_incoming.TryTake(out var line))
             {
                 Request request = null;
                 try
                 {
                     request = JsonUtility.FromJson<Request>(line);
+                    var key = request?.operation switch
+                    {
+                        "background" => request.value,
+                        "live-start" or "live-update" => AvatarLiveOutput.ReadBackgroundId(request.value),
+                        _ => null
+                    };
+                    if (key != null && key != _rig?.BackgroundId)
+                    {
+                        var entry = AvatarBackgroundCatalog.Find(key);
+                        _pendingBackgroundLoad = Resources.LoadAsync<UnityEngine.Object>(entry.Path);
+                        _pendingBackgroundRequest = request;
+                        return;
+                    }
                     DispatchRequest(request);
                 }
-                catch (Exception error)
-                {
-                    if (request == null) continue;
-                    if (!string.IsNullOrEmpty(request.toolCallId) && _toolNodes.TryGetValue(request.toolCallId, out var rejected))
-                    {
-                        rejected.Kind = "skip";
-                        _toolNodes.Remove(request.toolCallId);
-                        EnsureTimeline();
-                    }
-                    Reply(request, error.Message);
-                }
+                catch (Exception error) { RejectRequest(request, error); }
             }
+        }
+
+        private void DispatchSafely(Request request)
+        {
+            try { DispatchRequest(request); }
+            catch (Exception error) { RejectRequest(request, error); }
+        }
+
+        private void RejectRequest(Request request, Exception error)
+        {
+            if (request == null) return;
+            if (!string.IsNullOrEmpty(request.toolCallId) && _toolNodes.TryGetValue(request.toolCallId, out var rejected))
+            {
+                rejected.Kind = "skip";
+                _toolNodes.Remove(request.toolCallId);
+                EnsureTimeline();
+            }
+            Reply(request, error.Message);
         }
 
         private void ClearDisconnectedPlayback()

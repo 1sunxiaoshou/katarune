@@ -95,7 +95,8 @@ export class AvatarDesktopWindows {
       let saved: unknown = JSON.parse(readFileSync(this.file, "utf8"));
       if (saved && typeof saved === "object" && "version" in saved && saved.version === 2 && "gaze" in saved && typeof saved.gaze === "boolean")
         saved = { ...saved, version: 3, gaze: saved.gaze ? "mouse" : "none" };
-      if (saved && typeof saved === "object" && "version" in saved && saved.version === 3 && !("backgroundId" in saved))
+      if (saved && typeof saved === "object" && "version" in saved && saved.version === 3
+        && (!("backgroundId" in saved) || !avatarBackgroundSchema.safeParse(saved.backgroundId).success))
         saved = { ...saved, backgroundId: DEFAULT_AVATAR_BACKGROUND };
       if (this.validPreferences(saved)) {
         this.prefs = {

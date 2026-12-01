@@ -84,7 +84,6 @@ namespace Katarune.Avatar
 
         private void UpdateBackgroundStage()
         {
-            _immersiveBackdrop?.BindAvatar(_showcaseAvatar);
             if (_hasFramedBounds) _immersiveBackdrop?.SetStage(
                 new Vector3(_showcaseBasePosition.x, _framedBounds.min.y, _showcaseBasePosition.z),
                 _framedBounds.size.y);
@@ -385,7 +384,6 @@ namespace Katarune.Avatar
         {
             _hasFramedBounds = false;
             _showcaseAvatar = null;
-            _immersiveBackdrop?.BindAvatar(null);
             EndShowcaseDrag(preserveInertia: false);
             if (_floor != null) _floor.SetActive(false);
         }

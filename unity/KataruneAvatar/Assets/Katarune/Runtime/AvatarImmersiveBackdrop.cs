@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 namespace Katarune.Avatar
 {
-    // Screen backgrounds and an optional world-space island share the avatar camera.
+    // Screen backgrounds and optional world-space Prefabs share the avatar camera.
     // No extra window, camera, texture upload or model transform changes.
     [DefaultExecutionOrder(1000)]
     public sealed class AvatarImmersiveBackdrop : MonoBehaviour
@@ -17,63 +17,85 @@ namespace Katarune.Avatar
         private float _opacity;
         private float _motionTime;
         private bool _visible;
-        private AvatarIslandBackdrop _island;
+        private GameObject _world;
+        private MeshRenderer _renderer;
         private Vector3 _stageOrigin;
         private float _stageScale = 1f;
-        private Transform _avatar;
-
-        internal void BindAvatar(Transform avatar)
-        {
-            _avatar = avatar;
-            _island?.BindAvatar(avatar);
-        }
-
-        private void Awake() => EnsureResources();
 
         internal void SetBackground(string id)
         {
-            if (id != DefaultBackgroundId && id != "cloud-observatory" && id != "island-coast")
-                throw new ArgumentException("背景无效。", nameof(id));
-            var picture = id == "cloud-observatory"
-                ? Resources.Load<Texture2D>("Immersive/背景1")
-                    ?? throw new InvalidOperationException("背景1的图片资源缺失。")
-                : null;
-            EnsureResources();
-            if (id == "island-coast" && _island == null) _island = new AvatarIslandBackdrop(GetComponent<Camera>());
-            _island?.BindAvatar(_avatar);
-            _material.SetTexture("_Picture", picture);
-            _material.SetFloat("_PictureMode", picture != null ? 1f : 0f);
-            _material.SetFloat("_IslandSky", id == "island-coast" ? 1f : 0f);
+            if (BackgroundId == id && _material != null) return;
+
+            var entry = AvatarBackgroundCatalog.Find(id);
+            var content = Resources.Load<UnityEngine.Object>(entry.Path);
+            var prefab = content as GameObject;
+            var material = content switch
+            {
+                Material effect => new Material(effect),
+                Texture2D => CreateScreenMaterial(),
+                GameObject => CreateScreenMaterial(),
+                _ => throw new InvalidOperationException($"背景资源无法加载：{entry.displayName}")
+            };
+            GameObject world = null;
+            try
+            {
+                if (content is Texture2D picture)
+                {
+                    material.SetTexture("_Picture", picture);
+                    material.SetFloat("_PictureMode", 1f);
+                }
+                if (prefab != null)
+                {
+                    world = Instantiate(prefab);
+                    world.SetActive(false);
+                }
+                EnsureSurface();
+            }
+            catch
+            {
+                Release(world);
+                Release(material);
+                throw;
+            }
+
+            if (_world != null) _world.SetActive(false);
+            Release(_world);
+            Release(_material);
+            _world = world;
+            _material = material;
+            _renderer.sharedMaterial = material;
             BackgroundId = id;
-            UpdateIsland();
+            Advance(0f);
         }
+
+        private static Material CreateScreenMaterial() => new Material(
+            Resources.Load<Shader>(AvatarBackgroundCatalog.ShaderPath)
+                ?? throw new InvalidOperationException("背景合成 Shader 缺失。"));
 
         internal void SetStage(Vector3 origin, float height)
         {
             _stageOrigin = origin;
             _stageScale = Mathf.Max(.1f, height / 1.65f);
-            UpdateIsland();
+            UpdateStage();
         }
 
-        private void UpdateIsland() => _island?.Update(
-            BackgroundId == "island-coast" ? Mathf.SmoothStep(0f, 1f, _opacity) : 0f,
-            _motionTime, _stageOrigin, _stageScale);
+        private void UpdateStage()
+        {
+            if (_world == null) return;
+            _world.transform.position = _stageOrigin;
+            _world.transform.localScale = Vector3.one * _stageScale;
+            _world.SetActive(_opacity > 0f);
+        }
 
         internal void SetVisible(bool visible)
         {
+            if (visible && _material == null) SetBackground(BackgroundId);
             _visible = visible;
-            if (visible) EnsureResources();
         }
 
-        private void EnsureResources()
+        private void EnsureSurface()
         {
-            if (_material != null) return;
-            var shader = Resources.Load<Shader>("Immersive/Backdrop")
-                ?? throw new InvalidOperationException("Immersive backdrop shader is missing.");
-            _material = new Material(shader);
-            _material.SetTexture("_Typography", Resources.Load<Texture2D>("Immersive/Typography"));
-            _material.SetTexture("_Film", Resources.Load<Texture2D>("Immersive/Film"));
-            _material.SetTexture("_Frames", Resources.Load<Texture2D>("Immersive/Frames"));
+            if (_surface != null) return;
             _mesh = new Mesh { name = "Immersive screen quad" };
             _mesh.vertices = new[] { new Vector3(-.5f,-.5f,0), new Vector3(.5f,-.5f,0), new Vector3(.5f,.5f,0), new Vector3(-.5f,.5f,0) };
             _mesh.uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
@@ -83,12 +105,11 @@ namespace Katarune.Avatar
             _surface.transform.SetParent(transform, false);
             _surface.transform.localPosition = Vector3.forward;
             _surface.AddComponent<MeshFilter>().sharedMesh = _mesh;
-            var renderer = _surface.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = _material;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-            renderer.lightProbeUsage = LightProbeUsage.Off;
-            renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            _renderer = _surface.AddComponent<MeshRenderer>();
+            _renderer.shadowCastingMode = ShadowCastingMode.Off;
+            _renderer.receiveShadows = false;
+            _renderer.lightProbeUsage = LightProbeUsage.Off;
+            _renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
             _surface.SetActive(false);
         }
 
@@ -101,13 +122,13 @@ namespace Katarune.Avatar
             _material.SetFloat("_Opacity", Mathf.SmoothStep(0f, 1f, _opacity));
             _motionTime += Mathf.Max(0f, deltaTime);
             _material.SetFloat("_MotionTime", _motionTime);
-            _surface.SetActive(_opacity > 0f);
-            UpdateIsland();
+            _surface.SetActive(_opacity > 0f && _world == null);
+            UpdateStage();
         }
 
         private void OnDestroy()
         {
-            _island?.Dispose();
+            Release(_world);
             Release(_surface);
             Release(_mesh);
             Release(_material);

@@ -66,6 +66,8 @@ namespace Katarune.Avatar
             var texture=new RenderTexture(width,height,depth,RenderTextureFormat.ARGB32) { filterMode=FilterMode.Bilinear, antiAliasing=samples };
             texture.Create(); return texture;
         }
+        internal static string ReadBackgroundId(string json) => JsonUtility.FromJson<Settings>(json)?.backgroundId;
+
         internal void Begin(string json)
         {
             End();

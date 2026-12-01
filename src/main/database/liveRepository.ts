@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { DEFAULT_LIVE_SETTINGS, liveSettingsSchema, type LiveSettings } from "../../shared/live";
+import { avatarBackgroundSchema, DEFAULT_AVATAR_BACKGROUND } from "../../shared/avatarBackground";
 import { liveSettings } from "./schema";
 import type { KataruneDatabase } from "./types";
 
@@ -10,7 +11,9 @@ export function createLiveRepository(database: KataruneDatabase) {
       ensure();
       const row = database.select().from(liveSettings).where(eq(liveSettings.id, 1)).get();
       if (!row) throw new Error("直播配置不存在。");
-      return { settings: liveSettingsSchema.parse(row.config), credentialRef: row.credentialRef, webCredentialRef: row.webCredentialRef, douyinCredentialRef: row.douyinCredentialRef };
+      const background = avatarBackgroundSchema.safeParse(row.config.backgroundId);
+      const settings = liveSettingsSchema.parse({ ...row.config, backgroundId: background.success ? background.data : DEFAULT_AVATAR_BACKGROUND });
+      return { settings, credentialRef: row.credentialRef, webCredentialRef: row.webCredentialRef, douyinCredentialRef: row.douyinCredentialRef };
     },
     saveLiveConfig(settings: LiveSettings) {
       ensure();
