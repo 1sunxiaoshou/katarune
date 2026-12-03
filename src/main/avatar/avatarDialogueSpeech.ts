@@ -72,6 +72,7 @@ export class AvatarDialogueSpeech {
     this.generating = true;
     this.task = (async () => {
       let streamed = false;
+      let firstAudioReceived = false;
       const started = performance.now();
       const context = { runId: this.runId, dialogueId: block.id };
       try {
@@ -82,8 +83,11 @@ export class AvatarDialogueSpeech {
         const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(120_000)]);
         diagnostic("info", "tts.started", context);
         const result = await this.service.generate(this.characterId, block.text, signal, true, async (event, speechContext) => {
-          if (event.type === "format") {
+          if (event.type === "audio" && event.audio.length > 0 && !firstAudioReceived) {
+            firstAudioReceived = true;
             diagnostic("debug", "tts.first-audio", { ...context, durationMs: performance.now() - started });
+          }
+          if (event.type === "format") {
             const transfer = await createAvatarSpeechStream(signal, dialogueStartupPacketCount);
             streamed = true;
             this.transfers.set(block.id, transfer);

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { APICallError } from "ai";
 import { readFishTimestampStream } from "../src/main/ai/fishAudioTimestamps";
 import { extractSpokenText } from "../src/main/speech/spokenText";
@@ -30,12 +30,28 @@ describe("Fish timestamp stream", () => {
     const model = createFishAudio({ apiKey: "test-only", fetch: async () => new Response("private response", { status: 429 }) }).speechModel!("test-model");
     if (!hasStreamingSpeech(model)) throw new Error("Missing streaming capability");
     const iterator = model.streamSpeech({ text: "test" })[Symbol.asyncIterator]();
-    await iterator.next();
     const failure = await iterator.next().catch(error => error);
     expect(APICallError.isInstance(failure)).toBe(true);
     expect(failure.statusCode).toBe(429);
     expect(failure.responseBody).toBeUndefined();
     expect(failure.requestBodyValues).toBeUndefined();
+  });
+  it.each([true, false])("retries a connection timeout once before exposing the stream (recover=%s)", async recover => {
+    const timeout = new TypeError("fetch failed", { cause: Object.assign(new Error("Connect timeout"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+    const fetch = vi.fn(async () => {
+      if (fetch.mock.calls.length === 1 || !recover) throw timeout;
+      return new Response(event(0, 0, null, 1) + event(0, 0, null, 2));
+    });
+    const model = createFishAudio({ apiKey: "test-only", fetch }).speechModel!("test-model");
+    if (!hasStreamingSpeech(model)) throw new Error("Missing streaming capability");
+    const iterator = model.streamSpeech({ text: "test" });
+    if (!recover) await expect(iterator[Symbol.asyncIterator]().next()).rejects.toBe(timeout);
+    else {
+      const events = [];
+      for await (const packet of iterator) events.push(packet);
+      expect(events.map(packet => packet.type)).toEqual(["format", "audio", "alignment", "end"]);
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("delivers aligned PCM before the response closes and joins split samples", async () => {
     let source!: ReadableStreamDefaultController<Uint8Array>;

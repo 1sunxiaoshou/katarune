@@ -140,17 +140,28 @@ class FishAudioSpeechModel implements SpeechModelV4, TimestampedSpeechModel, Str
 
   async *streamSpeech(options: Parameters<SpeechModelV4["doGenerate"]>[0]): AsyncIterable<SpeechStreamEvent> {
     const sampleRate = 24000;
-    yield { type: "format", sampleRate, channels: 1, encoding: "pcm-s16le" };
-    const response = await this.timestampResponse(options, { format: "pcm", sample_rate: sampleRate, latency: "balanced" });
-    let tail = new Uint8Array();
-    for await (const event of streamFishTimestamps(response)) {
-      if (event.type !== "audio") { yield event; continue; }
-      const bytes = Buffer.concat([tail, event.audio]);
-      const aligned = bytes.length - bytes.length % 2;
-      tail = bytes.subarray(aligned);
-      if (aligned) yield { type: "audio", audio: new Uint8Array(bytes.subarray(0, aligned)) };
+    const request = () => this.timestampResponse(options, { format: "pcm", sample_rate: sampleRate, latency: "balanced" });
+    const response = await request().catch((error: unknown) => {
+      const cause = error instanceof TypeError ? error.cause : undefined;
+      if (!(cause instanceof Error) || !("code" in cause) || cause.code !== "UND_ERR_CONNECT_TIMEOUT") throw error;
+      // The connection never opened, so no request body or audio was sent.
+      options.abortSignal?.throwIfAborted();
+      return request();
+    });
+    try {
+      yield { type: "format", sampleRate, channels: 1, encoding: "pcm-s16le" };
+      let tail = new Uint8Array();
+      for await (const event of streamFishTimestamps(response)) {
+        if (event.type !== "audio") { yield event; continue; }
+        const bytes = Buffer.concat([tail, event.audio]);
+        const aligned = bytes.length - bytes.length % 2;
+        tail = bytes.subarray(aligned);
+        if (aligned) yield { type: "audio", audio: new Uint8Array(bytes.subarray(0, aligned)) };
+      }
+      if (tail.length) throw new Error("Incomplete PCM sample.");
+    } finally {
+      await response.cancel().catch(() => {});
     }
-    if (tail.length) throw new Error("Incomplete PCM sample.");
     yield { type: "end" };
   }
 
