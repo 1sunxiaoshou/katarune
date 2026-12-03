@@ -105,6 +105,9 @@
     },
     "guarded-fetch": {
       "undici": "7.30.1"
+    },
+    "just-bash": {
+      "node-liblzma": "5.1.3"
     }
   },
   "devDependencies": {
