@@ -88,7 +88,6 @@ namespace Katarune.Avatar.Editor
                 File.Copy(pack, Path.Combine(destination, Path.GetFileName(pack)), true);
         }
 
-        [MenuItem("Katarune/配置角色渲染")]
         public static void ConfigureAvatarRenderingAssets()
         {
             EnsureDefaultVisualProfile();

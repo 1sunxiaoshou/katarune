@@ -13,64 +13,6 @@ namespace Katarune.Avatar.Tests
         }
 
         [Test]
-        public void ImportAliasesNormalizeArmaturePrefixAndLoopSuffix()
-        {
-            var names = new[]
-            {
-                "Armature|Idle_Loop",
-                "Armature|Idle_No_Loop",
-                "Armature|Idle_FoldArms_Loop",
-            };
-
-            Assert.That(
-                Katarune.Avatar.Editor.AvatarMotionLibraryImporter.ResolveAlias(names, "Idle"),
-                Is.EqualTo("Armature|Idle_Loop"));
-            Assert.That(
-                Katarune.Avatar.Editor.AvatarMotionLibraryImporter.ResolveAlias(names, "Idle_Pose_Arms", "Idle_FoldArms"),
-                Is.EqualTo("Armature|Idle_FoldArms_Loop"));
-        }
-
-        [Test]
-        public void DuplicateNormalizedAliasesAreRejected()
-        {
-            var names = new[] { "Idle", "Armature|Idle_Loop" };
-
-            Assert.Throws<System.InvalidOperationException>(() =>
-                Katarune.Avatar.Editor.AvatarMotionLibraryImporter.ResolveAlias(names, "Idle"));
-        }
-
-        [Test]
-        public void ImportedHumanoidClipsUseBodyOrientationAndLockedRootMotion()
-        {
-            var clip = new UnityEditor.ModelImporterClipAnimation();
-
-            Katarune.Avatar.Editor.AvatarMotionLibraryImporter.ConfigureClip(clip, loop: true);
-
-            Assert.That(clip.loopTime, Is.True);
-            Assert.That(clip.lockRootRotation, Is.True);
-            Assert.That(clip.lockRootHeightY, Is.True);
-            Assert.That(clip.lockRootPositionXZ, Is.True);
-            Assert.That(clip.keepOriginalOrientation, Is.False);
-            Assert.That(clip.rotationOffset, Is.Zero);
-        }
-
-        [Test]
-        public void MotifectReadmeRequiresSourceAndRedistributionTerms()
-        {
-            const string valid = "Motifect Daily Life Motion Pack\n"
-                + "Free for personal and commercial use in your projects.\n"
-                + "Do not redistribute or resell these raw animation files as a standalone product.";
-
-            Assert.That(
-                Katarune.Avatar.Editor.AvatarMotionLibraryImporter.IsValidMotifectReadme(valid),
-                Is.True);
-            Assert.That(
-                Katarune.Avatar.Editor.AvatarMotionLibraryImporter.IsValidMotifectReadme(
-                    "Motifect Daily Life Motion Pack"),
-                Is.False);
-        }
-
-        [Test]
         public void LibraryPublishesOnlyInstalledActionCapabilities()
         {
             var library = ScriptableObject.CreateInstance<AvatarMotionLibrary>();

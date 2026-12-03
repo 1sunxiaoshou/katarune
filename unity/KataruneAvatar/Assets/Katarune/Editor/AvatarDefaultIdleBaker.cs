@@ -10,7 +10,7 @@ namespace Katarune.Avatar.Editor
 {
     public static class AvatarDefaultIdleBaker
     {
-        [MenuItem("Katarune/Avatar/Bake Default Secondary Idle")]
+        [MenuItem("Katarune/角色/烘焙默认角色发丝与布料微动")]
         public static void Bake()
         {
             var bytes = File.ReadAllBytes(AvatarDefaultAssets.EditorModelPath(Application.dataPath));

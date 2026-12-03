@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using Katarune.Avatar.Editor;
 using NUnit.Framework;
@@ -9,16 +8,10 @@ namespace Katarune.Avatar.Tests
 {
     public sealed class BehaviorDefinitionAssetTests
     {
-        private const string DefinitionPath =
-            "Assets/Katarune/Behaviors/QuaterniusFullBodyExplain.kbehavior";
-
         [Test]
         public void StrictSourceParserRejectsUnknownFields()
         {
-            var json = File.ReadAllText(Path.GetFullPath(DefinitionPath));
-            json = json.Replace(
-                "\"schemaVersion\": 2,",
-                "\"schemaVersion\": 2, \"unexpectedField\": true,");
+            const string json = "{\"schemaVersion\":2,\"unexpectedField\":true}";
 
             var error = Assert.Throws<BehaviorDefinitionImportException>(
                 () => BehaviorDefinitionSourceParser.Parse(json));

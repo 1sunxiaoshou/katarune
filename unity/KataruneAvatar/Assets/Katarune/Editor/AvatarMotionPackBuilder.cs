@@ -8,10 +8,9 @@ namespace Katarune.Avatar.Editor
 {
     public static class AvatarMotionPackBuilder
     {
-        public const string LocalLibraryPath = "Assets/KataruneLocal/Motions/AvatarMotionLibrary.asset";
         private const string SourceDirectory = "Assets/KataruneLocal/MotionPacks";
 
-        [MenuItem("Katarune/Motion Packs/Build Selected Clips or Library")]
+        [MenuItem("Katarune/动作/导出角色动作包（.bundle）")]
         public static void BuildSelected()
         {
             if (Selection.activeObject is AvatarMotionLibrary library)
@@ -73,21 +72,6 @@ namespace Katarune.Avatar.Editor
             }
             library.Configure(null, new[] { new AvatarActionDefinition(id, displayName, body) }, true);
             Build(library, id, outputPath);
-        }
-
-        [MenuItem("Katarune/Motion Packs/Build Local Defaults")]
-        public static void BuildLocalDefaults()
-        {
-            const string oldPath = "Assets/KataruneLocal/Resources/AvatarMotionLibrary.asset";
-            if (AssetDatabase.LoadAssetAtPath<AvatarMotionLibrary>(LocalLibraryPath) == null
-                && AssetDatabase.LoadAssetAtPath<AvatarMotionLibrary>(oldPath) != null)
-            {
-                var error = AssetDatabase.MoveAsset(oldPath, LocalLibraryPath);
-                if (!string.IsNullOrEmpty(error)) throw new IOException(error);
-            }
-            var library = AssetDatabase.LoadAssetAtPath<AvatarMotionLibrary>(LocalLibraryPath);
-            if (library == null) throw new FileNotFoundException("Import the local motion library first.", LocalLibraryPath);
-            Build(library, "00-local-defaults");
         }
 
         public static void Build(AvatarMotionLibrary library, string id, string outputPath = null)

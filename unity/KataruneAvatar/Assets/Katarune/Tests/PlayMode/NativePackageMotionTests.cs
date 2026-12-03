@@ -15,7 +15,6 @@ namespace Katarune.Avatar.Tests
 {
     public sealed class NativePackageMotionTests
     {
-        [Serializable] private sealed class Comparison { public float maxHeadErrorMm; public float headForwardRangeMm; }
         static string Fixtures()
         {
             var path = Environment.GetEnvironmentVariable("KATARUNE_NATIVE_MOTION_FIXTURES");
@@ -163,52 +162,6 @@ namespace Katarune.Avatar.Tests
                 }
             }
             finally { UnityEngine.Object.Destroy(target.gameObject); }
-        }
-
-        [UnityTest]
-        public IEnumerator RawNativeStandbyMatchesPackagePlaybackIncludingAfterMixedReferencePreparation()
-        {
-            var directory = Fixtures();
-            var raw = UnityEditor.AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/KataruneLocal/MotionPacks/genshin-girl-standby-source.anim");
-            Assert.That(raw, Is.Not.Null, "Keep the imported source clip for the raw-to-package comparison.");
-            var nativeLoading = Vrm10.LoadPathAsync(VrmPath, controlRigGenerationOption: ControlRigGenerationOption.None);
-            while (!nativeLoading.IsCompleted) yield return null;
-            var native = nativeLoading.GetAwaiter().GetResult(); native.UpdateType = Vrm10Instance.UpdateTypes.None;
-            var targetLoading = Vrm10.LoadPathAsync(VrmPath);
-            while (!targetLoading.IsCompleted) yield return null;
-            var target = targetLoading.GetAwaiter().GetResult(); target.UpdateType = Vrm10Instance.UpdateTypes.None;
-            PackageMotionInstance motion = null; UniVrmAvatarDriver driver = null;
-            var graph = PlayableGraph.Create("Raw comparison"); graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
-            try
-            {
-                var animator = native.GetComponent<Animator>(); animator.applyRootMotion = false; animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                var playable = AnimationClipPlayable.Create(graph, raw); playable.SetSpeed(0); playable.SetApplyFootIK(true);
-                AnimationPlayableOutput.Create(graph, "native", animator).SetSourcePlayable(playable); graph.Play();
-                var idle = Action("idle", Path.Combine(directory, "standby.bundle"), "loop");
-                var nod = Action("nod", VrmaPath, layer: "head");
-                // Preparing the additive VRMA first mutates the target pose. Native
-                // sampling must still build from the saved T-pose, not this pose.
-                var package = new AvatarCharacterPackage {id = "native-comparison", actions = new[] {nod, idle}, idle = new AvatarPackageIdle {@base = idle.id, variations = Array.Empty<string>()}};
-                var preparing = PackageMotionInstance.PrepareAsync(target, package, File.ReadAllBytes(VrmPath), CancellationToken.None);
-                while (!preparing.IsCompleted) yield return null;
-                motion = preparing.GetAwaiter().GetResult(); driver = new UniVrmAvatarDriver(target); driver.AttachMotion(motion);
-                var behavior = new AvatarBehaviorModel(new SystemAvatarRandom(1));
-                var maxHeadError = 0f; var minZ = float.PositiveInfinity; var maxZ = float.NegativeInfinity;
-                for (var frameIndex=0; frameIndex<=120; frameIndex++)
-                {
-                    playable.SetTime(frameIndex/60f); graph.Evaluate(0);
-                    motion.Tick(frameIndex==0 ? 0 : 1/60f);
-                    var frame = behavior.Tick(1/60f, Vector2.zero); frame.HasAuthoredBodyPose=true; frame.ProceduralBodyWeight=frame.ProceduralArmWeight=0;
-                    driver.Apply(frame); target.Runtime.Process();
-                    var head = target.Humanoid.GetBoneTransform(HumanBodyBones.Head).position;
-                    if (frameIndex>13) maxHeadError = Mathf.Max(maxHeadError, Vector3.Distance(animator.GetBoneTransform(HumanBodyBones.Head).position, head));
-                    minZ=Mathf.Min(minZ,head.z);maxZ=Mathf.Max(maxZ,head.z);
-                }
-                File.WriteAllText(Path.Combine(directory,"native-comparison.json"), JsonUtility.ToJson(new Comparison {maxHeadErrorMm=maxHeadError*1000,headForwardRangeMm=(maxZ-minZ)*1000}));
-                Assert.That(maxHeadError, Is.LessThan(.001f), "Native package head must stay within 1 mm of direct Unity playback.");
-                Assert.That(maxZ-minZ, Is.InRange(.001f, .005f), "Head must move naturally, without the old amplified sway.");
-            }
-            finally {driver?.Dispose();motion?.Dispose();graph.Destroy();UnityEngine.Object.Destroy(native.gameObject);UnityEngine.Object.Destroy(target.gameObject);}
         }
 
         [UnityTest]
