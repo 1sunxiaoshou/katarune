@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 const executablePath = resolve(
   process.argv[2] ?? "dist-verify/win-unpacked/Katarune.exe",
 );
+mkdirSync(resolve(".test-dist"), { recursive: true });
 const isolatedDataRoot = mkdtempSync(`${tmpdir()}\\katarune-packaged-asset-`);
 
 async function availablePort() {
@@ -33,8 +34,10 @@ async function waitForPage(port) {
       const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) =>
         response.json(),
       );
-      const page = pages.find((entry) => entry.type === "page");
-      if (page?.webSocketDebuggerUrl !== undefined) return page;
+      const page = pages.find((entry) => entry.type === "page" &&
+        entry.url.startsWith("file:") && entry.url.endsWith("/out/renderer/index.html"));
+      if (page?.webSocketDebuggerUrl &&
+          await evaluate(page.webSocketDebuggerUrl, "typeof window.katarune?.getAppInfo === 'function'")) return page;
     } catch {
       // The packaged app has not opened its debugging endpoint yet.
     }
@@ -117,8 +120,9 @@ async function stopApp() {
 try {
   const page = await waitForPage(port);
   const appInfo = await evaluate(page.webSocketDebuggerUrl, "window.katarune.getAppInfo()");
-  const expectedElectron = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).devDependencies.electron;
-  assert.equal(appInfo.electronVersion, expectedElectron, "Packaged Electron differs from the pinned runtime");
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(appInfo.version, pkg.version, "Packaged app reports a different product version than package.json");
+  assert.equal(appInfo.electronVersion, pkg.devDependencies.electron, "Packaged Electron differs from the pinned runtime");
   console.log(`Packaged Electron ${appInfo.electronVersion} matches the pinned runtime.`);
   const result = await evaluate(
     page.webSocketDebuggerUrl,

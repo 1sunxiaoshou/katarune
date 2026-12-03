@@ -1,3 +1,4 @@
+extends: ./scripts/windows-publish.mjs
 appId: app.katarune.desktop
 productName: Katarune
 icon: katarune-logo.png
@@ -64,10 +65,6 @@ extraResources:
     to: fonts/Yellowtail-LICENSE.txt
 win:
   icon: katarune-logo.ico
-  publish:
-    provider: github
-    owner: 1sunxiaoshou
-    repo: katarune
   extraResources:
     - from: resources/live-media
       to: live-media

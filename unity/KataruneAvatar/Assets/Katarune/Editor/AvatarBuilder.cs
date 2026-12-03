@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -13,13 +14,26 @@ namespace Katarune.Avatar.Editor
 {
     public static class AvatarBuilder
     {
+        [Serializable]
+        private sealed class AppPackage
+        {
+            public string version = "";
+        }
+
         public static void BuildWindows()
         {
             var companyName = PlayerSettings.companyName;
             var productName = PlayerSettings.productName;
+            var bundleVersion = PlayerSettings.bundleVersion;
             var strippingLevel = PlayerSettings.GetManagedStrippingLevel(NamedBuildTarget.Standalone);
             try
             {
+                var packagePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "package.json"));
+                var package = JsonUtility.FromJson<AppPackage>(File.ReadAllText(packagePath));
+                if (package == null || string.IsNullOrEmpty(package.version) || package.version.Length > 64 ||
+                    !Regex.IsMatch(package.version, @"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z"))
+                    throw new InvalidDataException("package.json must define a MAJOR.MINOR.PATCH product version.");
+                PlayerSettings.bundleVersion = package.version;
                 BuildWindowsPlayer();
             }
             finally
@@ -27,6 +41,7 @@ namespace Katarune.Avatar.Editor
                 // Building a release must not change the Editor/development data identity.
                 PlayerSettings.companyName = companyName;
                 PlayerSettings.productName = productName;
+                PlayerSettings.bundleVersion = bundleVersion;
                 PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Standalone, strippingLevel);
                 AssetDatabase.SaveAssets();
             }
@@ -76,6 +91,7 @@ namespace Katarune.Avatar.Editor
                 throw new InvalidOperationException($"Avatar build failed with result {report.summary.result} and {report.summary.totalErrors} errors.");
             }
             CopyLocalMotionPacks(outputDirectory);
+            File.WriteAllText(Path.Combine(outputDirectory, "app-version.txt"), PlayerSettings.bundleVersion + "\n");
             Debug.Log($"KATARUNE_AVATAR_BUILD_READY path={outputPath} bytes={report.summary.totalSize}");
         }
 

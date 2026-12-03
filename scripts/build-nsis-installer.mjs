@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { build, Platform, Arch } from "electron-builder";
-import { extractFile } from "@electron/asar";
 import { verifyWindowsResources } from "./verify-windows-resources.mjs";
+import { readReleasePackage, verifyWindowsPayloadVersion, verifyWindowsReleaseArtifacts } from "./verify-windows-release.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const options = Object.fromEntries(process.argv.slice(2).map((arg) => {
@@ -12,17 +12,12 @@ const options = Object.fromEntries(process.argv.slice(2).map((arg) => {
   return [match[1], match[2]];
 }));
 const payload = resolve(options.payload ?? join(root, "dist/win-unpacked"));
-const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const output = options.output ? resolve(options.output) : join(root, "dist");
+const pkg = readReleasePackage();
 if (!options.product) {
   const resources = join(payload, "resources");
+  verifyWindowsPayloadVersion(resources, pkg);
   await verifyWindowsResources(resources, true);
-  const packed = JSON.parse(extractFile(join(resources, "app.asar"), "package.json").toString("utf8"));
-  if (packed.version !== pkg.version) throw new Error("The Windows payload version is stale. Rebuild win-unpacked first.");
-  const configPath = join(resources, "app-update.yml");
-  const feed = existsSync(configPath) ? JSON.parse(readFileSync(configPath, "utf8")) : null;
-  if (feed?.provider !== "github" || feed.updaterCacheDirName !== `${pkg.name}-updater`) {
-    throw new Error("The Windows payload has an invalid update configuration. Rebuild win-unpacked first.");
-  }
 }
 for (const key of ["product", "data-name", "unity-product"]) {
   if (options[key] && !/^[A-Za-z0-9 ._-]+$/.test(options[key])) throw new Error(`Invalid ${key}`);
@@ -32,7 +27,7 @@ const compiled = spawnSync("pwsh.exe", ["-NoProfile", "-File", join(root, "scrip
 if (compiled.status !== 0) process.exit(compiled.status ?? 1);
 const stage = resolve(options.stage ?? join(root, "build/installer-nsis"));
 mkdirSync(stage, { recursive: true });
-const product = options.product ?? "Katarune";
+const product = options.product;
 const wrapper = join(stage, "include.nsh");
 for (const file of ["cleanup.ps1", "prepare.ps1", "installer.nsh"]) {
   writeFileSync(join(stage, file === "installer.nsh" ? "katarune.nsh" : file), "\uFEFF" + readFileSync(join(root, "resources/installer", file), "utf8").replace(/^\uFEFF/, ""));
@@ -69,9 +64,9 @@ await build({
   prepackaged: payload,
   publish: "never",
   config: {
-    extends: join(root, "electron-builder.yml"),
-    ...(options.product ? { productName: product, appId: `app.katarune.test.${product.toLowerCase()}`, extraMetadata: { name: options["data-name"] ?? product.toLowerCase() } } : {}),
-    directories: { output: options.output ? resolve(options.output) : join(root, "dist"), buildResources: join(root, "resources") },
-    nsis: { include: wrapper, artifactName: `${product}-Setup-${pkg.version}.exe` },
+    ...(product ? { productName: product, appId: `app.katarune.test.${product.toLowerCase()}`, extraMetadata: { name: options["data-name"] ?? product.toLowerCase() } } : {}),
+    directories: { output, buildResources: join(root, "resources") },
+    nsis: { include: wrapper },
   },
 });
+if (!product) await verifyWindowsReleaseArtifacts(output, pkg.version);

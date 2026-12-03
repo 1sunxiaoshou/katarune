@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { app } from "electron";
 import electronUpdater from "electron-updater";
 import * as z from "zod/mini";
-import { KATARUNE_GITHUB_REPOSITORY } from "../../shared/appUpdates";
+import githubRelease from "../../shared/githubRelease.json";
 
 const installerIdentity = z.strictObject({ product: z.literal("Katarune"), engine: z.literal("nsis") });
 
@@ -16,7 +16,7 @@ export function createWindowsUpdater() {
     return;
   }
 
-  const updater = new electronUpdater.NsisUpdater({ provider: "github", ...KATARUNE_GITHUB_REPOSITORY });
+  const updater = new electronUpdater.NsisUpdater({ provider: "github", ...githubRelease });
   updater.logger = null;
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = false;

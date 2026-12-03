@@ -99,3 +99,82 @@ describe("Windows packaged resources", () => {
     expect(verify(root).stderr).toContain("camera.glb");
   });
 });
+
+describe("Windows release versions", () => {
+  function releaseFixture() {
+    const root = mkdtempSync(join(tmpdir(), "katarune-version-"));
+    roots.push(root);
+    const pkg = { name: "katarune", version: "1.2.3" };
+    writeFileSync(join(root, "package.json"), JSON.stringify(pkg));
+    writeFileSync(join(root, "package-lock.json"), JSON.stringify({ version: pkg.version, packages: { "": pkg } }));
+    return root;
+  }
+
+  function runReleaseCheck(source: string, root: string) {
+    return spawnSync(process.execPath, ["--input-type=module", "-e", source, root], { encoding: "utf8" });
+  }
+
+  it("rejects either stale root version in the npm lockfile", () => {
+    const root = releaseFixture();
+    const check = () => runReleaseCheck(`
+      import { readReleasePackage } from "./scripts/verify-windows-release.mjs";
+      readReleasePackage(process.argv[1]);
+    `, root);
+    expect(check().status).toBe(0);
+    for (const [top, inner] of [["1.2.2", "1.2.3"], ["1.2.3", "1.2.2"]]) {
+      writeFileSync(join(root, "package-lock.json"), JSON.stringify({ version: top, packages: { "": { version: inner } } }));
+      expect(check().stderr).toContain("package-lock.json versions must match");
+    }
+  });
+
+  it("rejects a stale Player or the wrong GitHub source in an otherwise current payload", () => {
+    const root = releaseFixture();
+    mkdirSync(join(root, "avatar"));
+    const playerVersionPath = join(root, "avatar", "app-version.txt");
+    writeFileSync(playerVersionPath, "1.2.3\n");
+    const check = (setup = "") => runReleaseCheck(`
+      import { mkdirSync, copyFileSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { createPackage } from "@electron/asar";
+      import github from "./src/shared/githubRelease.json" with { type: "json" };
+      import { readReleasePackage, verifyWindowsPayloadVersion } from "./scripts/verify-windows-release.mjs";
+      const root = process.argv[1];
+      mkdirSync(join(root, "app"), { recursive: true });
+      copyFileSync(join(root, "package.json"), join(root, "app/package.json"));
+      await createPackage(join(root, "app"), join(root, "app.asar"));
+      const feed = { provider: "github", ...github, updaterCacheDirName: "katarune-updater" };
+      ${setup}
+      writeFileSync(join(root, "app-update.yml"), JSON.stringify(feed));
+      verifyWindowsPayloadVersion(root, readReleasePackage(root));
+    `, root);
+    expect(check().status).toBe(0);
+    expect(check('feed.repo = "other";').stderr).toContain("invalid update configuration");
+    writeFileSync(playerVersionPath, "1.2.2\n");
+    expect(check().stderr).toContain("Unity Player version is stale");
+  });
+
+  it("checks the installer name, metadata version, blockmap and installer hash", () => {
+    const root = releaseFixture();
+    const installer = "Katarune-Setup-1.2.3.exe";
+    const sha512 = createHash("sha512").update("fixture").digest("base64");
+    const writeMetadata = (version: string, path: string) => writeFileSync(join(root, "latest.yml"),
+      `version: ${version}\npath: ${path}\nsha512: ${sha512}\nfiles:\n  - url: ${path}\n    sha512: ${sha512}\n    size: 7\n`);
+    const check = () => runReleaseCheck(`
+      import { verifyWindowsReleaseArtifacts } from "./scripts/verify-windows-release.mjs";
+      await verifyWindowsReleaseArtifacts(process.argv[1], "1.2.3");
+    `, root);
+    writeFileSync(join(root, installer), "fixture");
+    writeFileSync(join(root, `${installer}.blockmap`), "fixture");
+    writeMetadata("1.2.3", installer);
+    expect(check().status).toBe(0);
+    writeMetadata("1.2.2", installer);
+    expect(check().stderr).toContain("current product version");
+    writeMetadata("1.2.3", "../" + installer);
+    expect(check().stderr).toContain("current product version");
+    writeMetadata("1.2.3", installer);
+    writeFileSync(join(root, installer), "changed");
+    expect(check().stderr).toContain("installer SHA-512");
+    rmSync(join(root, `${installer}.blockmap`));
+    expect(check().stderr).toContain("installer size or blockmap");
+  });
+});

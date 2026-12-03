@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { readReleasePackage } from "./verify-windows-release.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 if (process.platform !== "win32") throw new Error("build:avatar requires Windows.");
+const { version: appVersion } = readReleasePackage();
 const project = join(root, "unity", "KataruneAvatar");
 const versionFile = await readFile(join(project, "ProjectSettings", "ProjectVersion.txt"), "utf8");
 const version = versionFile.match(/^m_EditorVersion: (.+)$/m)?.[1].trim();
@@ -23,6 +25,8 @@ try {
     child.once("error", reject);
     child.once("exit", code => code === 0 ? accept() : reject(new Error(`Unity build failed (${code}).`)));
   });
+  const playerVersion = (await readFile(join(staging, "app-version.txt"), "utf8")).trim();
+  if (playerVersion !== appVersion) throw new Error("Unity Player version differs from package.json.");
   // Only replace this script's fixed staging destination after a successful build.
   const destination = join(releaseRoot, "avatar");
   await rm(destination, { recursive: true, force: true });

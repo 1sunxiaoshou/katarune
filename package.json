@@ -1,6 +1,6 @@
 {
   "name": "katarune",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "license": "Apache-2.0",
   "description": "A local-first digital character harness.",
@@ -49,6 +49,7 @@
     "package:win:dir": "node scripts/verify-windows-resources.mjs && npm run build:avatar && npm run build && electron-builder --win --x64 --dir --publish never && node scripts/verify-windows-resources.mjs dist/win-unpacked/resources",
     "package:win": "npm run package:win:dir && npm run build:installer",
     "release:win": "npm test && npm run test:database && npm run test:credentials && npm run test:electron-shutdown && npm run test:live && npm run test:live:cleanup && npm run package:win:dir && npm run test:ui:run && npm run test:live:packaged && node tests/run-packaged-asset-verification.mjs dist/win-unpacked/Katarune.exe && npm run build:installer",
+    "release:verify": "node scripts/verify-windows-release.mjs",
     "package:mac": "npm run build && electron-builder --mac dmg zip --x64 --arm64",
     "package:linux": "npm run build && electron-builder --linux AppImage deb --x64",
     "postinstall": "patch-package --error-on-fail && electron-builder install-app-deps",
