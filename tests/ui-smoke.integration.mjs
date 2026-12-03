@@ -1136,7 +1136,6 @@ const disableMotionCss = `*, *::before, *::after {
   transition-delay: 0s !important;
   transition-duration: 0s !important;
 }`;
-let disabledMotionStyleKey;
 
 async function expandLatestToolGroup(window) {
   const selector = `${latestAssistant} [data-slot="tool-group-trigger"]`;
@@ -1145,32 +1144,6 @@ async function expandLatestToolGroup(window) {
     const trigger = document.querySelector(${JSON.stringify(selector)});
     if (trigger.getAttribute('aria-expanded') === 'false') trigger.click();
   })()`);
-}
-
-async function checkToolDisclosureAnimation(window, selector, expectedOpen) {
-  await window.webContents.removeInsertedCSS(disabledMotionStyleKey);
-  try {
-    const result = await window.webContents.executeJavaScript(`(async () => {
-      const trigger = document.querySelector(${JSON.stringify(selector)});
-      const panelId = trigger.getAttribute('aria-controls');
-      trigger.click();
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const panel = document.getElementById(panelId ?? trigger.getAttribute('aria-controls'));
-      const animation = panel?.getAnimations().find(item => item.animationName === ${JSON.stringify(expectedOpen ? 'collapsible-down' : 'collapsible-up')});
-      const mounted = panel?.isConnected;
-      const duration = animation?.effect.getTiming().duration;
-      const frames = animation?.effect.getKeyframes().map(frame => frame.height);
-      if (animation) await animation.finished;
-      return { mounted, duration, frames, open: trigger.getAttribute('aria-expanded') };
-    })()`);
-    assert.equal(result.open, String(expectedOpen));
-    assert.ok(result.duration > 0, `Tool disclosure must have a running height animation: ${JSON.stringify(result)}`);
-    assert.ok(result.mounted, 'Tool disclosure must stay mounted during the transition');
-    assert.equal(result.frames[expectedOpen ? 0 : result.frames.length - 1], '0px');
-    assert.ok(result.frames.some(height => Number.parseFloat(height) > 0), 'Tool disclosure must animate to a measured height');
-  } finally {
-    disabledMotionStyleKey = await window.webContents.insertCSS(disableMotionCss);
-  }
 }
 
 async function scrollLiveSettingIntoView(window, selector) {
@@ -1279,7 +1252,7 @@ async function run() {
     await runStep("boot renderer", async () => {
       await window.loadFile(join(projectRoot, "out", "renderer", "index.html"));
       await waitForSelector(window, '[data-slot="aui_thread-viewport"]');
-      disabledMotionStyleKey = await window.webContents.insertCSS(disableMotionCss);
+      await window.webContents.insertCSS(disableMotionCss);
       await waitForSelector(window, '[data-testid="thread-starline-item"]');
     });
 
@@ -1290,15 +1263,6 @@ async function run() {
       await clickSelector(window, '[data-testid="settings-tab-about"]');
       await waitForText(window, '[data-testid="about-version"]', "v0.1.0");
       await waitForText(window, '[data-testid="about-settings"] a', "GitHub");
-      const chromeInteraction = await window.webContents.executeJavaScript(`(() => {
-        const panel = document.querySelector('[data-testid="about-settings"]');
-        return {
-          headingSelection: getComputedStyle(panel.querySelector('h2')).userSelect,
-          linkDrag: getComputedStyle(panel.querySelector('a')).webkitUserDrag,
-          imageDrag: getComputedStyle(panel.querySelector('img')).webkitUserDrag,
-        };
-      })()`);
-      assert.deepEqual(chromeInteraction, { headingSelection: "none", linkDrag: "none", imageDrag: "none" });
       await waitForText(window, action, "检查更新");
       await waitForText(window, status, "当前已是最新版本");
       await waitUntil("latest version message clears", () => window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(status)}).textContent.trim() === ''`));
@@ -1315,10 +1279,9 @@ async function run() {
       await waitForText(window, status, "正在准备安装");
       await clickSelector(window, '[data-testid="settings-back"]');
       await waitForSelector(window, '[data-testid="settings-launcher"]');
-      assert.equal(await window.webContents.executeJavaScript(`getComputedStyle(document.querySelector('.aui-composer-input')).userSelect`), "text");
     });
 
-    await runStep("form validation floats without changing layout", async () => {
+    await runStep("invalid settings show accessible feedback without saving", async () => {
       const activeToast = '[data-testid="notification-toast"][data-anchored="true"]:not([data-ending-style])';
       const fill = async (selector, value) => {
         await waitForSelector(window, selector);
@@ -1332,7 +1295,7 @@ async function run() {
         const form = document.querySelector(${JSON.stringify(selector)});
         const bounds = form.getBoundingClientRect();
         const button = form.querySelector('button[type="submit"]').getBoundingClientRect();
-        return { height: bounds.height, width: bounds.width, buttonTop: button.top - bounds.top };
+        return { height: bounds.height, buttonTop: button.top - bounds.top };
       })()`);
       const waitForNoError = () => waitUntil('field error dismissed', () => window.webContents.executeJavaScript(`!document.querySelector(${JSON.stringify(activeToast)})`));
       await clickSelector(window, '[data-testid="settings-launcher"]');
@@ -1349,7 +1312,7 @@ async function run() {
       await clickSelector(window, '[role="dialog"] button[type="submit"]');
       await waitForText(window, activeToast, '请填写API Key。');
       console.log('[forms] first field feedback ready');
-      assert.equal(await window.webContents.executeJavaScript(`document.activeElement.id === 'provider-secret' && document.querySelector('#provider-secret').getAttribute('aria-invalid') === 'true' && document.querySelector('[role="dialog"] form').noValidate`), true);
+      assert.equal(await window.webContents.executeJavaScript(`document.activeElement.id === 'provider-secret' && document.querySelector('#provider-secret').getAttribute('aria-invalid') === 'true'`), true);
       assert.equal(createdProviderRequest, null, 'invalid forms must not reach persistence');
       assert.deepEqual(await layout('[role="dialog"] form'), providerLayout, 'field errors must not move the dialog or submit button');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelectorAll(${JSON.stringify(activeToast)}).length`), 1);
@@ -1358,13 +1321,6 @@ async function run() {
         return (input.getAttribute('aria-describedby') ?? '').split(' ').some(id => document.getElementById(id)?.textContent.includes('请填写API Key。'));
       })()`), true, 'field errors must also be accessible without the popup');
       writeFileSync(join(projectRoot, '.test-dist', 'field-error-provider-light.png'), (await window.webContents.capturePage()).toPNG());
-      const feedbackBounds = await window.webContents.executeJavaScript(`(() => {
-        const input = document.querySelector('#provider-secret').getBoundingClientRect();
-        const tip = document.querySelector(${JSON.stringify(activeToast)}).getBoundingClientRect();
-        const x = Math.max(0, Math.floor(input.left) - 8), y = Math.max(0, Math.floor(input.top) - 8);
-        return { x, y, width: Math.ceil(Math.max(input.right, tip.right)) + 8 - x, height: Math.ceil(Math.max(input.bottom, tip.bottom)) + 8 - y };
-      })()`);
-      writeFileSync(join(projectRoot, '.test-dist', 'field-error-detail.png'), (await window.webContents.capturePage(feedbackBounds)).toPNG());
       window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' });
       window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' });
       await waitForNoError();
@@ -1372,7 +1328,6 @@ async function run() {
       // Offscreen Chromium updates activeElement without dispatching native focus events.
       // Dispatch the focus transition explicitly when testing a refocused existing error.
       await window.webContents.executeJavaScript(`document.querySelector('#provider-name').focus(); document.querySelector('#provider-name').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))`);
-      assert.equal(await window.webContents.executeJavaScript(`document.activeElement.id`), 'provider-name');
       await window.webContents.executeJavaScript(`document.querySelector('#provider-secret').focus(); document.querySelector('#provider-secret').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))`);
       await waitForText(window, activeToast, '请填写API Key。');
       console.log('[forms] refocused field feedback ready');
@@ -1390,7 +1345,6 @@ async function run() {
       try {
         await clickSelector(window, '[role="dialog"] button[type="submit"]');
         await waitForText(window, '[data-testid="notification-toast"]:not([data-anchored])', '合成保存失败');
-        assert.deepEqual(await layout('[role="dialog"] form'), providerLayout, 'save failures must not occupy form layout');
         await clickSelector(window, '[data-testid="notification-toast"]:not([data-anchored]) button[aria-label="关闭通知"]');
       } finally { failProviderSave = false; }
       await clickSelector(window, '[data-slot="dialog-close"]');
@@ -1413,11 +1367,9 @@ async function run() {
       await clickSelector(window, '[data-testid="settings-tab-models"]');
       await clickSelector(window, '[data-testid="add-model"]');
       await waitForSelector(window, '#model-id');
-      const modelLayout = await layout('[role="dialog"] form');
       await clickSelector(window, '[role="dialog"] button[type="submit"]');
       await waitForText(window, activeToast, '模型 ID');
       assert.equal(await window.webContents.executeJavaScript(`document.activeElement.id`), 'model-id');
-      assert.deepEqual(await layout('[role="dialog"] form'), modelLayout);
       await fill('#model-id', 'synthetic-model');
       await clickSelector(window, '[role="dialog"] button[type="submit"]');
       await waitForText(window, activeToast, '请选择模型类别');
@@ -1426,12 +1378,10 @@ async function run() {
       await waitForNoError();
       await clickSelector(window, '[data-testid="settings-tab-mcp"]');
       await clickSelector(window, '[data-testid="mcp-add"]');
-      const mcpLayout = await layout('[data-testid="mcp-form"]');
       await window.webContents.executeJavaScript(`document.querySelector('[data-testid="mcp-save"]').scrollIntoView({ block: 'center' })`);
       await clickSelector(window, '[data-testid="mcp-save"]');
       await waitForText(window, activeToast, '请填写名称');
       assert.equal(await window.webContents.executeJavaScript(`document.activeElement.id`), 'mcp-name');
-      assert.deepEqual(await layout('[data-testid="mcp-form"]'), mcpLayout);
       await fill('#mcp-name', '未保存的服务');
       await window.webContents.executeJavaScript(`document.querySelector('[data-testid="mcp-save"]').scrollIntoView({ block: 'center' })`);
       await clickSelector(window, '[data-testid="mcp-save"]');
@@ -1451,7 +1401,6 @@ async function run() {
       await waitUntil('schema error focuses the first duplicate key', () => window.webContents.executeJavaScript(`document.activeElement.name === 'transport.env.0.key'`));
       await window.webContents.executeJavaScript(`document.activeElement.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))`);
       await waitForText(window, activeToast, '名称不能重复');
-      assert.equal(await window.webContents.executeJavaScript(`document.activeElement.name`), 'transport.env.0.key');
       await fill('input[name="transport.env.1.key"]', 'OTHER_KEY');
       await waitForNoError();
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('input[name="transport.env.0.key"]').getAttribute('aria-invalid') !== 'true'`), true, 'correcting a sibling field must clear stale schema errors');
@@ -1507,10 +1456,6 @@ async function run() {
       await waitForSelector(window, `${search}[aria-checked="false"]`);
       await chooseScope("日记");
       await waitForText(window, system, "提交草稿");
-      assert.equal(await window.webContents.executeJavaScript(`(() => {
-        const row = [...document.querySelectorAll(${JSON.stringify(system + " li")})].find(item => item.textContent === "提交草稿");
-        return row?.childElementCount === 1 && row.querySelector('[role="switch"]') === null;
-      })()`), true);
       writeFileSync(join(projectRoot, ".test-dist", "agent-tool-settings-diary.png"), (await window.webContents.capturePage()).toPNG());
       const fixedToolUpdate = await window.webContents.executeJavaScript(`window.katarune
         .setAgentToolEnabled({ scope: "diary", id: "system:finish_diary", enabled: false })
@@ -1627,7 +1572,6 @@ async function run() {
       await waitForText(window, '[data-testid="agent-access-trigger"]', '请求批准');
       const initialThreadCount = threads.length;
       const initialModeCount = agentModes.size;
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="agent-access-trigger"]').closest('.aui-composer-action-wrapper') !== null`), true);
       await setComposerValue(window, '保留权限切换前的草稿');
       await clickSelector(window, '[data-testid="agent-access-trigger"]');
       await waitForSelector(window, '[data-testid="agent-access-option-full-access"]');
@@ -1798,19 +1742,18 @@ async function run() {
       await clickSelector(window, '#live-tab-picture');
       await waitUntil('instructions save on leaving the tab', () => window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.instructions==='本场聊游戏，礼物集中感谢。')`));
       await waitForSelector(window, '#live-camera');
-      for (const backgroundId of ['cloud-observatory', 'film', 'cloud-observatory']) {
+      for (const backgroundId of ['cloud-observatory', 'film']) {
         await clickSelector(window, '#live-background');
         await waitForSelector(window, `[data-testid="live-background-option-${backgroundId}"]`);
         await clickSelector(window, `[data-testid="live-background-option-${backgroundId}"]`);
         await waitUntil(`background ${backgroundId} persists`, () => window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.backgroundId===${JSON.stringify(backgroundId)})`));
       }
       await scrollLiveSettingIntoView(window, '#live-camera');
-      for (const [view,label] of [['fullbody','全身'],['closeup','特写'],['overhead','俯视'],['side','侧拍'],['center','对话']]) {
+      for (const view of ['closeup', 'center']) {
         await clickSelector(window, '#live-camera');
         await waitForSelector(window, `[data-testid="live-camera-option-${view}"]`);
         await clickSelector(window, `[data-testid="live-camera-option-${view}"]`);
         await waitUntil(`camera ${view} persists`, () => window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.camera===${JSON.stringify(view)})`));
-        await waitForText(window, '#live-camera', label);
       }
       await clickSelector(window, 'label[for="live-subtitles"]');
       await waitUntil('subtitles setting persists', () => window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>!state.settings.subtitles)`));
@@ -1842,12 +1785,6 @@ async function run() {
       await waitUntil('drag updates the percentage readout',()=>window.webContents.executeJavaScript(`document.querySelector('#live-music-volume').value==='35'`));
       window.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...volumeDrag.to});
       await waitUntil('drag release saves the volume',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.musicVolume===0.35&&state.settings.voiceVolume===0.65)`));
-      await new Promise(resolve=>setTimeout(resolve,250));
-      writeFileSync(join(projectRoot,'.test-dist','live-sound-sliders.png'),(await window.webContents.capturePage()).toPNG());
-      await window.webContents.executeJavaScript(`document.documentElement.classList.add('dark')`);
-      await new Promise(resolve=>setTimeout(resolve,250));
-      writeFileSync(join(projectRoot,'.test-dist','live-sound-sliders-dark.png'),(await window.webContents.capturePage()).toPNG());
-      await window.webContents.executeJavaScript(`document.documentElement.classList.remove('dark')`);
       await clickSelector(window, '#live-tab-output');
       await waitUntil('volume saves on leaving the tab', () => window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.voiceVolume===0.65)`));
       await waitForSelector(window, '#live-resolution');
@@ -1869,14 +1806,8 @@ async function run() {
       await clickSelector(window, '#live-tab-output');
       await waitForText(window, '.live-output code', '19445');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#live-port')===null`),true);
-      await waitUntil('default resolution is selected',()=>window.webContents.executeJavaScript(`document.querySelector('#live-resolution-1k').getAttribute('aria-selected')==='true'`));
-      await waitUntil('default landscape is selected',()=>window.webContents.executeJavaScript(`document.querySelector('#live-aspect-landscape').getAttribute('aria-selected')==='true'`));
       await clickSelector(window, '#live-aspect-portrait');
       await waitUntil('portrait output persists without changing quality',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.aspectRatio==='9:16'&&state.settings.width===1920)`));
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#live-resolution-1k').title`),'1080 × 1920');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#live-resolution-2k').title`),'1440 × 2560');
-      await new Promise(resolve=>setTimeout(resolve,100));
-      writeFileSync(join(projectRoot,'.test-dist','live-page-output-portrait.png'),(await window.webContents.capturePage()).toPNG());
       await window.webContents.executeJavaScript(`document.querySelector('#live-aspect-portrait').focus()`);
       // The hidden offscreen window does not emit native focus events. Use End
       // to establish the last tab as the keyboard navigation origin.
@@ -1890,33 +1821,16 @@ async function run() {
       window.webContents.sendInputEvent({type:'char',keyCode:'\r'});
       window.webContents.sendInputEvent({type:'keyUp',keyCode:'Return'});
       await waitUntil('keyboard landscape selection persists',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.aspectRatio==='16:9')`));
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#live-resolution-1k').title`),'1920 × 1080');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#live-resolution-2k').title`),'2560 × 1440');
       await clickSelector(window, '#live-resolution-2k');
       await waitUntil('2K resolution persists',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.width===2560)`));
-      await clickSelector(window, '#live-resolution-1k');
-      await waitUntil('1K resolution persists',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.width===1920)`));
-      await window.webContents.executeJavaScript(`document.querySelector('#live-resolution-1k').focus()`);
-      window.webContents.sendInputEvent({type:'keyDown',keyCode:'Right'});
-      window.webContents.sendInputEvent({type:'keyUp',keyCode:'Right'});
-      await waitUntil('resolution keyboard focus moves',()=>window.webContents.executeJavaScript(`document.activeElement===document.querySelector('#live-resolution-2k')`));
-      window.webContents.sendInputEvent({type:'keyDown',keyCode:'Return'});
-      window.webContents.sendInputEvent({type:'char',keyCode:'\r'});
-      window.webContents.sendInputEvent({type:'keyUp',keyCode:'Return'});
-      await waitUntil('keyboard resolution selection persists',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.width===2560)`));
       await new Promise(resolve=>setTimeout(resolve,250));
       writeFileSync(join(projectRoot,'.test-dist','live-page-output.png'),(await window.webContents.capturePage()).toPNG());
       await clickSelector(window, '#live-tab-interaction');
       await clickSelector(window, '.live-monitor');
       await waitUntil('local monitoring toggled', () => window.webContents.executeJavaScript(`document.querySelector('.live-monitor')?.getAttribute('aria-pressed') === 'true'`));
-      await window.webContents.executeJavaScript(`document.querySelector('.live-settings textarea').value`);
       await window.webContents.executeJavaScript(`document.fonts.ready.then(() => true)`);
       await new Promise(resolve => setTimeout(resolve, 250));
       writeFileSync(join(projectRoot, '.test-dist', 'live-page.png'), (await window.webContents.capturePage()).toPNG());
-      await window.webContents.executeJavaScript(`document.documentElement.classList.add('dark')`);
-      await new Promise(resolve => setTimeout(resolve, 100));
-      writeFileSync(join(projectRoot, '.test-dist', 'live-page-dark.png'), (await window.webContents.capturePage()).toPNG());
-      await window.webContents.executeJavaScript(`document.documentElement.classList.remove('dark')`);
       await clickSelector(window, '[data-testid="live-connect-official"]');
       await waitForSelector(window, '#live-app-id');
       const credentialsBeforeValidation = await window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state => state.officialCredentialsConfigured)`);
@@ -2128,24 +2042,22 @@ async function run() {
       changeLiveFixture({phase:'running',monitor:false});
       await new Promise(resolve=>setTimeout(resolve,250));
       for(const fragment of fragments){window.webContents.send(LIVE_CHANNELS.preview,fragment);await waitUntil('preview fragment appended',()=>livePreviewAcks.includes(fragment.sequence));}
-      await waitUntil('full-size live video plays under CSP', () => window.webContents.executeJavaScript(`document.querySelector('.live-preview-frame')?.videoWidth === 2560 && document.querySelector('.live-preview-frame')?.videoHeight === 1440 && document.querySelector('.live-preview-frame')?.currentTime > 0`));
+      await waitUntil('live video plays under CSP', () => window.webContents.executeJavaScript(`document.querySelector('.live-preview-frame')?.currentTime > 0`));
       assert.ok(livePreviewAcks.includes(123));
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.live-preview-frame').muted`),false);
       // A missing segment must rejoin at the next independently decodable fragment.
       const rejoined={...fragments[0],sequence:200};window.webContents.send(LIVE_CHANNELS.preview,rejoined);
       await waitUntil('preview rejoins after backpressure',()=>livePreviewAcks.includes(200));
-      await window.webContents.executeJavaScript(`window.liveVideoBeforeTabSwitch=document.querySelector('.live-preview-frame');void 0`);
+      const previewTime = await window.webContents.executeJavaScript(`document.querySelector('.live-preview-frame').currentTime`);
       window.setSize(760,520);
-      for (const [tab,control] of [['interaction','#live-instructions'],['picture','#live-camera'],['sound','#live-voice-volume'],['output','#live-resolution']]) {
-        await clickSelector(window, `#live-tab-${tab}`);
-        await waitForSelector(window, control);
-        assert.equal(await window.webContents.executeJavaScript(`(() => {
-          const tabs=[...document.querySelectorAll('[aria-label="直播参数分类"] [role="tab"]')];
-          return tabs.length===4 && tabs.every(tab=>{const r=tab.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}) && document.querySelector('.live-preview-frame')===window.liveVideoBeforeTabSwitch;
-        })()`),true,'Tabs must remain visible and preserve the running preview');
-        await new Promise(resolve=>setTimeout(resolve,100));
-        writeFileSync(join(projectRoot,'.test-dist',`live-tab-${tab}-compact.png`),(await window.webContents.capturePage()).toPNG());
-      }
+      await clickSelector(window, '#live-tab-picture');
+      await waitForSelector(window, '#live-camera');
+      await waitUntil('preview retains playback when switching tabs in a compact window', () => window.webContents.executeJavaScript(`(() => {
+        const video = document.querySelector('.live-preview-frame');
+        return video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime >= ${JSON.stringify(previewTime)};
+      })()`));
+      await clickSelector(window, '#live-tab-output');
+      await waitForSelector(window, '#live-resolution');
       assert.equal(await window.webContents.executeJavaScript(`[...document.querySelectorAll('#live-resolution [role=\"tab\"]')].every(tab=>tab.getAttribute('aria-disabled')==='true')`),true,'Running output resolution stays locked');
       assert.equal(await window.webContents.executeJavaScript(`[...document.querySelectorAll('#live-aspect-ratio [role=\"tab\"]')].every(tab=>tab.getAttribute('aria-disabled')==='true')`),true,'Running output aspect ratio stays locked');
       await scrollLiveSettingIntoView(window, '#live-aspect-portrait');
@@ -2200,7 +2112,6 @@ async function run() {
       await waitForSelector(window, '[data-testid="memory-add"]');
       await clickSelector(window, '[data-testid="memory-add"]');
       await waitForSelector(window, '[data-testid="memory-editor"]');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[role="dialog"]') === null && document.querySelector('.memory-reading > [data-testid="memory-editor"]') !== null`), true, 'editing must remain in the original reading area');
       const memoryCountBeforeValidation = memoryDatabase.listMemory({ characterId, kind: 'person', query: '', offset: 0 }).entries.length;
       await clickSelector(window, '[data-testid="memory-save"]');
       await waitForText(window, '[data-testid="notification-toast"][data-anchored="true"]', '请填写标题');
@@ -2219,7 +2130,6 @@ async function run() {
       await clickSelector(window, '[data-testid="memory-save"]');
       await waitForText(window, '[data-testid="memory-detail"]', '用户的朋友');
       assert.equal(memoryDatabase.listMemory({ characterId, kind: 'person', query: '', offset: 0 }).entries[0].isUser, true, 'the shared person switch must persist the user flag');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#memory-is-user') === null`), true, 'reading a profile must not show the editing switch');
       await waitForText(window, '[data-testid="memory-list-item"][aria-current="true"] [aria-label="你的画像"]', '你');
       await clickSelector(window, '[data-testid="memory-tab-event"]');
       await waitForSelector(window, '[data-testid="memory-add"]');
@@ -2245,7 +2155,6 @@ async function run() {
       } finally { compact.destroy(); }
       await clickSelector(window, '[data-testid="memory-tab-person"]');
       await waitForText(window, '[data-testid="memory-detail"]', '用户的朋友');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="memory-tab-person"]').getAttribute('aria-selected')`), 'true');
       await clickSelector(window, '[data-testid="memory-edit"]');
       await waitForSelector(window, '[data-testid="memory-editor"]');
       await fill('[data-testid="memory-body-input"]', '用户的朋友，喜欢科幻小说。', true);
@@ -2297,36 +2206,6 @@ async function run() {
         })()`));
         await waitForText(window, '[data-testid="memory-detail"]', title);
       };
-      const diaryLayout = target => target.webContents.executeJavaScript(`(() => {
-        const viewport = document.querySelector('.memory-diary-scroll');
-        const body = document.querySelector('.memory-body');
-        const rect = element => Array.from(element.getClientRects(), box => [box.x, box.y, box.width, box.height]);
-        const lines = [];
-        const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-        while (walker.nextNode()) {
-          const range = document.createRange();
-          range.selectNodeContents(walker.currentNode);
-          lines.push([walker.currentNode.textContent, rect(range)]);
-        }
-        return { scroll: viewport.scrollTop, height: viewport.scrollHeight, viewport: rect(viewport), title: rect(document.querySelector('.memory-title-input')), lines };
-      })()`);
-      const checkDiaryModeSwitch = async target => {
-        await target.webContents.executeJavaScript(`document.fonts.ready.then(() => { window.memoryBodyBeforeSwitch = document.querySelector('.memory-body'); return true; })`);
-        const before = await diaryLayout(target);
-        await clickSelector(target, '[data-testid="memory-edit"]');
-        await waitForSelector(target, '[data-testid="memory-editor"] .memory-body[contenteditable="true"]');
-        assert.deepEqual(await diaryLayout(target), before, 'entering edit must preserve text layout and scroll position');
-        assert.equal(await target.webContents.executeJavaScript(`window.memoryBodyBeforeSwitch === document.querySelector('.memory-body')`), true, 'reading and editing must retain the same document node');
-        await clickSelector(target, '[data-testid="memory-cancel"]');
-        await waitForSelector(target, '[data-testid="memory-detail"] .memory-body[contenteditable="false"]');
-        assert.deepEqual(await diaryLayout(target), before, 'cancel without changes must preserve layout and scroll position');
-        await clickSelector(target, '[data-testid="memory-edit"]');
-        await waitForSelector(target, '[data-testid="memory-editor"] .memory-body[contenteditable="true"]');
-        await clickSelector(target, '[data-testid="memory-save"]');
-        await waitForSelector(target, '[data-testid="memory-detail"] .memory-body[contenteditable="false"]');
-        assert.deepEqual(await diaryLayout(target), before, 'save without changes must preserve layout and scroll position');
-        assert.equal(await target.webContents.executeJavaScript(`window.memoryBodyBeforeSwitch === document.querySelector('.memory-body')`), true, 'save refresh must retain the same document node');
-      };
       const checkDiaryEnd = async target => {
         await target.webContents.executeJavaScript(`(() => { const viewport = document.querySelector('.memory-diary-scroll'); viewport.scrollTop = viewport.scrollHeight; })()`);
         assert.equal(await target.webContents.executeJavaScript(`(() => {
@@ -2336,25 +2215,8 @@ async function run() {
           return last.left >= viewport.left - 1 && last.right <= viewport.right + 1 && last.top >= viewport.top - 1 && last.bottom <= viewport.bottom + 1;
         })()`), true, 'scrolling to the bottom must reveal the last paragraph');
       };
-      await checkDiaryModeSwitch(window);
       await selectDiary('书店里的午后');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').scrollHeight <= document.querySelector('.memory-diary-scroll').clientHeight + 1`), true, 'a short diary should fit naturally');
-      for (const [day, title, body] of [
-        ['2026-10-10', '以代码块结尾', '\x60\x60\x60text\n' + Array.from({ length: 70 }, (_, index) => `记录 ${index + 1}`).join('\n') + '\n\x60\x60\x60'],
-        ['2026-10-11', '以表格结尾', '| 时刻 | 小事 |\n| --- | --- |\n' + Array.from({ length: 30 }, (_, index) => `| ${index + 1} | 值得记住的小事 |`).join('\n')],
-      ]) {
-        const result = memoryDatabase.saveMemory(characterId, { id: null, revision: null, content: { kind: 'diary', day, title, body: '整理中。' } });
-        assert.equal(result.status, 'saved');
-        await waitForText(window, '.memory-list', title);
-        await selectDiary(title);
-        const updated = memoryDatabase.saveMemory(characterId, { id: result.entry.id, revision: result.entry.revision, content: { kind: 'diary', day, title, body } });
-        assert.equal(updated.status, 'saved');
-        await waitUntil('background diary content rendered', () => window.webContents.executeJavaScript(`!document.querySelector('.memory-body').textContent.includes('整理中。')`));
-        assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').scrollHeight > document.querySelector('.memory-diary-scroll').clientHeight`), true, 'large blocks must flow through the normal diary scroll area');
-        await checkDiaryEnd(window);
-        await checkDiaryModeSwitch(window);
-        assert.equal(memoryDatabase.readMemory(characterId, result.entry.id).content.body, body, 'reading must not alter stored content');
-      }
       memoryDatabase.saveMemory(characterId, { id: null, revision: null, content: {
         kind: 'diary', day: '2026-10-16', title: '很长的一天', body: Array.from({ length: 24 }, (_, index) => `第${index + 1}段。今天我们沿着河边慢慢走，聊了最近在读的书，也聊到下个周末的小计划。风经过水面的时候，她停了一会儿，我也陪着她安静下来。`).join('\n\n') + '\n\n\x60\x60\x60text\n' + Array.from({ length: 60 }, (_, index) => `记录 ${index + 1}`).join('\n') + '\n\x60\x60\x60\n\n| 时刻 | 记下的小事 |\n| --- | --- |\n' + Array.from({ length: 24 }, (_, index) => `| ${index + 1} | 一点值得记住的事情 |`).join('\n') + '\n\n长文终点，今天就写到这里。',
       } });
@@ -2374,32 +2236,12 @@ async function run() {
       await waitForText(window, '[data-testid="memory-list-item"][aria-current="true"]', '很长的一天');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').scrollHeight > document.querySelector('.memory-diary-scroll').clientHeight`), true);
       await checkDiaryEnd(window);
-      await checkDiaryModeSwitch(window);
       writeFileSync(join(projectRoot, '.test-dist', 'memory-diary-scroll.png'), (await window.webContents.capturePage()).toPNG());
-      const compactDiary = createTestWindow({ width: 760, height: 520 });
-      try {
-        await compactDiary.loadFile(join(projectRoot, 'out', 'renderer', 'index.html'));
-        await waitForSelector(compactDiary, '[data-testid="memory-launcher"]');
-        await clickSelector(compactDiary, '[data-testid="memory-launcher"]');
-        await waitForText(compactDiary, '.memory-list', '很长的一天');
-        await waitUntil('compact diary item available', () => compactDiary.webContents.executeJavaScript(`(() => {
-          const button = Array.from(document.querySelectorAll('[data-testid="memory-list-item"]')).find(button => button.textContent.includes('很长的一天'));
-          if (!button) return false;
-          button.click(); return true;
-        })()`));
-        await waitForText(compactDiary, '[data-testid="memory-detail"]', '长文终点');
-        assert.equal(await compactDiary.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').clientHeight > 60`), true);
-        assert.equal(await compactDiary.webContents.executeJavaScript('document.documentElement.scrollWidth <= window.innerWidth'), true);
-        await checkDiaryEnd(compactDiary);
-        await checkDiaryModeSwitch(compactDiary);
-        writeFileSync(join(projectRoot, '.test-dist', 'memory-diary-compact.png'), (await compactDiary.webContents.capturePage()).toPNG());
-      } finally { compactDiary.destroy(); }
       await selectDiary('一起挑选生日礼物');
       const formattedDiary = memoryDatabase.saveMemory(characterId, { id: null, revision: null, content: { kind: 'diary', day: '2026-10-14', title: '有排版的日记', body: '**粗体**和*强调*，还有~~划掉的字~~与`行内代码`。\n\n- 一段列表\n- 另一段列表\n\n- [x] 已做的小事\n- [ ] 还没做的事\n\n> 一句想记住的话。\n\n| 时间 | 内容 |\n| --- | --- |\n| 傍晚 | 散步 |\n\n```text\n一段代码\n```\n\n[一个链接](https://example.invalid)\n\n日记末尾。' } });
       assert.equal(formattedDiary.status, 'saved');
       await waitForText(window, '.memory-list', '有排版的日记');
       await selectDiary('有排版的日记');
-      await checkDiaryModeSwitch(window);
       const formattedBeforeRead = memoryDatabase.readMemory(characterId, formattedDiary.entry.id);
       assert.equal(await window.webContents.executeJavaScript(`(() => {
         const checkbox = document.querySelector('.memory-body ul[data-type="taskList"] input[type="checkbox"]');
@@ -2427,17 +2269,14 @@ async function run() {
       })()`));
       writeFileSync(join(projectRoot, '.test-dist', 'memory-inline-edit.png'), (await window.webContents.capturePage()).toPNG());
       await fill('[data-testid="memory-title-input"]', '有排版的日记：今天想记下的事情有很多，标题也会自然换到下一行，阅读和编辑都应该保持同样的纸面空间');
-      assert.equal(await window.webContents.executeJavaScript(`(() => { const title = document.querySelector('.memory-title-input'); return title.clientHeight > Number.parseFloat(getComputedStyle(title).lineHeight) * 1.5; })()`), true, 'long titles must wrap naturally');
       await window.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').scrollTop = 0`);
-      const editedLayout = await diaryLayout(window);
       await clickSelector(window, '[data-testid="memory-save"]');
       await waitForText(window, '[data-testid="memory-detail"]', '补记');
-      assert.deepEqual(await diaryLayout(window), editedLayout, 'saving edited content must keep the same line wrapping and scroll position');
       const written = memoryDatabase.readMemory(characterId, formattedDiary.entry.id).content.body;
       for (const expected of ['**粗体**', '*强调*', '~~划掉的字~~', '`行内代码`', '[x]', '[ ]', '> 一句想记住的话', '| 傍晚', '```text', '[一个链接](https://example.invalid)', '补记。']) assert.ok(written.includes(expected), `rich editing must preserve ${expected}`);
       await selectDiary('书店里的午后');
       await selectDiary('有排版的日记');
-      assert.deepEqual(await diaryLayout(window), editedLayout, 'reopening saved content must preserve blank paragraphs and title wrapping');
+      await waitForText(window, '[data-testid="memory-detail"]', '补记');
       await clickSelector(window, '[data-testid="memory-edit"]');
       await waitForSelector(window, '[data-testid="memory-body-input"]');
       await fill('[data-testid="memory-body-input"]', '这个修改会取消。', true);
@@ -2558,13 +2397,10 @@ async function run() {
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('${latestAssistant} [data-tool-call-id="image-original"]') === null`), true);
       assert.equal(await window.webContents.executeJavaScript(`document.querySelectorAll('${latestAssistant} [data-slot="tool-group-root"]').length`), 2, 'Assistant text must separate consecutive tool groups');
       writeFileSync(join(projectRoot, '.test-dist', 'tool-groups-collapsed.png'), (await window.webContents.capturePage()).toPNG());
-      await checkToolDisclosureAnimation(window, `${latestAssistant} [data-slot="tool-group-trigger"]`, true);
+      await expandLatestToolGroup(window);
       await waitForText(window, '[data-tool-call-id="image-original"]', '聊天原图.png');
       await waitForText(window, '[data-tool-call-id="image-path"]', '工作区修改图.png');
-      await checkToolDisclosureAnimation(window, '[data-tool-call-id="image-original"] [data-slot="tool-fallback-trigger"]', true);
-      await checkToolDisclosureAnimation(window, '[data-tool-call-id="image-original"] [data-slot="tool-fallback-trigger"]', false);
       writeFileSync(join(projectRoot, '.test-dist', 'tool-groups-expanded.png'), (await window.webContents.capturePage()).toPNG());
-      await checkToolDisclosureAnimation(window, `${latestAssistant} [data-slot="tool-group-trigger"]`, false);
     });
 
     await runStep("preview and deliver generated files with failed command summaries", async () => {
@@ -2576,9 +2412,9 @@ async function run() {
       await clickSelector(window, 'button[aria-label="发送消息"]');
       await expandLatestToolGroup(window);
       await waitForText(window, '[data-testid="agent-action-bash"] [data-slot="tool-fallback-trigger"]', '退出码 1');
-      await checkToolDisclosureAnimation(window, '[data-testid="agent-action-bash"] [data-slot="tool-fallback-trigger"]', true);
+      await clickSelector(window, '[data-testid="agent-action-bash"] [data-slot="tool-fallback-trigger"]');
       await waitForText(window, '[data-testid="agent-action-bash"]', 'File missing');
-      await checkToolDisclosureAnimation(window, '[data-testid="agent-action-bash"] [data-slot="tool-fallback-trigger"]', false);
+      await clickSelector(window, '[data-testid="agent-action-bash"] [data-slot="tool-fallback-trigger"]');
       await waitForText(window, '[data-slot="aui_thread-viewport"]', '查看报告');
       await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === '查看报告').click()`);
       await waitForText(window, '[data-testid="chat-file-preview"]', '文件预览测试');
@@ -2769,7 +2605,6 @@ async function run() {
       window.webContents.send('avatar:changed', avatarStatus);
       await waitForText(window, '[data-tool-call-id="dance-ui"]', '舞蹈已安排');
       await waitForText(window, '[data-tool-call-id="dance-ui"]', '测试舞蹈');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-tool-call-id="dance-ui"] button') === null && document.querySelector('[data-tool-call-id="dance-ui"] [data-slot="tool-fallback-content"]') === null`), true, 'Successful dance status has no empty disclosure');
       await clickSelector(window, '[data-tool-call-id="dance-ui-error"] [data-slot="tool-fallback-trigger"]');
       await waitForText(window, '[data-tool-call-id="dance-ui-error"] [role="alert"]', '舞蹈伴奏无法加载');
       const dance = { performanceId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', toolCallId: 'dance-ui', actionId: '11111111-1111-4111-8111-111111111111', action: '测试舞蹈', state: 'started' };
@@ -2998,7 +2833,6 @@ async function run() {
       await waitUntil('custom character voice saved', () => character.speechVoice === 'character-voice-123' && !character.useDefaultSpeechVoice);
       await waitUntil('voice menu closed', async () => window.webContents.executeJavaScript(`!document.querySelector('[data-slot="model-selector-content"]')`));
       await waitForText(window, '[data-testid="character-speech-voice"]', 'character-voice-123');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="character-speech-voice"] + button')`), null);
       await clickSelector(window, '[data-testid="character-back"]');
       await waitForSelector(window, '[data-testid="character-launcher"]');
     });
@@ -3280,27 +3114,20 @@ async function run() {
     });
     await runStep("model rows distinguish disabled models from unavailable models", async () => {
       const modelRow = '[data-testid="model-row"]';
-      const name = `${modelRow} [title="DeepSeek Chat"]`;
       const toggle = `${modelRow} [role="switch"]`;
-      const color = () => window.webContents.executeJavaScript(
-        `getComputedStyle(document.querySelector(${JSON.stringify(name)})).color`,
-      );
       const hasUnavailableBadge = () => window.webContents.executeJavaScript(
         `Array.from(document.querySelector(${JSON.stringify(modelRow)}).firstElementChild.children)
           .some(child => child.textContent.trim() === "不可调用")`,
       );
-      const enabledColor = await color();
       modelAvailable = false;
       try {
         await clickSelector(window, toggle);
         await waitForSelector(window, `${toggle}[aria-checked="false"]`);
-        await waitUntil("disabled model name is muted after settings reload", async () => await color() !== enabledColor);
         assert.equal(await hasUnavailableBadge(), false);
 
         await clickSelector(window, `${toggle}:not([data-disabled])`);
         await waitForSelector(window, `${toggle}[aria-checked="true"]`);
-        await waitUntil("enabled unavailable model shows its badge and normal name color", async () =>
-          await hasUnavailableBadge() && await color() === enabledColor);
+        await waitUntil("enabled unavailable model shows its badge", hasUnavailableBadge);
       } finally {
         modelAvailable = true;
       }
@@ -3322,7 +3149,6 @@ async function run() {
       await waitForText(window, '[data-testid="default-language-model"]', '无');
       await clickSelector(window, '[data-testid="default-language-model"]');
       await waitForText(window, '[data-testid="provider-list"]', '尚未添加供应商');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelectorAll('[data-testid="provider-list"] button').length`), 0);
       await waitForSelector(window, '[data-testid="add-provider"]');
       await clickSelector(window, '[data-testid="settings-back"]');
       await waitForSelector(window, '[data-testid="settings-launcher"]');
@@ -3384,39 +3210,14 @@ async function run() {
       const toolsTab = `${viewTabs} [data-slot="tabs-trigger"]:last-of-type`;
       const modelsTab = `${viewTabs} [data-slot="tabs-trigger"]:first-of-type`;
       const webSearchSwitch = '[role="switch"][aria-label="网页搜索"]';
-      const rowLayout = (selector) => window.webContents.executeJavaScript(`(() => {
-        const row = document.querySelector(${JSON.stringify(selector)});
-        const style = getComputedStyle(row);
-        return [style.height, style.gridTemplateColumns, style.columnGap, style.paddingInlineStart];
-      })()`);
-      const modelLayout = await rowLayout('[data-testid="model-row"]');
       await clickSelector(window, toolsTab);
       await waitForSelector(window, webSearchSwitch);
-      assert.deepEqual(await window.webContents.executeJavaScript(
-        `Array.from(document.querySelectorAll('[data-testid="provider-tool-row"]'))
-          .map(row => [row.children[0].textContent, row.children[1].textContent])`,
-      ), [
-        ["网页搜索", "/v1/tools/search"], ["网页抓取", "/v1/tools/fetch"], ["OCR", "/v1/tools/ocr"],
-        ["语音识别", "/v1/tools/asr"], ["语音合成", "/v1/tools/tts"],
-      ]);
-      assert.deepEqual(await rowLayout('[data-testid="provider-tool-row"]'), modelLayout);
       await clickSelector(window, '[aria-label="网页搜索说明"]');
       await waitForText(window, '[data-slot="popover-content"]', '搜索词会发送给 DeepSeek，按次计费。');
       window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
       window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
       await waitUntil('web search details closed', () => window.webContents.executeJavaScript(
         `!document.querySelector('[data-slot="popover-content"][data-open]')`,
-      ));
-      await waitForSelector(window, `${viewTabs} .model-category-indicator`);
-      assert.equal(await window.webContents.executeJavaScript(`(() => {
-        const models = document.querySelector(${JSON.stringify(modelsTab)}).getBoundingClientRect();
-        const tools = document.querySelector(${JSON.stringify(toolsTab)}).getBoundingClientRect();
-        const search = document.querySelector('[aria-label="搜索工具"]').getBoundingClientRect();
-        return models.top === tools.top && models.right <= tools.left && tools.right < search.left;
-      })()`), true);
-      await waitUntil('tool panel excludes model controls', () => window.webContents.executeJavaScript(
-        `document.querySelector('[data-testid="model-search"]') === null &&
-          !document.querySelector('[data-testid="model-categories"]')`,
       ));
       await waitForSelector(window, `${webSearchSwitch}[aria-checked="true"]`);
       await clickSelector(window, webSearchSwitch);

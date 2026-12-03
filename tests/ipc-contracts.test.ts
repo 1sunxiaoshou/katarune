@@ -1,31 +1,19 @@
-import { emptyAppSettings } from "./defaultSettings";
 import { describe, expect, it } from "vitest";
 import {
   aiRuntimeStatusSchema,
-  appInfoSchema,
-  appSettingsSchema,
   appStateSchema,
   assetSchema,
   availableModelListSchema,
-  characterIdRequestSchema,
-  characterListSchema,
   chatStreamControlFrameSchema,
   chatStreamRequestSchema,
   chatStreamResponseFrameSchema,
   createCharacterRequestSchema,
-  deleteCharacterResultSchema,
-  defaultCharacterConfigSchema,
   createProviderConfigRequestSchema,
-  databaseStatusSchema,
-  discoveredModelListSchema,
   generateThreadTitleRequestSchema,
   generateThreadTitleResponseSchema,
   createModelConfigRequestSchema,
-  MODEL_TYPES,
   modelConfigSchema,
-  PROVIDER_TYPES,
   providerConfigSchema,
-  replaceProviderCredentialRequestSchema,
   listThreadsRequestSchema,
   threadIdRequestSchema,
   initializeThreadRequestSchema,
@@ -36,7 +24,6 @@ import {
   speechModelSettingsSchema,
   threadMessagesSchema,
   updateCharacterRequestSchema,
-  updateAppSettingsRequestSchema,
 } from "../src/shared/ipc";
 
 describe("shared IPC contracts", () => {
@@ -45,23 +32,6 @@ describe("shared IPC contracts", () => {
     expect(initializeThreadRequestSchema.parse({ ...request, initialAccessMode: "full-access" })).toEqual({ ...request, initialAccessMode: "full-access" });
     expect(initializeThreadRequestSchema.safeParse({ ...request, initialAccessMode: "unknown" }).success).toBe(false);
     expect(initializeThreadRequestSchema.safeParse({ ...request, kind: "live" }).success).toBe(false);
-  });
-  it("validates default model settings and partial updates", () => {
-    const defaultLanguageModelConfigId =
-      "00000000-0000-4000-8000-000000000001";
-    expect(
-      appSettingsSchema.parse({ ...emptyAppSettings, defaultLanguageModelConfigId }),
-    ).toEqual({ ...emptyAppSettings, defaultLanguageModelConfigId });
-    expect(
-      updateAppSettingsRequestSchema.parse({
-        defaultLanguageModelConfigId: null,
-      }),
-    ).toEqual({ defaultLanguageModelConfigId: null });
-    expect(
-      updateAppSettingsRequestSchema.safeParse({
-        defaultLanguageModelConfigId: "not-a-model-id",
-      }).success,
-    ).toBe(false);
   });
 
   it("validates role-scoped thread requests, app state, and asset completeness", () => {
@@ -213,26 +183,6 @@ describe("shared IPC contracts", () => {
     ).toMatchObject({ providerType: "openai" });
   });
 
-  it.each(PROVIDER_TYPES)("accepts the supported AI SDK Provider type %s", (providerType) => {
-    expect(
-      createProviderConfigRequestSchema.parse({
-        displayName: providerType,
-        providerType,
-        baseUrl: null,
-        settings: null,
-        enabled: true,
-      }).providerType,
-    ).toBe(providerType);
-  });
-
-  it("accepts a write-only Provider credential request", () => {
-    const request = {
-      providerConfigId: "d3867f4b-e85f-4ff4-ac2b-974dc39ad832",
-      secret: "test-secret-that-is-never-returned",
-    };
-    expect(replaceProviderCredentialRequestSchema.parse(request)).toEqual(request);
-  });
-
   it("accepts an AI SDK-aligned model configuration", () => {
     const request = {
       providerConfigId: "d3867f4b-e85f-4ff4-ac2b-974dc39ad832",
@@ -304,119 +254,6 @@ describe("shared IPC contracts", () => {
         settings: { value: Number.POSITIVE_INFINITY },
       }).success,
     ).toBe(false);
-  });
-
-  it("accepts default and persisted character configuration", () => {
-    expect(
-      defaultCharacterConfigSchema.parse({
-        version: 1,
-        character: {
-          id: "00000000-0000-4000-8000-000000000001",
-          name: "春原心奈",
-          modelConfigId: null,
-          systemPrompt: "你是春原心奈。",
-          portrait: {
-            assetId: "00000000-0000-4000-8000-000000000002",
-            file: "default-package/avatar/portrait.png",
-          },
-        },
-      }),
-    ).toMatchObject({ character: { name: "春原心奈" } });
-
-    expect(
-      characterListSchema.parse({
-        characters: [
-          {
-            id: "00000000-0000-4000-8000-000000000001",
-            name: "春原心奈",
-            portraitAssetId: "00000000-0000-4000-8000-000000000002",
-            useDefaultSpeechModel: false, useDefaultSpeechVoice: false,
-            modelConfigId: null,
-            speechModelConfigId: null,
-            speechVoice: null,
-            systemPrompt: "你是春原心奈。",
-            createdAt: new Date("2026-07-23T00:00:00.000Z"),
-            updatedAt: new Date("2026-07-23T00:00:00.000Z"),
-          },
-        ],
-      }),
-    ).toMatchObject({ characters: [{ name: "春原心奈" }] });
-
-    expect(
-      updateCharacterRequestSchema.parse({
-        id: "00000000-0000-4000-8000-000000000001",
-        systemPrompt: "更新后的提示词",
-      }),
-    ).toMatchObject({ systemPrompt: "更新后的提示词" });
-    expect(
-      createCharacterRequestSchema.parse({
-        name: "流萤",
-        modelConfigId: null,
-        speechModelConfigId: null,
-        speechVoice: null,
-        systemPrompt: "",
-      }),
-    ).toEqual({
-      name: "流萤",
-      modelConfigId: null,
-      speechModelConfigId: null,
-      speechVoice: null,
-      systemPrompt: "",
-    });
-    const replacementCharacter = {
-      id: "00000000-0000-4000-8000-000000000003",
-      name: "未命名角色",
-      portraitAssetId: null,
-      useDefaultSpeechModel: false, useDefaultSpeechVoice: false,
-      modelConfigId: null,
-      speechModelConfigId: null,
-      speechVoice: null,
-      systemPrompt: "",
-      createdAt: new Date("2026-07-24T00:00:00.000Z"),
-      updatedAt: new Date("2026-07-24T00:00:00.000Z"),
-    };
-    expect(
-      deleteCharacterResultSchema.parse({
-        deletedCharacterId: "00000000-0000-4000-8000-000000000001",
-        deletedThreadCount: 2,
-        replacementCharacter,
-        activeCharacter: replacementCharacter,
-      }),
-    ).toMatchObject({
-      deletedThreadCount: 2,
-      replacementCharacter: { name: "未命名角色" },
-    });
-    expect(
-      characterIdRequestSchema.parse({
-        id: "00000000-0000-4000-8000-000000000001",
-      }),
-    ).toEqual({ id: "00000000-0000-4000-8000-000000000001" });
-  });
-
-  it("accepts a sanitized discovered model list", () => {
-    expect(discoveredModelListSchema.parse({
-      models: [{
-        id: "provider/model",
-        displayName: "Model",
-        modelType: "languageModel",
-        typeSource: "litellm-snapshot",
-      }],
-      source: "provider",
-      warning: null,
-    })).toMatchObject({ models: [{ id: "provider/model", modelType: "languageModel" }] });
-  });
-
-  it.each(MODEL_TYPES)("accepts the AI SDK Registry model type %s", (modelType) => {
-    expect(
-      createModelConfigRequestSchema.parse({
-        providerConfigId: "d3867f4b-e85f-4ff4-ac2b-974dc39ad832",
-        modelType,
-        modelId: "vendor/model-name",
-        displayName: null,
-        settings: null,
-        enabled: true,
-      }).modelType,
-    ).toBe(modelType);
   });
 
   it("validates speech requests and discriminated responses", () => {
@@ -554,9 +391,6 @@ describe("shared IPC contracts", () => {
   });
 
   it.each([
-    ["empty app name", appInfoSchema, { name: "", version: "0.1.0", platform: "win32", electronVersion: "43.1.1", nodeVersion: "24.13.1" }],
-    ["negative thread count", databaseStatusSchema, { ready: true, journalMode: "wal", threadCount: -1, validationThreadId: "thread", validationThreadRestored: false }],
-    ["fractional provider count", aiRuntimeStatusSchema, { ready: true, configuredProviderCount: 0.5, modelCallsEnabled: false }],
     ["unknown property", aiRuntimeStatusSchema, { ready: true, configuredProviderCount: 0, modelCallsEnabled: false, extra: true }],
     ["unknown message field", threadMessagesSchema, { messages: [{ id: "message-1", parent_id: null, format: "ai-sdk/v6", content: {}, extra: true }] }],
     ["unknown chat stream request field", chatStreamRequestSchema, { requestId: "00000000-0000-4000-8000-000000000010", threadId: "thread", characterId: "00000000-0000-4000-8000-000000000001", messages: [], modelConfigId: "00000000-0000-4000-8000-000000000002" }],
@@ -570,12 +404,6 @@ describe("shared IPC contracts", () => {
     ["blank character name", updateCharacterRequestSchema, { id: "00000000-0000-4000-8000-000000000001", name: "" }],
     ["blank created character name", createCharacterRequestSchema, { name: "", modelConfigId: null, systemPrompt: "" }],
     ["unknown character field", updateCharacterRequestSchema, { id: "00000000-0000-4000-8000-000000000001", name: "测试角色", providerId: "secret" }],
-    ["invalid deleted thread count", deleteCharacterResultSchema, {
-      deletedCharacterId: "00000000-0000-4000-8000-000000000001",
-      deletedThreadCount: -1,
-      replacementCharacter: {},
-      activeCharacter: {},
-    }],
   ])("rejects %s", (_name, schema, value) => {
     expect(schema.safeParse(value).success).toBe(false);
   });

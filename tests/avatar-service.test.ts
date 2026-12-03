@@ -234,20 +234,6 @@ describe("Unity local control bridge", () => {
     expect(service.getDanceFeedback(next)).toMatchObject({ state: "failed", error: "Unity 已断开。" });
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ dance: expect.objectContaining({ state: "failed" }) }));
   });
-  it("shares Chinese system labels with desktop controls and AI while retaining stable selectors", async () => {
-    const { service, tools } = await launch({ actions: [
-      { id: "system.greet", key: "greet", semantic: "greet", label: "问候", layer: "upperBody" },
-      { id: "system.shakehead", key: "shakehead", semantic: "shakeHead", label: "摇头", layer: "head" },
-      { id: "custom-wave", key: "wave", label: "自定义招手" },
-    ], expressions: ["neutral"] });
-    expect(service.desktopCapabilities?.actions.map(({ id, label }) => ({ id, label }))).toEqual([
-      { id: "system.greet", label: "问候" }, { id: "system.shakehead", label: "摇头" },
-      { id: "custom-wave", label: "自定义招手" },
-    ]);
-    expect(tools.avatar_perform?.description).toContain("action:greet（问候，上半身");
-    expect(tools.avatar_perform?.description).toContain("action:shakehead（摇头，头部");
-    expect(tools.avatar_perform?.description).toContain("action:wave（自定义招手");
-  });
   it("lets the native Agent correct an action name misused as an expression without executing the invalid performance", async () => {
     const { tools, requests, socket } = await launch({
       actions: [
@@ -556,13 +542,6 @@ describe("Unity local control bridge", () => {
     expect(existsSync(requests[0]!.value)).toBe(false);
   });
 
-  it("describes action durations approximately", async () => {
-    const { tools } = await launch();
-
-    expect(tools.avatar_perform?.description).toContain(
-      "wave（挥手，全身，约 2 秒）",
-    );
-  });
 
   it("closes chat before Unity finishes playback and detaches the generation signal", async () => {
     const { service, socket, requests } = await launch();

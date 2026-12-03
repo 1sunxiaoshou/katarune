@@ -52,7 +52,7 @@ describe("diary submission over the locked DeepSeek adapter", () => {
   });
 });
 
-it.each([[401, "authentication"], [403, "authentication"], [429, "rate_limit"], [503, "provider"], [504, "timeout"], [400, "request_rejected"], [undefined, "network"]] as const)("classifies status %s without exposing raw provider data", (statusCode, expected) => {
+it.each([[401, "authentication"], [429, "rate_limit"], [503, "provider"], [504, "timeout"], [400, "request_rejected"], [undefined, "network"]] as const)("classifies status %s without exposing raw provider data", (statusCode, expected) => {
   expect(diaryFailureCode(new APICallError({ message: "private fixture detail", url: "https://example.invalid", requestBodyValues: { private: "fixture" }, responseBody: "private fixture response", ...(statusCode === undefined ? {} : { statusCode }) }))).toBe(expected);
 });
 

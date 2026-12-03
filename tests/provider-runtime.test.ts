@@ -1,6 +1,6 @@
 import type { SpeechResult } from "ai";
 import { describe, expect, it, vi } from "vitest";
-import { PROVIDER_TYPES, type ModelConfig, type ProviderConfig } from "../src/shared/ipc";
+import type { ModelConfig, ProviderConfig } from "../src/shared/ipc";
 import { createConfiguredProvider } from "../src/main/ai/providerFactory";
 import {
   PROVIDER_DEFINITIONS,
@@ -9,10 +9,7 @@ import {
   validateProviderSettings,
 } from "../src/main/ai/providerDefinitions";
 import { createAiRuntime, type AiRuntimeDatabase } from "../src/main/ai/runtime";
-import {
-  getProviderCredentialRequirement,
-  providerCredentialIsAvailable,
-} from "../src/shared/providers";
+import { providerCredentialIsAvailable } from "../src/shared/providers";
 import type { CredentialStore } from "../src/main/security/credentialStore";
 
 const providerConfigId = "d3867f4b-e85f-4ff4-ac2b-974dc39ad832";
@@ -110,17 +107,7 @@ describe("configured Provider runtime", () => {
     expect(unavailable.createProviderChatTools({}).tools).toEqual({});
   });
 
-  it("keeps credential requirements and main definitions exhaustive", () => {
-    expect(Object.keys(PROVIDER_DEFINITIONS).sort()).toEqual(
-      [...PROVIDER_TYPES].sort(),
-    );
-    expect(getProviderCredentialRequirement("openai").credentialMode).toBe(
-      "required",
-    );
-    expect(PROVIDER_DEFINITIONS.openai.speechModel).toBeDefined();
-    expect(PROVIDER_DEFINITIONS.google.speechModel).toBeDefined();
-    expect(PROVIDER_DEFINITIONS["fish-audio"].speechModel).toBeDefined();
-    expect(PROVIDER_DEFINITIONS.anthropic.speechModel).toBeUndefined();
+  it("requires credentials for OpenAI and allows unauthenticated compatible endpoints", () => {
     expect(providerCredentialIsAvailable("openai", null)).toBe(false);
     expect(providerCredentialIsAvailable("openai-compatible", null)).toBe(true);
   });

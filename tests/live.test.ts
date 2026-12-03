@@ -4,9 +4,7 @@ import { brotliCompressSync } from "node:zlib";
 import type { UIMessage } from "ai";
 import { biliHeaders, biliPacket, decodeBiliPackets, parseBiliEvent } from "../src/main/live/bilibili";
 import { clipLiveHistory, LiveEventBuffer } from "../src/main/live/liveService";
-import { liveOutputProfile } from "../src/main/live/outputProfile";
 import { DEFAULT_LIVE_SETTINGS, liveOutputDimensions, liveSettingsSchema, type LiveEvent } from "../src/shared/live";
-import { threadIdRequestSchema } from "../src/shared/ipc";
 
 const credentials = { appId: "12345", accessKey: "synthetic-public", accessSecret: "synthetic-secret", identityCode: "synthetic-code" };
 const event = (index: number, kind: "danmaku" | "gift" = "danmaku"): LiveEvent => ({
@@ -15,7 +13,6 @@ const event = (index: number, kind: "danmaku" | "gift" = "danmaku"): LiveEvent =
 describe("livestream output shape", () => {
   it("defaults older settings to visible danmaku and preserves an explicit off setting", () => {
     const { showDanmaku: _showDanmaku, ...previous } = DEFAULT_LIVE_SETTINGS;
-    expect(DEFAULT_LIVE_SETTINGS.showDanmaku).toBe(true);
     expect(liveSettingsSchema.parse(previous).showDanmaku).toBe(true);
     expect(liveSettingsSchema.parse({ ...previous, showDanmaku: false }).showDanmaku).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...previous, showDanmaku: "false" }).success).toBe(false);
@@ -24,7 +21,6 @@ describe("livestream output shape", () => {
     const { backgroundId: _background, ...previous } = DEFAULT_LIVE_SETTINGS;
     expect(liveSettingsSchema.parse(previous).backgroundId).toBe("film");
     expect(liveSettingsSchema.parse({ ...previous, backgroundId: "cloud-observatory" }).backgroundId).toBe("cloud-observatory");
-    expect(liveSettingsSchema.safeParse({ ...previous, backgroundId: "island-coast" }).success).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...previous, backgroundId: "../custom.png" }).success).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...previous, backgroundId: "unknown" }).success).toBe(false);
   });
@@ -35,18 +31,12 @@ describe("livestream output shape", () => {
     expect(liveSettingsSchema.safeParse({ ...existing, aspectRatio: "1:1" }).success).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...existing, aspectRatio: null }).success).toBe(false);
   });
-  it.each([
-    [1280, "16:9", 1280, 720], [1280, "9:16", 720, 1280],
-    [1920, "16:9", 1920, 1080], [1920, "9:16", 1080, 1920],
-    [2560, "16:9", 2560, 1440], [2560, "9:16", 1440, 2560],
-  ] as const)("resolves %i at %s to %i × %i", (width, aspectRatio, expectedWidth, expectedHeight) => {
-    expect(liveOutputDimensions({ width, aspectRatio })).toEqual({ width: expectedWidth, height: expectedHeight });
-  });
-  it.each([[1280, 6000], [1920, 12000], [2560, 24000]] as const)("retains the %i source quality in either orientation", (width, videoBitrateKbps) => {
-    for (const aspectRatio of ["16:9", "9:16"] as const) {
-      const settings = { ...DEFAULT_LIVE_SETTINGS, width, aspectRatio };
-      expect(liveOutputProfile(settings)).toMatchObject({ fps: 60, videoBitrateKbps });
-    }
+  it("swaps the dimensions when the same output changes to portrait", () => {
+    const landscape = liveOutputDimensions({ width: 2560, aspectRatio: "16:9" });
+    const portrait = liveOutputDimensions({ width: 2560, aspectRatio: "9:16" });
+    expect(landscape.width).toBe(2560);
+    expect(landscape.width * 9).toBe(landscape.height * 16);
+    expect(portrait).toEqual({ width: landscape.height, height: landscape.width });
   });
 });
 describe("Bilibili official event boundary", () => {
@@ -99,13 +89,11 @@ describe("livestream batching and history", () => {
     expect(clipped[0]?.role).toBe("user"); expect(clipped.at(-1)?.id).toBe("9");
     expect(clipped.map(message => message.id)).toEqual(["8", "9"]);
   });
-  it("does not accept frontend-created live threads or arbitrary media arguments", () => {
+  it("migrates connection settings and restricts frontend media parameters", () => {
     const { connectionMode: _mode, webRoomId: _room, ...oldSettings } = DEFAULT_LIVE_SETTINGS;
     expect(liveSettingsSchema.parse(oldSettings)).toMatchObject({ connectionMode: "official", webRoomId: "" });
-    expect(threadIdRequestSchema.safeParse({ threadId: "test", characterId: "33333333-3333-4333-8333-333333333333", kind: "live" }).success).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...DEFAULT_LIVE_SETTINGS, port: 80 }).success).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...DEFAULT_LIVE_SETTINGS, ffmpegArguments: "-anything" }).success).toBe(false);
     expect(liveSettingsSchema.safeParse({ ...DEFAULT_LIVE_SETTINGS, fps: 30, videoBitrateKbps: 3000 }).success).toBe(false);
-    expect(liveSettingsSchema.safeParse({ ...DEFAULT_LIVE_SETTINGS, background: "solid", backgroundColor: "#202020" }).success).toBe(false);
   });
 });

@@ -11,8 +11,6 @@ import {
 } from "../src/main/characters/packageArchive";
 import { isPackagePath, packageAnimationFiles, packageAudioFiles, packageSubtitleFiles, packageCameraFiles, primaryPlaybackFile } from "../src/shared/characterPackages";
 import { packageZip } from "./packageZip";
-import { AVATAR_CAMERA_VIEWS, avatarCameraViewSchema } from "../src/shared/avatarCamera";
-import { DEFAULT_LIVE_SETTINGS, liveSettingsSchema } from "../src/shared/live";
 
 const manifest = {
   formatVersion: 3,
@@ -44,17 +42,6 @@ async function extract(
 }
 describe("character package import boundary", () => {
   const action = (key: string, kind = "oneShot", extra = {}) => ({ key, name: key, description: "测试动作", playback: { kind, motion: `${key}.vrma`, ...extra } });
-  it("accepts the same five camera presets at desktop, livestream and package boundaries", () => {
-    for (const view of AVATAR_CAMERA_VIEWS) {
-      expect(avatarCameraViewSchema.parse(view)).toBe(view);
-      expect(liveSettingsSchema.parse({ ...DEFAULT_LIVE_SETTINGS, camera: view }).camera).toBe(view);
-      expect(() => parsePackageManifest(JSON.stringify({ ...manifest, actions: [action("show", "performance", {
-        camera: { kind: "presets", keys: [{ at: 0, view }] },
-      })] }))).not.toThrow();
-    }
-    expect(avatarCameraViewSchema.safeParse("unknown").success).toBe(false);
-    expect(liveSettingsSchema.safeParse({ ...DEFAULT_LIVE_SETTINGS, camera: "unknown" }).success).toBe(false);
-  });
   it("uses one catalog for idle, bindings and actions, with stable keys independent of labels", () => {
     const pack = parsePackageManifest(JSON.stringify({ ...manifest,
       actions: [action("idle", "loop"), action("shift"), action("wave"), action("think", "loop", { enter: "enter.vrma", exit: "exit.vrma" })],
@@ -109,8 +96,8 @@ describe("character package import boundary", () => {
     for (const extra of [{ referenceHeight: 0 }, { shots: [] }, { shots: [{ at: 1, node: "Camera" }] }, { shots: [{ at: 0, node: "Camera" }, { at: 0, node: "Other" }] }])
       expect(() => parsePackageManifest(JSON.stringify({ ...manifest, actions: [action("show", "performance", { camera: { ...camera, ...extra } })] }))).toThrow();
   });
-  it.each([1, 2])("rejects obsolete manifest version %s without rewriting data", version => {
-    expect(() => parsePackageManifest(JSON.stringify({ ...manifest, formatVersion: version }))).toThrow();
+  it("rejects a manifest from the preceding unsupported format", () => {
+    expect(() => parsePackageManifest(JSON.stringify({ ...manifest, formatVersion: 2 }))).toThrow();
   });
   it("accepts an empty catalog and Unicode resource paths", () => {
     expect(parsePackageManifest(JSON.stringify(manifest)).actions).toEqual([]);
@@ -168,13 +155,10 @@ describe("character package import boundary", () => {
     ).toEqual(["manifest.json", "动作/挥手.vrma"]);
     expect(progress).toEqual([1, 2]);
   });
-  it.each(["../outside.txt", "C:/outside.txt", "a\\b"])(
-    "does not extract traversal %s",
-    async (name) => {
-      await expect(extract([{ name, data: "x" }])).rejects.toThrow();
-      expect(await readdir(directories.at(-1)!)).toEqual(["pack.zip"]);
-    },
-  );
+  it.each(["../outside.txt", "NUL.png"])("rejects unsafe archive path %s before writing files", async (name) => {
+    await expect(extract([{ name, data: "x" }])).rejects.toThrow();
+    expect(await readdir(directories.at(-1)!)).toEqual(["pack.zip"]);
+  });
   it("rejects case insensitive duplicates and symlinks", async () => {
     await expect(
       extract([

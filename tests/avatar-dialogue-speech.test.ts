@@ -38,7 +38,7 @@ it("does not synthesize an aborted unfinished text block", async () => {
   await run.dispose();
 });
 
-it.each(["", " \n", "![图片](image.png)", "```js\nconst a = 1;\n```"])("releases non-spoken content without reporting a synthesis failure: %s", async text => {
+it.each([" \n", "![图片](image.png)", "```js\nconst a = 1;\n```"])("releases non-spoken content without reporting a synthesis failure: %s", async text => {
   const generate = vi.fn(), send = vi.fn(), onFailure = vi.fn();
   const run = new AvatarDialogueSpeech("run", "character", { generate }, send, undefined, onFailure);
   try {

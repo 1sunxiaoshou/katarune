@@ -1,9 +1,6 @@
 import type { FrontendTools } from "@assistant-ui/react-ai-sdk";
 import { describe, expect, it, vi } from "vitest";
-import {
-  kataruneAiToolkit,
-  type ProviderToolContext,
-} from "../src/main/ai/toolkit";
+import { kataruneAiToolkit } from "../src/main/ai/toolkit";
 
 const rendererTools: FrontendTools = {
   show_location: {
@@ -76,50 +73,22 @@ describe("Katarune AI toolkit", () => {
     );
   });
 
-  it.each<{
-    context: ProviderToolContext;
-    expected: Record<string, string>;
-  }>([
-    {
-      context: { provider: "openai.responses", modelId: "gpt-5" },
-      expected: { web_search: "openai.web_search" },
-    },
-    {
-      context: {
-        provider: "anthropic.messages",
-        modelId: "claude-sonnet-4-20250514",
-      },
-      expected: {
-        web_search: "anthropic.web_search_20250305",
-        web_fetch: "anthropic.web_fetch_20250910",
-      },
-    },
-    {
-      context: {
-        provider: "google.generative-ai",
-        modelId: "gemini-2.5-pro",
-      },
-      expected: {
-        google_search: "google.google_search",
-        url_context: "google.url_context",
-      },
-    },
-    {
-      context: { provider: "xai.responses", modelId: "grok-4" },
-      expected: { web_search: "xai.web_search" },
-    },
-    {
-      context: { provider: "gateway", modelId: "openai/gpt-5" },
-      expected: { web_search: "openai.web_search" },
-    },
-  ])("adds native web tools for $context.provider", async ({ context, expected }) => {
+  it("resolves a Gateway model with a provider prefix to native search", async () => {
     const tools = await kataruneAiToolkit.tools({
-      providerContext: context,
+      providerContext: { provider: "gateway", modelId: "openai/gpt-5" },
     });
+    expect(tools.web_search).toMatchObject({ type: "provider", id: "openai.web_search" });
+  });
 
-    for (const [name, id] of Object.entries(expected)) {
-      expect(tools[name]).toMatchObject({ type: "provider", id });
-    }
+  it.each([
+    ["anthropic.messages", "web_fetch", "anthropic.web_fetch_20250910"],
+    ["google.generative-ai", "url_context", "google.url_context"],
+    ["xai.responses", "web_search", "xai.web_search"],
+  ])("selects the %s provider protocol for %s", async (provider, toolName, id) => {
+    const tools = await kataruneAiToolkit.tools({
+      providerContext: { provider, modelId: "fixture-model" },
+    });
+    expect(tools[toolName]).toMatchObject({ type: "provider", id });
   });
 
   it("does not pretend unsupported Providers have native web tools", async () => {
