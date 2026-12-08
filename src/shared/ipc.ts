@@ -688,6 +688,7 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   resetRealtimeAsr(request: { requestId: string }): Promise<import('./asr').AsrResult>;
   onAsrTranscribing(listener: (requestId: string) => void): () => void;
   onAvatarStatus(listener: (status: import('./avatar').AvatarStatus) => void): () => void;
+  onAvatarSpeechError(listener: (message: string) => void): () => void;
   onAvatarTextInput(listener: (request: import('./avatar').AvatarTextInput) => string | null): () => void;
   prepareAsr(request: { requestId: string }): Promise<import('./asr').AsrResult>;
   transcribeAsr(request: import('./asr').AsrRequest): Promise<import('./asr').AsrResult>;

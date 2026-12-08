@@ -5,6 +5,7 @@ import { setAvatarChatWindow } from "./ipc/avatarHandlers";
 import { AvatarService } from "./avatar/avatarService";
 import { registerAsrHandlers } from './ipc/asrHandlers';
 import type { AsrService } from './speech/asrService';
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, net, safeStorage, shell } from "electron";
 import { createAiRuntime, type AiRuntime } from "./ai/runtime";
@@ -216,9 +217,14 @@ void app.whenReady().then(async () => {
     app.isPackaged ? join(process.resourcesPath, "avatar", "KataruneAvatar.exe")
       : join(app.getAppPath(), "unity", "KataruneAvatar", "Builds", "Windows", "KataruneAvatar.exe"),
     join(app.getPath("userData"), "avatar-runtime"),
+    () => desktopWindows?.microphoneEnabled ?? false,
   );
+  const builtinPackageRoot = app.isPackaged
+    ? join(process.resourcesPath, "characters", "default-package")
+    : join(app.getAppPath(), "resources", "characters", "default-package");
+  const localPackageRoot = join(app.getAppPath(), ".cache", "default-character-package");
   characterPackageService = new CharacterPackageService(databaseRuntime, assetService, app.getPath("userData"),
-    join(app.isPackaged ? join(process.resourcesPath, "characters") : join(app.getAppPath(), "resources", "characters"), "default-package"),
+    !app.isPackaged && existsSync(join(localPackageRoot, "manifest.json")) ? localPackageRoot : builtinPackageRoot,
     (pack, signal) => avatarService!.validatePackage(pack, signal));
   await characterPackageService.initialize();
   avatarService.configurePackages(characterId => characterPackageService!.runtime(databaseRuntime!.fetchCharacter(characterId).packageId!));

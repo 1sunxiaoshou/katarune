@@ -187,7 +187,7 @@ describe("assistant-ui TTS adapter", () => {
         status: "error",
         requestId,
         code: "provider-error",
-        message: "供应商错误",
+        message: "无法连接语音供应商。（故障编号：00000000-0000-4000-8000-000000000001）",
       }))
       .mockImplementationOnce(
         () => new Promise<SpeechGenerateResponse>(() => undefined),
@@ -201,7 +201,7 @@ describe("assistant-ui TTS adapter", () => {
     await flush();
     expect(failed.status).toMatchObject({ type: "ended", reason: "error" });
     expect(notify).toHaveBeenCalledWith(
-      expect.objectContaining({ message: "朗读失败，请重试。" }),
+      expect.objectContaining({ message: "朗读失败：无法连接语音供应商。（故障编号：00000000-0000-4000-8000-000000000001）" }),
     );
 
     const retry = adapter.speak("失败");

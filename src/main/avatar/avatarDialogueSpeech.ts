@@ -89,10 +89,10 @@ export class AvatarDialogueSpeech {
           }
           if (event.type === "format") {
             const transfer = await createAvatarSpeechStream(signal, dialogueStartupPacketCount);
-            streamed = true;
             this.transfers.set(block.id, transfer);
             this.send({ type: "dialogue-audio", runId: this.runId, dialogueId: block.id,
               streaming: true, value: transfer.name, text: speechContext.text, profilePath: speechContext.profilePath ?? "" });
+            streamed = true;
           }
           const transfer = this.transfers.get(block.id);
           if (!transfer) throw new Error("Missing speech transport.");

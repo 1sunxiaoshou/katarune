@@ -35,6 +35,7 @@ afterEach(() => {
 
 it("owns the avatar during a livestream and restores the prior conversation and voice preference", async () => {
   const { service, socket, requests } = await launch();
+  service.setVoiceDesired(true);
   const acknowledge = async (operation: string, after: number) => {
     await vi.waitFor(() => expect(requests.slice(after).some(request => request.operation === operation)).toBe(true));
     const request = requests.slice(after).find(request => request.operation === operation)!;
@@ -54,11 +55,12 @@ it("owns the avatar during a livestream and restores the prior conversation and 
 async function launch(capabilities: AvatarCapabilities = {
   actions: [{ id: "wave", label: "挥手", durationSeconds: 2.4 }],
   expressions: ["neutral", "happy"],
-}) {
+}, microphoneOnStartup?: () => boolean) {
   fixture.pipe = "";
   const service = new AvatarService(
     process.execPath,
     ".test-dist/avatar-service",
+    microphoneOnStartup,
   );
   instances.push(service);
   const startup = service.start(binding);
@@ -410,22 +412,23 @@ describe("Unity local control bridge", () => {
 
   it.each([false, true])("always enables desktop dialogue speech without a browser preference (failure=%s)", async (failed) => {
     const { service, socket, requests } = await launch();
-    const generate = vi.fn(async () => {
-      if (failed) throw new SpeechServiceError("not-configured", "请设置默认音色。");
-      return { audio: new Uint8Array([1, 2, 3]), format: "wav" as const,
-        mediaType: "audio/wav" as const, cacheHit: false, spokenText: "你好。" };
-    });
+    service.setVoiceDesired(true);
+    const generate = vi.fn(async () => ({ audio: new Uint8Array([1, 2, 3]), format: "wav" as const,
+      mediaType: "audio/wav" as const, cacheHit: false, spokenText: "你好。" }));
+    if (failed) generate.mockRejectedValueOnce(new SpeechServiceError("not-configured", "请设置默认音色。"));
+    const onSpeechError = vi.fn();
+    service.onSpeechError = onSpeechError;
     service.configureSpeech({ generate });
     const chunks: UIMessageChunk[] = [
       { type: "text-start", id: "dialogue" },
       { type: "text-delta", id: "dialogue", delta: "你好。" },
       { type: "text-end", id: "dialogue" },
     ];
-    const input = new ReadableStream<UIMessageChunk>({ start(controller) {
+    const relay = () => service.relay(binding, new ReadableStream<UIMessageChunk>({ start(controller) {
       chunks.forEach(chunk => controller.enqueue(chunk));
       controller.close();
-    } });
-    const reader = service.relay(binding, input, new AbortController().signal).getReader();
+    } }), new AbortController().signal).getReader();
+    const reader = relay();
     for (const chunk of chunks) expect((await reader.read()).value).toEqual(chunk);
     await vi.waitFor(() => expect(requests.some(request => request.event?.type === "text-start")).toBe(true));
     expect(generate).not.toHaveBeenCalled();
@@ -434,7 +437,8 @@ describe("Unity local control bridge", () => {
       type: "dialogue-audio", dialogueId: "dialogue", failed, text: "你好。",
     })));
     expect(generate).toHaveBeenCalledExactlyOnceWith(binding.characterId, "你好。", expect.any(AbortSignal), true, expect.any(Function));
-    if (failed) expect(service.status.error).toBe("桌宠语音合成失败：请设置默认音色。");
+    if (failed) expect(onSpeechError).toHaveBeenCalledExactlyOnceWith("桌宠语音合成失败：请设置默认音色。");
+    else expect(onSpeechError).not.toHaveBeenCalled();
     expect(requests.filter(request => request.type === "event")).toEqual(
       chunks.map(event => expect.objectContaining({ event, speechEnabled: true })),
     );
@@ -442,7 +446,20 @@ describe("Unity local control bridge", () => {
     await vi.waitFor(() => expect(requests.some(request => request.operation === "drain")).toBe(true));
     const drain = requests.find(request => request.operation === "drain")!;
     socket.write(JSON.stringify({ type: "result", id: drain.id, ok: true }) + "\n");
-    expect(service.status.phase).toBe("ready");
+    await vi.waitFor(() => expect(service.status).toMatchObject({ phase: "ready", error: null, busy: false, voice: { desired: true, error: null } }));
+    if (failed) {
+      const next = relay();
+      while (!(await next.read()).done) { /* consume the next reply */ }
+      await vi.waitFor(() => expect(requests.filter(request => request.type === "run-start")).toHaveLength(2));
+      const runId = requests.filter(request => request.type === "run-start")[1]!.runId;
+      socket.write(JSON.stringify({ type: "dialogue-delivery", runId, dialogueId: "dialogue", delivery: "spoken" }) + "\n");
+      await vi.waitFor(() => expect(requests).toContainEqual(expect.objectContaining({
+        type: "dialogue-audio", runId, dialogueId: "dialogue", failed: false,
+      })));
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(onSpeechError).toHaveBeenCalledTimes(1);
+      expect(service.status.error).toBeNull();
+    }
   });
 
   it("does not synthesize dialogue for a different conversation", async () => {
@@ -702,8 +719,9 @@ describe("Unity local control bridge", () => {
 });
 
 
-it("pushes playback failures even for Unity-owned dialogue IDs", async () => {
+it("notifies playback failures for Unity-owned dialogue without marking the avatar as failed", async () => {
   const { service, socket, requests } = await launch();
+  service.setVoiceDesired(true);
   const input = new ReadableStream<UIMessageChunk>({ start(controller) {
     controller.enqueue({ type: "start", messageId: "message" }); controller.close();
   } });
@@ -711,10 +729,11 @@ it("pushes playback failures even for Unity-owned dialogue IDs", async () => {
   while (!(await reader.read()).done) { /* consume chat */ }
   await vi.waitFor(() => expect(requests.some(r => r.type === "event")).toBe(true));
   const runId = requests.find(r => r.type === "event")!.runId;
-  const listener = vi.fn(); const unsubscribe = service.subscribe(listener);
+  const onSpeechError = vi.fn();
+  service.onSpeechError = onSpeechError;
   socket.write(JSON.stringify({ type: "speech", runId, id: "00000000-0000-4000-8000-000000000099", status: "failed", error: "播放设备失败" }) + "\n");
-  await vi.waitFor(() => expect(listener).toHaveBeenCalledWith(expect.objectContaining({ error: "播放设备失败" })));
-  service.clearError(); expect(service.status.error).toBeNull(); unsubscribe();
+  await vi.waitFor(() => expect(onSpeechError).toHaveBeenCalledExactlyOnceWith("播放设备失败"));
+  expect(service.status).toMatchObject({ phase: "ready", error: null, voice: { desired: true, error: null } });
 });
 
 
@@ -730,9 +749,7 @@ it("shows bound user subtitles immediately without occupying the playback queue"
 
 it("keeps the microphone choice on the active connection and reports actual playback state", async () => {
   const { service, socket, requests } = await launch();
-  expect(service.status.voice?.desired).toBe(true);
-  service.setVoiceDesired(false);
-  await vi.waitFor(() => expect(service.status.voice?.desired).toBe(false));
+  expect(service.status.voice).toEqual({ desired: false, phase: "idle", error: null });
   service.setVoiceDesired(true);
   await vi.waitFor(() => expect(service.status.voice?.desired).toBe(true));
   const input = new ReadableStream<UIMessageChunk>({ start(controller) {
@@ -750,4 +767,9 @@ it("keeps the microphone choice on the active connection and reports actual play
   await vi.waitFor(() => expect(service.status.playback?.state).toBe("paused"));
   service.controlPlayback(binding, "resume");
   await vi.waitFor(() => expect(requests).toContainEqual({ operation: "voice-resume", value: runId }));
+});
+
+it("prepares the microphone at startup when the saved preference is enabled", async () => {
+  const { service } = await launch(undefined, () => true);
+  expect(service.status.voice).toEqual({ desired: true, phase: "preparing", error: null });
 });

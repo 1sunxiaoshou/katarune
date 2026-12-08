@@ -17,10 +17,17 @@ it("does not substitute normalized numbers or unmatched wording", () => {
   expect(alignOriginalSubtitles("12点。", segments("十二点"))).toBeUndefined();
   expect(alignOriginalSubtitles("原文。", segments("改写"))).toBeUndefined();
 });
-it("matches repeated phrases sequentially without losing separators", () => {
-  const result = alignOriginalSubtitles("你好，你好！", segments("你好", "你好"));
-  expect(result?.map(s => s.text)).toEqual(["你好，", "你好！"]);
-  expect(result?.map(s => s.startSeconds)).toEqual([0, 1]);
+it("keeps decorations and line breaks while matching repeated phrases in order", () => {
+  const result = alignOriginalSubtitles("你好～♡\n点头~ 点头！\n摇头。", segments("你好", "点头", "点头", "摇头"));
+  expect(result?.map(s => s.text)).toEqual(["你好～♡\n", "点头~ ", "点头！\n", "摇头。"]);
+  expect(result?.map(s => s.startSeconds)).toEqual([0, 1, 2, 3]);
+});
+it("keeps the confirmed prefix when a later segment rewrites the original text", () => {
+  const text = "你好！\n12点见。\n再见！";
+  const confirmed = segments("你好", "十二点见", "再见");
+  expect(alignOriginalSubtitles(text, confirmed)).toEqual([
+    { text: "你好！\n", startSeconds: 0, endSeconds: .8 },
+  ]);
 });
 it("handles punctuation-only supplier fragments without displaying replacements", () => {
   const result = alignOriginalSubtitles("你好！", segments("你好", "."));

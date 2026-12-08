@@ -57,7 +57,7 @@ export class AvatarService {
     this.beforeLive = this.state.phase === "ready" ? this.state.binding : null;
     this.beforeLiveVoice = this.voiceDesired;
     this.liveBinding = binding; this.voiceDesired = false; this.changed();
-    await this.start(binding);
+    await this.start(binding, false);
     this.voiceDesired = false; this.voicePhase = "idle"; this.changed();
   }
   async resetLivePresentation() { if (this.liveBinding && this.state.phase === "ready") await this.rebind(this.liveBinding); }
@@ -65,7 +65,7 @@ export class AvatarService {
     if (!this.liveBinding) return;
     try { if (this.state.phase === "ready") await this.desktopCommand("live-stop", ""); } catch { /* Restore the desktop after an output failure. */ }
     const previous = this.beforeLive; this.beforeLive = null; this.liveBinding = null;
-    if (restore && previous && available(previous)) { this.voiceDesired = this.beforeLiveVoice; await this.start(previous); }
+    if (restore && previous && available(previous)) { this.voiceDesired = this.beforeLiveVoice; await this.start(previous, this.beforeLiveVoice); }
     else this.stop();
     this.changed();
   }
@@ -91,6 +91,7 @@ export class AvatarService {
     if (binding && this.packageResolver) await this.switchPackage(binding.characterId, this.packageResolver(binding.characterId));
   }
   onOpenChat: (() => void) | undefined;
+  onSpeechError: ((message: string) => void) | undefined;
   onWindowState: ((state: AvatarWindowReport) => void) | undefined;
   onDesktopChanged: (() => void) | undefined;
   presentation: AvatarPresentation | null = null;
@@ -166,6 +167,7 @@ export class AvatarService {
   constructor(
     private readonly executable: string,
     private readonly logsDirectory: string,
+    private readonly microphoneOnStartup: () => boolean = () => false,
   ) {}
   get status(): AvatarStatus {
     return { ...this.state, live: this.liveActive, performances: [...this.performances.values()].flatMap(state => state ? [state] : []), busy: this.activeRuns.size > 0 || this.pending.size > 0,
@@ -228,14 +230,14 @@ export class AvatarService {
 
   clearError(): void { this.state = { ...this.state, error: null }; }
 
-  async start(binding: AvatarBinding): Promise<AvatarStatus> {
+  async start(binding: AvatarBinding, restoreVoice?: boolean): Promise<AvatarStatus> {
     if (this.liveBinding && (binding.threadId !== this.liveBinding.threadId || binding.characterId !== this.liveBinding.characterId)) throw new Error("直播正在占用角色，请先停止直播。");
     const startupPackage = this.packageResolver?.(binding.characterId);
     if (this.matches(binding) && this.state.phase === "ready" && (!startupPackage || this.activePackageId === startupPackage.id))
       return this.status;
     if (this.starting || this.switching) {
       await (this.switching ?? this.starting)!;
-      return this.start(binding);
+      return this.start(binding, restoreVoice);
     }
     if (this.state.phase === "ready" && this.socket && !this.socket.destroyed)
       return this.rebind(binding);
@@ -244,6 +246,7 @@ export class AvatarService {
       this.state = { phase: "error", binding, error: "未找到 Unity Runtime，请先构建 Windows Player。" };
       throw new Error(this.state.error!);
     }
+    const enableMicrophone = !this.liveActive && (restoreVoice ?? this.microphoneOnStartup());
     this.state = { phase: "starting", binding, error: null };
     mkdirSync(this.logsDirectory, { recursive: true });
     const packageFile = join(this.logsDirectory, "avatar-package.json");
@@ -297,8 +300,8 @@ export class AvatarService {
                 this.capabilities = reply.capabilities;
                 if (this.state.phase === "starting") {
                   this.activePackageId = startupPackage?.id;
-                  this.voiceDesired = true;
-                  this.voicePhase = "preparing";
+                  this.voiceDesired = enableMicrophone;
+                  this.voicePhase = enableMicrophone ? "preparing" : "idle";
                   this.state = { ...this.state, phase: "ready", error: null };
                   socket.write(`${JSON.stringify({ type: "binding", epoch: this.bindingEpoch })}\n`);
                                 finish();
@@ -325,7 +328,7 @@ export class AvatarService {
               } else if (reply.type === "speech") {
                 const request = this.pending.get(reply.id);
                 if (!request && !(reply.runId && this.activeRuns.has(reply.runId))) continue;
-                if (reply.status === "failed") this.state = { ...this.state, error: reply.error || "桌宠语音播放失败。" };
+                if (!request && reply.status === "failed") this.onSpeechError?.(reply.error || "桌宠语音播放失败。");
                 if (!request) continue;
                 if (reply.status === "started") { request.started?.(); continue; }
                 this.pending.delete(reply.id);
@@ -632,9 +635,8 @@ export class AvatarService {
       ? new AvatarDialogueSpeech(runId, binding.characterId, this.speechService, message => {
         if (current()) socket.write(`${JSON.stringify(message)}\n`);
       }, this.speechDirectory, (error, incidentId) => {
-        if (current()) {
-          this.state = { ...this.state, error: `桌宠语音合成失败：${toSpeechServiceError(error).message}${incidentId ? `（故障编号：${incidentId}）` : ""}` };
-        }
+        if (current() && this.activeRuns.has(runId))
+          this.onSpeechError?.(`桌宠语音合成失败：${toSpeechServiceError(error).message}${incidentId ? `（故障编号：${incidentId}）` : ""}`);
       }) : undefined;
     if (speech) this.dialogueRuns.set(runId, speech);
     const textBlocks = new Map<string, string>();

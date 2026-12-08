@@ -8,7 +8,7 @@ import { mcpApi } from "./mcp";
 import { liveApi } from "./live";
 import { APP_UPDATE_CHANNELS, appUpdateStateSchema, type AppUpdateState } from "../shared/appUpdates";
 import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
-import { AVATAR_CHANNELS, avatarBindingSchema, avatarStatusSchema, avatarVoiceStateSchema, avatarPlaybackControlSchema, avatarUserSubtitleSchema, type AvatarBinding } from "../shared/avatar";
+import { AVATAR_CHANNELS, avatarBindingSchema, avatarSpeechErrorSchema, avatarStatusSchema, avatarVoiceStateSchema, avatarPlaybackControlSchema, avatarUserSubtitleSchema, type AvatarBinding } from "../shared/avatar";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { referenceChatAttachmentRequestSchema } from "../shared/ipc";
 import { avatarTextInputSchema, avatarTextResultSchema, type AvatarTextInput } from "../shared/avatar";
@@ -177,6 +177,14 @@ const api: KataruneApi = Object.freeze({
     };
     ipcRenderer.on(AVATAR_CHANNELS.changed, handle);
     return () => { ipcRenderer.removeListener(AVATAR_CHANNELS.changed, handle); };
+  },
+  onAvatarSpeechError: (listener: (message: string) => void) => {
+    const handle = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const parsed = avatarSpeechErrorSchema.safeParse(value);
+      if (parsed.success) listener(parsed.data);
+    };
+    ipcRenderer.on(AVATAR_CHANNELS.speechError, handle);
+    return () => { ipcRenderer.removeListener(AVATAR_CHANNELS.speechError, handle); };
   },
   prepareAsr: (request: { requestId: string }) => invokeValidated(ASR_CHANNELS.prepare, asrResultSchema, asrRequestIdSchema.parse(request)),
   onAvatarTextInput: (listener: (request: AvatarTextInput) => string | null) => {

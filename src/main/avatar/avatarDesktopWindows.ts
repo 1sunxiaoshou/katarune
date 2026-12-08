@@ -39,6 +39,7 @@ type Preferences = {
   gaze: AvatarGazeTrackingMode;
   backgroundId: AvatarBackground;
   outline: boolean;
+  microphoneEnabled: boolean;
 };
 const CAPSULE_WIDTH = 240;
 const CAPSULE_CANVAS_WIDTH = 540;
@@ -103,6 +104,7 @@ export class AvatarDesktopWindows {
           version: 3, role: saved.role, capsule: saved.capsule,
           yaw: saved.yaw, pitch: saved.pitch,
           gaze: saved.gaze, outline: saved.outline, backgroundId: saved.backgroundId,
+          microphoneEnabled: saved.microphoneEnabled === true,
         };
         this.hasSavedLayout = true;
       }
@@ -167,7 +169,9 @@ export class AvatarDesktopWindows {
     this.pendingText.resolve({ error: result.data.error });
     this.pendingText = undefined;
   };
-  private validPreferences(value: unknown): value is Preferences {
+  get microphoneEnabled(): boolean { return this.prefs.microphoneEnabled; }
+
+  private validPreferences(value: unknown): value is Omit<Preferences, "microphoneEnabled"> & { microphoneEnabled?: unknown } {
     if (!value || typeof value !== "object") return false;
     const p = value as Preferences;
     return (
@@ -218,6 +222,7 @@ export class AvatarDesktopWindows {
       gaze: "none",
       backgroundId: DEFAULT_AVATAR_BACKGROUND,
       outline: false,
+      microphoneEnabled: false,
     };
   }
   private display(id?: string): Display {
@@ -444,7 +449,7 @@ export class AvatarDesktopWindows {
     ) {
       this.initialized = true;
       if (!this.hasSavedLayout) {
-        this.prefs = this.defaults(this.display());
+        this.prefs = { ...this.defaults(this.display()), microphoneEnabled: this.prefs.microphoneEnabled };
         const capsule = this.windows.get("capsule");
         if (capsule) {
           capsule.setBounds(this.capsuleBounds());
@@ -717,9 +722,15 @@ export class AvatarDesktopWindows {
         this.updateEscapeShortcut();
         break;
       }
-      case "voice":
-        this.avatar.setVoiceDesired(!this.avatar.status.voice?.desired);
+      case "voice": {
+        const status = this.avatar.status;
+        if (status.phase !== "ready") throw new Error("请等待桌宠启动后再开启麦克风。");
+        const enabled = !status.voice?.desired;
+        this.prefs.microphoneEnabled = enabled;
+        this.saveSoon();
+        this.avatar.setVoiceDesired(enabled);
         break;
+      }
       case "retry": {
         const binding = this.avatar.status.binding;
         if (binding) await this.avatar.start(binding);

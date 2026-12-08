@@ -91,7 +91,7 @@ try {
       await transfer.write({ type: "audio", audio: pcm.subarray(offset, offset + event.bytes!) });
       offset += event.bytes!;
     } else if (event.type === "alignment") {
-      const segments = alignOriginalSubtitles(fixture.text, event.segments, true) ?? [];
+      const segments = alignOriginalSubtitles(fixture.text, event.segments) ?? [];
       if (!segments.length) discardedAlignments++;
       await transfer.write({ type: "alignment", segments });
     } else {

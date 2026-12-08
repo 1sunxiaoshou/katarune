@@ -8,6 +8,7 @@ import type {
 
 export interface ToastNotificationData {
   readonly level: NotificationLevel;
+  readonly incidentId?: string | undefined;
 }
 
 export const toastManager = Toast.createToastManager<ToastNotificationData>();
@@ -26,7 +27,7 @@ export function notify(input: NotificationInput): string {
   }
 
   let toastId = id;
-  const incidentId = input.message.match(/故障编号：([0-9a-f-]{36})/)?.[1];
+  const incident = /（故障编号：([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})）\s*$/i.exec(input.message);
   const actionProps = input.action === undefined
     ? undefined
     : {
@@ -40,14 +41,12 @@ export function notify(input: NotificationInput): string {
     id,
     type: input.level,
     ...(input.title === undefined ? {} : { title: input.title }),
-    description: input.message,
+    description: incident ? input.message.slice(0, incident.index).trimEnd() : input.message,
     timeout: notificationDuration(input.level, input.durationMs),
     priority: input.level === "error" ? "high" : "low",
-    data: { level: input.level },
+    data: { level: input.level, incidentId: incident?.[1] },
     ...(input.anchor ? { positionerProps: { anchor: input.anchor, side: "bottom", align: "center", sideOffset: 4, positionMethod: "fixed" } } : {}),
-    ...(actionProps === undefined
-      ? incidentId ? { actionProps: { children: "复制故障编号", onClick: () => { void navigator.clipboard.writeText(incidentId).catch(() => {}); } } } : {}
-      : { actionProps }),
+    ...(actionProps === undefined ? {} : { actionProps }),
     onClose: () => {
       if (activeFieldNotification === toastId) activeFieldNotification = null;
       input.onClose?.();

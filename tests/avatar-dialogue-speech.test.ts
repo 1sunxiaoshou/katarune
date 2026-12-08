@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { AvatarDialogueSpeech } from "../src/main/avatar/avatarDialogueSpeech";
+import * as speechStream from "../src/main/avatar/avatarSpeechStream";
 import type { SpeechService } from "../src/main/speech/ttsService";
 import { SpeechServiceError } from "../src/main/speech/ttsService";
 
@@ -83,4 +84,23 @@ it.skipIf(process.platform !== "win32")("cancels an admitted streaming pipe befo
     })));
   } finally { await run.dispose(); }
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("releases dialogue for silent fallback when the streaming pipe cannot open", async () => {
+  const open = vi.spyOn(speechStream, "createAvatarSpeechStream").mockRejectedValueOnce(new Error("Unable to open speech pipe"));
+  const generate: SpeechService["generate"] = async (_character, text, _signal, _timing, sink) => {
+    await sink!({ type: "format", sampleRate: 24000, channels: 1, encoding: "pcm-s16le" }, { text, profilePath: undefined });
+    throw new Error("A failed pipe cannot continue synthesis");
+  };
+  const send = vi.fn();
+  const run = new AvatarDialogueSpeech("run", "character", { generate }, send);
+  try {
+    run.observe({ type: "text-start", id: "dialogue" });
+    run.observe({ type: "text-delta", id: "dialogue", delta: "继续。" });
+    run.observe({ type: "text-end", id: "dialogue" });
+    run.admit("dialogue", "spoken");
+    await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: "dialogue-audio", dialogueId: "dialogue", failed: true, text: "继续。",
+    })));
+  } finally { open.mockRestore(); await run.dispose(); }
 });

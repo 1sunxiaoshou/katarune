@@ -144,7 +144,6 @@ class VoiceSession {
     if (this.closed) return;
     const avatar = useAvatarState.getState().status;
     if (avatar.phase !== 'ready' || !avatar.binding || key(avatar.binding) !== key(this.binding) || !avatar.voice?.desired) { this.stop(); return; }
-    if (avatar.error && /语音合成|语音播放|播放设备/.test(avatar.error)) { this.fail(avatar.error); return; }
     const target = this.target.state();
     if (target.pending) return;
     if (!target.available) { this.fail('语音会话配置已失效，请检查模型和音色后重试。'); return; }

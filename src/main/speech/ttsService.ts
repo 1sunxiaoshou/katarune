@@ -232,7 +232,7 @@ export function createSpeechService({
             if (event.type === "alignment") segments = event.segments.length ? event.segments : undefined;
             if (event.type === "end") { ended = true; continue; }
             await onStream(event.type === "alignment"
-              ? { type: "alignment", segments: alignOriginalSubtitles(text, segments, true) ?? [] } : event,
+              ? { type: "alignment", segments: alignOriginalSubtitles(text, segments) ?? [] } : event,
               { text, profilePath });
           }
           if (!ended || !sampleRate) throw new Error("Incomplete speech stream.");

@@ -3078,9 +3078,26 @@ async function run() {
       realtimeText = '实时模式创建的新会话。';
       await waitUntil('first voice message persists a new thread', () => avatarChatRequests.length > beforeNew);
       avatarStatus = { ...avatarStatus, busy: false }; window.webContents.send('avatar:changed', avatarStatus);
-      avatarStatus = { ...avatarStatus, error: '桌宠语音合成失败：语音供应商请求受限，请检查额度或稍后重试。（HTTP 429）' };
-      window.webContents.send('avatar:changed', avatarStatus);
+      const prepareCountBeforeFailure = realtimePrepareCount;
+      const frameCountBeforeFailure = realtimeFrameCount;
+      window.webContents.send('avatar:speech-error', '朗读失败，请重试。');
+      await waitForText(window, '[data-testid="notification-toast"]', '朗读失败，请重试。');
+      const singleLineAlignment = await window.webContents.executeJavaScript(`(() => {
+        const toast = [...document.querySelectorAll('[data-testid="notification-toast"]')].find(el => el.textContent.includes('朗读失败，请重试。'));
+        const text = toast.querySelector('p').getBoundingClientRect();
+        const box = toast.getBoundingClientRect();
+        return {
+          verticalOffset: Math.abs((text.top + text.bottom) / 2 - (box.top + box.bottom) / 2),
+          hasIncidentDetails: toast.textContent.includes('故障编号') || !!toast.querySelector('[aria-label="复制故障编号"]'),
+        };
+      })()`);
+      assert.ok(singleLineAlignment.verticalOffset <= 1, 'Single-line notification text must be vertically centered');
+      assert.equal(singleLineAlignment.hasIncidentDetails, false);
+      window.webContents.send('avatar:speech-error', '桌宠语音合成失败：语音供应商请求受限，请检查额度或稍后重试。（HTTP 429）');
       await waitForText(window, '[data-testid="notification-toast"]', 'HTTP 429');
+      await waitUntil('capture continues after speech synthesis failure', () => realtimeFrameCount > frameCountBeforeFailure + 2);
+      assert.equal(realtimePrepareCount, prepareCountBeforeFailure);
+      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="avatar-toggle"]').dataset.state`), 'connected');
       await window.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 250))');
       const notificationLayout = await window.webContents.executeJavaScript(`(() => {
         const toast = [...document.querySelectorAll('[data-testid="notification-toast"]')].find(el => el.textContent.includes('HTTP 429'));
@@ -3095,6 +3112,39 @@ async function run() {
       assert.ok(notificationLayout.fits && notificationLayout.closeReachable, 'Full error and its close button must remain reachable');
       writeFileSync(join(projectRoot, '.test-dist', 'speech-error-notification.png'), (await window.webContents.capturePage()).toPNG());
       await window.webContents.executeJavaScript(`const toast = [...document.querySelectorAll('[data-testid="notification-toast"]')].find(el => el.textContent.includes('HTTP 429')); toast.querySelector('button[aria-label="关闭通知"]').click()`);
+      ipcMain.handle('speech:generate', (_event, { requestId }) => ({
+        status: 'error', requestId, code: 'provider-error',
+        message: '无法连接语音供应商。（故障编号：00000000-0000-4000-8000-000000000001）',
+      }));
+      try {
+        await clickSelector(window, `${latestAssistant} button:has(.lucide-volume-2)`);
+        await waitForText(window, '[data-testid="notification-toast"]', '朗读失败：无法连接语音供应商。');
+        await waitForSelector(window, '[data-testid="notification-toast"] [aria-label="复制故障编号"]');
+        const incident = await window.webContents.executeJavaScript(`(() => {
+          const copy = document.querySelector('[data-testid="notification-toast"] [aria-label="复制故障编号"]');
+          const description = copy.closest('[data-testid="notification-toast"]').querySelector('p');
+          const close = copy.closest('[data-testid="notification-toast"]').querySelector('[aria-label="关闭通知"]');
+          const clipboard = navigator.clipboard;
+          const descriptor = Object.getOwnPropertyDescriptor(clipboard, 'writeText');
+          let copied;
+          Object.defineProperty(clipboard, 'writeText', { configurable: true, value: async text => { copied = text; } });
+          try { copy.click(); }
+          finally {
+            if (descriptor) Object.defineProperty(clipboard, 'writeText', descriptor);
+            else delete clipboard.writeText;
+          }
+          return { body: description.textContent, footer: copy.parentElement.textContent.trim(), copied,
+            belowBody: copy.getBoundingClientRect().top >= description.getBoundingClientRect().bottom,
+            alignedRight: Math.abs(copy.getBoundingClientRect().right - close.getBoundingClientRect().right) <= 1 };
+        })()`);
+        assert.deepEqual(incident, {
+          body: '朗读失败：无法连接语音供应商。',
+          footer: '00000000-0000-4000-8000-000000000001',
+          copied: '00000000-0000-4000-8000-000000000001',
+          belowBody: true, alignedRight: true,
+        });
+        await clickSelector(window, '[data-testid="notification-toast"] button[aria-label="关闭通知"]');
+      } finally { ipcMain.removeHandler('speech:generate'); }
       await clickSelector(window, '[data-testid="avatar-toggle"]');
       testingRealtime = false; includeGoogleSpeechFixture = false;
       await clickSelector(window, '[data-testid="settings-launcher"]');

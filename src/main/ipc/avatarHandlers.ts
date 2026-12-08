@@ -4,6 +4,7 @@ import { BrowserWindow } from "electron";
 import {
   AVATAR_CHANNELS,
   avatarBindingSchema,
+  avatarSpeechErrorSchema,
   avatarStatusSchema,
   avatarVoiceStateSchema,
   avatarPlaybackControlSchema,
@@ -28,6 +29,11 @@ export function registerAvatarHandlers(
   avatar.subscribe(status => {
     if (chatWindow && !chatWindow.isDestroyed()) chatWindow.webContents.send(AVATAR_CHANNELS.changed, status);
   });
+  avatar.onSpeechError = message => {
+    const error = avatarSpeechErrorSchema.safeParse(message);
+    if (error.success && chatWindow && !chatWindow.isDestroyed())
+      chatWindow.webContents.send(AVATAR_CHANNELS.speechError, error.data);
+  };
   diagnosticIpcMain.handle(AVATAR_CHANNELS.start, async (_event, value: unknown) => {
     if (avatar.liveActive) return avatarStatusSchema.parse(avatar.status);
     const binding = parseRequest(avatarBindingSchema, value);

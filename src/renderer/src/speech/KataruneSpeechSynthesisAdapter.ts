@@ -72,7 +72,8 @@ class KataruneSpeechUtterance implements SpeechUtterance {
         return;
       }
       if (response.status === "error") {
-        throw new Error(response.message);
+        this.fail(new Error(response.message), response.message);
+        return;
       }
       if (response.status === "played") {
         this.finish({ type: "ended", reason: "finished" });
@@ -91,7 +92,8 @@ class KataruneSpeechUtterance implements SpeechUtterance {
         this.finish({ type: "ended", reason: "finished" });
       };
       audio.onerror = () => {
-        this.fail(new Error("浏览器无法播放供应商返回的音频。"));
+        const message = "浏览器无法播放供应商返回的音频。";
+        this.fail(new Error(message), message);
       };
       await audio.play();
       if (this.cancelled || this.audio !== audio) {
@@ -104,12 +106,12 @@ class KataruneSpeechUtterance implements SpeechUtterance {
     }
   }
 
-  private fail(error: unknown): void {
+  private fail(error: unknown, detail?: string): void {
     this.releaseAudio();
     notify({
       channel: "toast",
       level: "error",
-      message: "朗读失败，请重试。",
+      message: detail ? `朗读失败：${detail}` : "朗读失败，请重试。",
       dedupeKey: "speech-playback-error",
     });
     this.finish({ type: "ended", reason: "error", error });

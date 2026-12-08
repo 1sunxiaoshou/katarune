@@ -63,6 +63,14 @@ async function verifyBackgroundSelection(window, until, binding) {
   await controls();
   await until(async () => (await state()).presentation?.backgroundId === "cloud-observatory", "Saved background did not restore after restarting the Player");
   assert.equal((await state()).mode, "desktop", "Restarting must retain transparent desktop mode");
+  await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: "voice" })`);
+  await until(async () => {
+    const prefs = JSON.parse(await readFile(gazePreferencesPath, "utf8"));
+    return prefs.microphoneEnabled === true && prefs.backgroundId === "cloud-observatory";
+  }, "The capsule must save microphone choice alongside the layout preferences");
+  await window.webContents.executeJavaScript(`window.katarune.stopAvatar()`);
+  const restored = await window.webContents.executeJavaScript(`window.katarune.startAvatar(${JSON.stringify(binding)})`);
+  assert.equal(restored.voice?.desired, true, "Restarting the avatar must restore the saved microphone choice");
   await window.webContents.executeJavaScript(`window.katarune.stopAvatar()`);
 }
 
@@ -137,6 +145,7 @@ app.once("browser-window-created", async (_event, window) => {
     })`);
     assert.equal(avatar.phase, "ready", "The default package must pass the real Unity-to-main message validation");
     assert.equal(avatar.error, null);
+    assert.equal(avatar.voice?.desired, false, "An older layout without a microphone preference must start muted");
     await new Promise(resolve => setTimeout(resolve, 1000));
     const settledAvatar = await window.webContents.executeJavaScript(`window.katarune.getAvatarStatus()`);
     assert.equal(settledAvatar.phase, "ready", "Subsequent Unity control messages must preserve the connection");

@@ -29,6 +29,8 @@ const hasCustomTitleBar = navigator.userAgent.includes("Windows");
 
 export function App(): React.JSX.Element {
   useEffect(() => realtimeVoice.mount(), []);
+  useEffect(() => window.katarune.onAvatarSpeechError(message =>
+    notify({ level: "error", message, durationMs: 8_000, dedupeKey: "avatar-speech-error" })), []);
   const [activeView, setActiveView] = useState<"chat" | "settings" | "characters" | "memory" | "live">("chat");
   useEffect(() => {
     let mounted = true;

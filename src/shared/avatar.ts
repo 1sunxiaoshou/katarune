@@ -45,6 +45,7 @@ export const avatarStatusSchema = z.object({
   playback: z.optional(z.object({ runId: z.string(), state: z.enum(["playing", "paused", "completed", "interrupted"]) })),
 });
 export type AvatarStatus = z.infer<typeof avatarStatusSchema>;
+export const avatarSpeechErrorSchema = z.string().check(z.minLength(1), z.maxLength(4000));
 export const avatarVoiceStateSchema = z.object({
   binding: avatarBindingSchema,
   phase: z.enum(["idle", "preparing", "listening", "recording", "transcribing", "waiting", "error"]),
@@ -138,6 +139,7 @@ export const AVATAR_CHANNELS = {
   stop: "avatar:stop",
   status: "avatar:status",
   changed: "avatar:changed",
+  speechError: "avatar:speech-error",
   voiceState: "avatar:voice-state",
   playbackControl: "avatar:playback-control",
   userSubtitle: "avatar:user-subtitle",
