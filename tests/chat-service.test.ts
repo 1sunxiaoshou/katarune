@@ -54,6 +54,7 @@ function createDatabase(
       title: "新对话",
       lastMessageAt: new Date(),
       characterId,
+      accessMode: "request-approval" as const,
     })),
     fetchCharacter: vi.fn(() => ({
       id: characterId,
@@ -294,7 +295,7 @@ describe("chat service", () => {
 
   it("does not expose global MCP tools to live conversations", async () => {
     const database = createDatabase();
-    database.fetchThread = () => ({ remoteId: request.threadId, kind: "live", status: "regular", title: "Live", lastMessageAt: new Date(), characterId });
+    database.fetchThread = () => ({ remoteId: request.threadId, kind: "live", status: "regular", title: "Live", lastMessageAt: new Date(), characterId, accessMode: "request-approval" });
     const mcp = { tools: vi.fn(async () => ({})) };
     const service = createChatService({ database, aiRuntime: { resolveLanguageModel: () => createModel(() => undefined) }, mcp });
     await (await service.createResponse(request, new AbortController().signal)).text();

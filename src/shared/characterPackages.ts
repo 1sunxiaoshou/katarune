@@ -83,7 +83,8 @@ export const actionPlaybackSchema = z.discriminatedUnion("kind", [oneShotPlaybac
   if (value.kind !== "performance") validateActionBlending(value, context);
 });
 export type ActionPlayback = z.infer<typeof actionPlaybackSchema>;
-const actionKey = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80);
+export const actionKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80);
+const actionKey = actionKeySchema;
 const actionBindingsSchema = z.strictObject({
     greet: actionKey.optional(),
     nod: actionKey.optional(),
@@ -122,13 +123,23 @@ const manifestFields = {
   version: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
   author: text(200).optional(),
   license: text(2000, true).optional(),
+  persona: z
+    .string()
+    .refine(
+      (value) =>
+        [...value].length <= 20_000 &&
+        !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value),
+      "人格设定过长或包含不支持的控制字符。",
+    )
+    .optional(),
   portrait: path,
   thumbnail: path.optional(),
   model: path,
 };
-const packageActionSchema = z.strictObject({
+export const packageActionSchema = z.strictObject({
   key: actionKey, name: text(80), description: text(1000, true), playback: actionPlaybackSchema,
 });
+export type PackageAction = z.infer<typeof packageActionSchema>;
 export const characterPackageManifestSchema = z.strictObject({
   ...manifestFields,
   formatVersion: z.literal(3),
@@ -158,6 +169,24 @@ export const characterPackageManifestSchema = z.strictObject({
 export type CharacterPackageManifest = z.infer<
   typeof characterPackageManifestSchema
 >;
+export const actionPackManifestSchema = z.strictObject({
+  formatVersion: z.literal(3),
+  kind: z.literal("actions"),
+  name: text(80),
+  version: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
+  author: text(200).optional(),
+  license: text(2000, true).optional(),
+  actions: z.array(packageActionSchema).min(1).max(256),
+}).superRefine((manifest, context) => {
+  const keys = new Set<string>();
+  manifest.actions.forEach((action, index) => {
+    if (keys.has(action.key)) {
+      context.addIssue({ code: "custom", path: ["actions", index, "key"], message: "包内动作标识必须唯一。" });
+    }
+    keys.add(action.key);
+  });
+});
+export type ActionPackManifest = z.infer<typeof actionPackManifestSchema>;
 export const characterPackageSchema = z.strictObject({
   id: packageIdSchema,
   builtin: z.boolean(),
@@ -191,7 +220,7 @@ export const packageImportResultSchema = z.strictObject({
 });
 export const packageProgressSchema = z.strictObject({
   requestId: z.uuid(),
-  phase: z.enum(["extracting", "validating", "publishing"]),
+  phase: z.enum(["reading", "extracting", "checking", "converting", "validating", "publishing", "activating"]),
   files: z.number().int().nonnegative(),
 });
 export type PackageProgress = z.infer<typeof packageProgressSchema>;
@@ -220,15 +249,15 @@ export function playbackFiles(playback: ActionPlayback): string[] {
   return [playback.motion, ...(playback.kind === "loop" ? [playback.enter, playback.exit] : []), ...(playback.kind !== "performance" ? [playback.reference] : [])].filter((file): file is string => file !== undefined);
 }
 export function primaryPlaybackFile(playback: ActionPlayback): string { return playback.motion; }
-export function packageAnimationFiles(manifest: CharacterPackageManifest): string[] {
+export function packageAnimationFiles(manifest: { actions: readonly { playback: ActionPlayback }[] }): string[] {
   return [...new Set(manifest.actions.flatMap(action => playbackFiles(action.playback)))];
 }
-export function packageAudioFiles(manifest: CharacterPackageManifest): string[] {
+export function packageAudioFiles(manifest: { actions: readonly { playback: ActionPlayback }[] }): string[] {
   return [...new Set(manifest.actions.flatMap(action => action.playback.kind === "performance" && action.playback.audio ? [action.playback.audio] : []))];
 }
-export function packageSubtitleFiles(manifest: CharacterPackageManifest): string[] {
+export function packageSubtitleFiles(manifest: { actions: readonly { playback: ActionPlayback }[] }): string[] {
   return [...new Set(manifest.actions.flatMap(action => action.playback.kind === "performance" && action.playback.subtitles ? [action.playback.subtitles] : []))];
 }
-export function packageCameraFiles(manifest: CharacterPackageManifest): string[] {
+export function packageCameraFiles(manifest: { actions: readonly { playback: ActionPlayback }[] }): string[] {
   return [...new Set(manifest.actions.flatMap(action => action.playback.kind === "performance" && action.playback.camera?.kind === "track" ? [action.playback.camera.file] : []))];
 }

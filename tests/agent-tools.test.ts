@@ -32,7 +32,7 @@ async function fixture() {
       if (!characters.has(id)) throw new Error("character not found");
       return { id, name: "测试角色", portraitAssetId: null, modelConfigId: null, speechModelConfigId: null, speechVoice: null, useDefaultSpeechModel: false, useDefaultSpeechVoice: false, systemPrompt: "", createdAt: new Date(), updatedAt: new Date() };
     },
-    fetchThread(threadId, id) { this.fetchCharacter(id); if (owners.get(threadId) !== id) throw new Error("thread not owned"); return { remoteId: threadId, characterId: id, kind: threadId === "live" ? "live" : "chat", title: "测试", status: "regular", lastMessageAt: new Date() }; },
+    fetchThread(threadId, id) { this.fetchCharacter(id); if (owners.get(threadId) !== id) throw new Error("thread not owned"); return { remoteId: threadId, characterId: id, kind: threadId === "live" ? "live" : "chat", title: "测试", status: "regular", lastMessageAt: new Date(), accessMode: modes.get(threadId) ?? "request-approval" }; },
     fetchAssetSourcePath: () => null,
     fetchAsset(id) { if (id !== assetId) throw new Error("asset not found"); return asset; },
     fetchThreadChatAttachment(threadId, id, attachmentId) { if (threadId !== "thread" || id !== characterId || attachmentId !== assetId) throw new Error("attachment not owned"); return asset; },

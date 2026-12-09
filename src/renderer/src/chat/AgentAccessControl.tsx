@@ -26,23 +26,35 @@ export function AgentAccessControl() {
 function AccessMenu({ characterId, threadId, localId, isNew, initializeThread }: { characterId: string; threadId: string | undefined; localId: string; isNew: () => boolean; initializeThread: () => Promise<string> }) {
   const drafts = useAgentAccessDrafts();
   const draftMode = useStore(drafts, s => s.modes.get(localId) ?? "request-approval");
+  const knownMode = useStore(drafts, s => (threadId ? s.knownModes.get(threadId) : undefined));
   const [state, setState] = useState<AgentAccessState | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    void window.katarune.getAgentAccess({ characterId, threadId }).then(value => { if (active) setState(value); })
+    void window.katarune.getAgentAccess({ characterId, threadId }).then(value => {
+      if (!active) return;
+      setState(value);
+      if (threadId) drafts.getState().rememberMode(threadId, value.mode);
+    })
       .catch((error: unknown) => { if (active) setError(error instanceof Error ? error.message : "无法读取工具权限。"); });
     return () => { active = false; };
-  }, [characterId, threadId]);
+  }, [characterId, threadId, drafts]);
   const perform = async (action: () => Promise<AgentAccessState | void>, close = false) => {
     setBusy(true); setError(null);
-    try { const value = await action(); if (value) setState(value); if (close) setOpen(false); }
+    try {
+      const value = await action();
+      if (value) {
+        setState(value);
+        if (threadId) drafts.getState().rememberMode(threadId, value.mode);
+      }
+      if (close) setOpen(false);
+    }
     catch (error) { setError(error instanceof Error ? error.message : "无法更新工具权限。"); }
     finally { setBusy(false); }
   };
-  const mode = threadId === undefined ? draftMode : state?.mode;
+  const mode = threadId === undefined ? draftMode : (state?.mode ?? knownMode);
   const selectMode = (nextMode: AgentAccessMode) => {
     if (mode === nextMode) { setOpen(false); return; }
     if (isNew() && state) {
@@ -50,9 +62,15 @@ function AccessMenu({ characterId, threadId, localId, isNew, initializeThread }:
       setOpen(false);
       return;
     }
-    void perform(async () => window.katarune.setAgentAccessMode({ characterId, threadId: threadId ?? await initializeThread(), mode: nextMode }), true);
+    void perform(async () => {
+      const resolvedThreadId = threadId ?? await initializeThread();
+      const value = await window.katarune.setAgentAccessMode({ characterId, threadId: resolvedThreadId, mode: nextMode });
+      drafts.getState().rememberMode(resolvedThreadId, value.mode);
+      return value;
+    }, true);
   };
   const full = mode === "full-access";
+  const label = mode === "full-access" ? "完全访问权限" : mode === "request-approval" ? "请求批准" : "工具权限";
   return <Popover open={open} onOpenChange={next => {
     setOpen(next);
     if (next) void perform(() => window.katarune.getAgentAccess({ characterId, threadId }));
@@ -61,7 +79,7 @@ function AccessMenu({ characterId, threadId, localId, isNew, initializeThread }:
       className={`h-7 gap-1.5 rounded-full px-2 text-xs ${full ? "text-orange-600 hover:text-orange-600 aria-expanded:text-orange-600 dark:text-orange-400 dark:hover:text-orange-400 dark:aria-expanded:text-orange-400" : "text-muted-foreground"}`}
       data-testid="agent-access-trigger" aria-label="工具权限" /> }>
       {full ? <ShieldAlertIcon className="size-3.5" /> : <ShieldIcon className="size-3.5" />}
-      {full ? "完全访问权限" : state ? "请求批准" : "工具权限"}
+      {label}
       <ChevronDownIcon className="size-3" />
     </PopoverTrigger>
     <PopoverContent side="top" align="start" className="max-h-[min(28rem,70vh)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5" data-testid="agent-access-menu">

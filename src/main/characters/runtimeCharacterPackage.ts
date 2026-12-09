@@ -1,3 +1,4 @@
+import type { CharacterActionRole } from "../../shared/characterAssets";
 import type {
   ActionPlayback,
   CharacterPackage,
@@ -7,7 +8,47 @@ import type {
 type PackageContents = Pick<CharacterPackage, "id" | "manifest" | "actions">;
 type ResolvePath = (path: string) => string;
 
-function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath): ActionPlayback {
+export interface RuntimeAssemblyAction {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  playback: ActionPlayback;
+  resolvePath: ResolvePath;
+}
+
+export function disambiguateActionKey(
+  baseKey: string,
+  actionId: string,
+  usedKeys: Set<string>,
+): string {
+  const normalizedBase = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(baseKey)
+    ? baseKey.slice(0, 80).replace(/-+$/, "") || "action"
+    : "action";
+  if (!usedKeys.has(normalizedBase)) {
+    usedKeys.add(normalizedBase);
+    return normalizedBase;
+  }
+  const suffix =
+    actionId.replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 6) || "item";
+  const maxHeadLength = Math.max(1, 80 - 1 - suffix.length);
+  const head = normalizedBase.slice(0, maxHeadLength).replace(/-+$/, "") || "a";
+  let candidate = `${head}-${suffix}`;
+  let counter = 2;
+  while (usedKeys.has(candidate)) {
+    const tail = `${suffix}-${counter}`;
+    const trimmedHead =
+      normalizedBase
+        .slice(0, Math.max(1, 80 - 1 - tail.length))
+        .replace(/-+$/, "") || "a";
+    candidate = `${trimmedHead}-${tail}`;
+    counter++;
+  }
+  usedKeys.add(candidate);
+  return candidate;
+}
+
+export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath): ActionPlayback {
   const layer = playback.layer ?? "body";
   const common = {
     motion: resolvePath(playback.motion),
@@ -36,6 +77,63 @@ function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath): Ac
     if (resolved.exit) resolved.exit = resolvePath(resolved.exit);
   }
   return resolved;
+}
+
+export function assembleCharacterRuntimePackage(input: {
+  characterId: string;
+  modelId: string;
+  modelVersion: string;
+  modelPath: string;
+  idleBaseAction: RuntimeAssemblyAction | null;
+  mountedActions: readonly {
+    action: RuntimeAssemblyAction;
+    role: CharacterActionRole;
+  }[];
+}): RuntimeCharacterPackage {
+  const orderedActions: RuntimeAssemblyAction[] = [];
+  const seenIds = new Set<string>();
+
+  if (input.idleBaseAction) {
+    seenIds.add(input.idleBaseAction.id);
+    orderedActions.push(input.idleBaseAction);
+  }
+  for (const mount of input.mountedActions) {
+    if (seenIds.has(mount.action.id)) continue;
+    seenIds.add(mount.action.id);
+    orderedActions.push(mount.action);
+  }
+
+  const usedKeys = new Set<string>();
+  const actions: RuntimeCharacterPackage["actions"] = orderedActions.map(
+    (action) => ({
+      id: action.id,
+      key: disambiguateActionKey(action.key, action.id, usedKeys),
+      name: action.name,
+      description: action.description,
+      playback: resolvePlayback(action.playback, action.resolvePath),
+    }),
+  );
+
+  const variations = input.mountedActions
+    .filter(
+      (mount) =>
+        mount.role === "idleVariation" &&
+        mount.action.id !== input.idleBaseAction?.id,
+    )
+    .map((mount) => mount.action.id);
+
+  return {
+    formatVersion: 3,
+    id: input.modelId,
+    version: input.modelVersion,
+    model: input.modelPath,
+    actions,
+    idle: {
+      ...(input.idleBaseAction ? { base: input.idleBaseAction.id } : {}),
+      variations,
+    },
+    bindings: [],
+  };
 }
 
 export function createRuntimeCharacterPackage(

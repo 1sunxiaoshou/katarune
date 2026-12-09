@@ -89,7 +89,7 @@ export function App(): React.JSX.Element {
             />
           </Suspense>
         ) : activeView === "characters" ? (
-          <Suspense fallback={<PageLoading message="正在打开角色图鉴……" />}>
+          <Suspense fallback={<PageLoading message="正在打开角色……" />}>
             <CharacterPage
               packageRequest={packageRequest}
               onPackageRequestHandled={() => setPackageRequest(null)}

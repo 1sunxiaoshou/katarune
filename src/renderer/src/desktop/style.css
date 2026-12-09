@@ -170,13 +170,6 @@ html[data-reduce-motion] .desktop-panel {
   height: 28px;
   flex-shrink: 0;
 }
-.model-name {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
 .spacer {
   flex: 1;
 }
@@ -261,11 +254,15 @@ html[data-reduce-motion] .desktop-panel {
   flex-shrink: 0;
 }
 .control-row > .desktop-choice-trigger,
+.control-row > [data-slot="model-selector-trigger-wrap"],
 .control-row > .desktop-segmented,
 .control-row > .desktop-reset-button {
   width: 152px;
   min-width: 0;
   flex: 0 1 152px;
+}
+.control-row > [data-slot="model-selector-trigger-wrap"] > .desktop-choice-trigger {
+  width: 100%;
 }
 .desktop-segmented [data-slot="tabs-list"] {
   width: 100%;

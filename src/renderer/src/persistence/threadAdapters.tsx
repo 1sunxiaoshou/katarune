@@ -155,20 +155,26 @@ export function createKataruneThreadListAdapter(
     unstable_Provider: ThreadPersistenceProvider,
     list: async () => {
       const result = await window.katarune.listThreads({ characterId });
-      useLiveState.getState().remember(result.threads); return result;
+      useLiveState.getState().remember(result.threads);
+      accessDrafts.getState().rememberThreads(result.threads);
+      return result;
     },
     initialize: async (threadId) => {
+      const initialAccessMode = accessDrafts.getState().modes.get(threadId) ?? "request-approval";
       const thread = await window.katarune.initializeThread({
         threadId,
         characterId,
-        initialAccessMode: accessDrafts.getState().modes.get(threadId) ?? "request-approval",
+        initialAccessMode,
       });
+      accessDrafts.getState().rememberMode(thread.remoteId, initialAccessMode);
       accessDrafts.getState().clear(threadId);
       return { remoteId: thread.remoteId, externalId: undefined };
     },
     fetch: async (threadId) => {
       const result = await window.katarune.fetchThread({ threadId, characterId });
-      useLiveState.getState().remember([result]); return result;
+      useLiveState.getState().remember([result]);
+      accessDrafts.getState().rememberThreads([result]);
+      return result;
     },
     rename: async (remoteId, newTitle) => {
       await window.katarune.renameThread({

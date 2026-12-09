@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { count, desc, eq, ne, and } from "drizzle-orm";
+import { and, asc, count, desc, eq, ne } from "drizzle-orm";
 import {
   characterListSchema,
   characterSchema,
@@ -7,8 +7,10 @@ import {
   modelConfigSchema,
   type Character,
 } from "../../shared/ipc";
+import { DEFAULT_MODEL_ID } from "../../shared/characterAssets";
 import { VALIDATION_THREAD_ID } from "./constants";
-import { appState, assets, characters, characterPackages, modelConfigs, threads } from "./schema";
+import { deleteUnreferencedAssets } from "./characterAssetRepository";
+import { appState, assets, avatarActions, characterActions, characters, characterPackages, modelConfigs, threads } from "./schema";
 import type {
   CharacterRepository,
   KataruneDatabase,
@@ -45,9 +47,20 @@ export function createCharacterRepository(
 
   const present = (character: typeof characters.$inferSelect): Character => {
     const pack = database.select().from(characterPackages).where(eq(characterPackages.id, character.packageId)).get();
-    const { portraitFocusX: _x, portraitFocusY: _y, portraitZoom: _zoom, ...current } = character;
-    return characterSchema.parse({ ...current, packagePortraitAssetId: pack?.portraitAssetId ?? null,
-      packageThumbnailAssetId: pack?.thumbnailAssetId ?? null });
+    const effectivePortraitAssetId = character.customPortraitAssetId ?? pack?.portraitAssetId ?? null;
+    const effectiveThumbnailAssetId = character.customThumbnailAssetId ?? (character.customPortraitAssetId ? null : (pack?.thumbnailAssetId ?? null));
+    const {
+      portraitFocusX: _x,
+      portraitFocusY: _y,
+      portraitZoom: _zoom,
+      actionsInitialized: _init,
+      ...current
+    } = character;
+    return characterSchema.parse({
+      ...current,
+      packagePortraitAssetId: effectivePortraitAssetId,
+      packageThumbnailAssetId: effectiveThumbnailAssetId,
+    });
   };
   const fetchCharacter = (id: string): Character => {
     const character = database
@@ -67,7 +80,7 @@ export function createCharacterRepository(
         characters: database
           .select()
           .from(characters)
-          .orderBy(desc(characters.createdAt), desc(characters.id))
+          .orderBy(asc(characters.createdAt), asc(characters.id))
           .all().map(present),
       }),
     createCharacter: (
@@ -107,12 +120,21 @@ export function createCharacterRepository(
             })
             .run();
         }
+        const builtins = transaction
+          .select()
+          .from(avatarActions)
+          .where(eq(avatarActions.builtin, true))
+          .all();
+        const idleBase = builtins.find((action) => action.defaultRole === "idleBase");
         transaction
           .insert(characters)
           .values({
             id,
             name,
             portraitAssetId: portraitAsset?.id ?? null,
+            modelId: DEFAULT_MODEL_ID,
+            idleBaseActionId: idleBase?.id ?? null,
+            actionsInitialized: builtins.length > 0,
             modelConfigId,
             speechModelConfigId,
             speechVoice,
@@ -123,6 +145,18 @@ export function createCharacterRepository(
             updatedAt: now,
           })
           .run();
+        for (const action of builtins) {
+          if (action.defaultRole === "idleBase") continue;
+          transaction
+            .insert(characterActions)
+            .values({
+              characterId: id,
+              actionId: action.id,
+              role: action.defaultRole === "idleVariation" ? "idleVariation" : "active",
+            })
+            .onConflictDoNothing()
+            .run();
+        }
       });
       return fetchCharacter(id);
     },
@@ -131,7 +165,7 @@ export function createCharacterRepository(
         const orderedCharacters = transaction
           .select()
           .from(characters)
-          .orderBy(desc(characters.createdAt), desc(characters.id))
+          .orderBy(asc(characters.createdAt), asc(characters.id))
           .all();
         const deletedIndex = orderedCharacters.findIndex(
           (character) => character.id === id,
@@ -185,6 +219,7 @@ export function createCharacterRepository(
           .delete(threads)
           .where(eq(threads.characterId, id))
           .run();
+        const deletedTarget = orderedCharacters[deletedIndex]!;
         const deletedCharacter = transaction
           .delete(characters)
           .where(eq(characters.id, id))
@@ -192,6 +227,10 @@ export function createCharacterRepository(
         if (deletedCharacter.changes !== 1) {
           throw new Error(`Character "${id}" was not found.`);
         }
+        deleteUnreferencedAssets(transaction, [
+          deletedTarget.customPortraitAssetId,
+          deletedTarget.customThumbnailAssetId,
+        ]);
 
         const activeCharacter = transaction
           .select()

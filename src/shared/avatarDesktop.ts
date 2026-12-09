@@ -64,7 +64,6 @@ export const desktopCommandSchema = z.object({
     "adjust",
     "reset-layout",
     "display",
-    "open-model",
     "reload-model",
     "affect",
     "action",

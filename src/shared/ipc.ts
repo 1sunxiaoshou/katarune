@@ -17,6 +17,7 @@ import { agentAccessModeSchema, type AgentToolsApi } from "./agentTools";
 import type { AgentToolSettingsApi } from "./agentToolSettings";
 import type { McpApi } from "./mcp";
 import type { AppUpdatesApi } from "./appUpdates";
+import type { CharacterAssetsApi } from "./characterAssets";
 import { PROVIDER_TYPES } from "./providers";
 import {
   speechVoiceSchema,
@@ -31,6 +32,9 @@ export {
   createCharacterRequestSchema,
   deleteCharacterResultSchema,
   defaultCharacterConfigSchema,
+  exportCharacterResultSchema,
+  importCharacterResultSchema,
+  replaceCharacterImageResultSchema,
   updateCharacterRequestSchema,
 } from "./characters";
 export type {
@@ -40,6 +44,9 @@ export type {
   CreateCharacterRequest,
   DeleteCharacterResult,
   DefaultCharacterConfig,
+  ExportCharacterResult,
+  ImportCharacterResult,
+  ReplaceCharacterImageResult,
   UpdateCharacterRequest,
 } from "./characters";
 export {
@@ -178,6 +185,7 @@ export const threadMetadataSchema = z.strictObject({
   title: nonEmptyStringSchema,
   lastMessageAt: z.date(),
   characterId: z.uuid(),
+  accessMode: z._default(agentAccessModeSchema, "request-approval"),
 });
 
 export const threadListSchema = z.strictObject({
@@ -666,7 +674,7 @@ export type SpeechGenerateRequest = Readonly<z.infer<typeof speechGenerateReques
 export type SpeechCancelRequest = Readonly<z.infer<typeof speechCancelRequestSchema>>;
 export type SpeechGenerateResponse = Readonly<z.infer<typeof speechGenerateResponseSchema>>;
 
-export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, AgentToolSettingsApi, McpApi, AppUpdatesApi {
+export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, AgentToolSettingsApi, McpApi, AppUpdatesApi, CharacterAssetsApi {
   listMemory(request: import("./memory").ListMemoryRequest): Promise<import("./memory").MemoryList>;
   readMemory(request: { characterId: string; id: string }): Promise<import("./memory").MemoryEntry>;
   saveMemory(request: import("./memory").MemorySaveInput & { characterId: string }): Promise<import("./memory").MemoryWriteResult>;

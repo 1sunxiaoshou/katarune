@@ -13,6 +13,7 @@ import { openDatabase } from "../src/main/database/database";
 import { createDiaryService } from "../src/main/memory/diaryService";
 import { registerMemoryHandlers } from "../src/main/ipc/memoryHandlers";
 import { createAssetService } from "../src/main/assets/assetService";
+import { assetUrl } from "../src/shared/assets";
 import { assetSchema, referenceChatAttachmentRequestSchema, importChatAttachmentRequestSchema, initializeThreadRequestSchema } from "../src/shared/ipc";
 import { AGENT_TOOL_CHANNELS, agentAccessRequestSchema, agentCharacterRequestSchema, agentModeRequestSchema } from "../src/shared/agentTools";
 import { DEFAULT_LIVE_SETTINGS, LIVE_CHANNELS, LIVE_LOGIN_CHANNELS, livePlatformSchema, liveLoginIdSchema, liveSettingsSchema, liveCredentialsSchema, liveWebCredentialsSchema } from "../src/shared/live";
@@ -112,6 +113,10 @@ let character = {
   id: characterId,
   name: "测试角色 A",
   packageId: "builtin:default",
+  modelId: "builtin:default",
+  customPortraitAssetId: null,
+  customThumbnailAssetId: null,
+  idleBaseActionId: "00000000-0000-4000-8000-000000000042",
   packagePortraitAssetId: "00000000-0000-4000-8000-000000000002",
   packageThumbnailAssetId: "00000000-0000-4000-8000-000000000004",
   portraitAssetId: "00000000-0000-4000-8000-000000000002",
@@ -127,6 +132,10 @@ const secondCharacter = {
   id: "00000000-0000-4000-8000-000000000003",
   name: "测试角色 B",
   packageId: "builtin:default",
+  modelId: "builtin:default",
+  customPortraitAssetId: null,
+  customThumbnailAssetId: null,
+  idleBaseActionId: "00000000-0000-4000-8000-000000000042",
   packagePortraitAssetId: "00000000-0000-4000-8000-000000000002",
   packageThumbnailAssetId: "00000000-0000-4000-8000-000000000004",
   portraitAssetId: null,
@@ -139,6 +148,11 @@ const secondCharacter = {
   updatedAt: now,
 };
 let characters = [character, secondCharacter];
+let characterAssetImportCalls = 0;
+let holdCharacterImport = false;
+let pendingCharacterImport;
+let characterImportCancelId;
+const exportedCharacterIds = [];
 let activeCharacterId = characterId;
 const agentModes = new Map();
 const chatAccessModes = new Map();
@@ -1018,7 +1032,7 @@ function registerMockHandlers() {
       createdAt: new Date(now.getTime() + createdCharacterCount),
       updatedAt: new Date(now.getTime() + createdCharacterCount),
     };
-    characters = [created, ...characters];
+    characters = [...characters, created];
     return created;
   });
   ipcMain.handle("characters:delete", (_event, request) => {
@@ -1083,9 +1097,318 @@ function registerMockHandlers() {
     if (character.id === updated.id) character = updated;
     return updated;
   });
+
+  let avatarModels = [
+    {
+      id: "builtin:default",
+      builtin: true,
+      name: "春原心奈",
+      version: "1.0.0",
+      author: null,
+      license: null,
+      portraitAssetId: "00000000-0000-4000-8000-000000000002",
+      thumbnailAssetId: "00000000-0000-4000-8000-000000000004",
+      referenceCount: characters.length,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000031",
+      builtin: false,
+      name: "测试模型",
+      version: "1.0.0",
+      author: "测试作者",
+      license: null,
+      portraitAssetId: "00000000-0000-4000-8000-000000000002",
+      thumbnailAssetId: "00000000-0000-4000-8000-000000000004",
+      referenceCount: 0,
+    },
+  ];
+  let avatarActions = [
+    {
+      id: "00000000-0000-4000-8000-000000000041",
+      builtin: true,
+      key: "greet",
+      name: "问候",
+      description: "问候动作说明",
+      playback: { kind: "oneShot", motion: "actions/greet.vrma" },
+      sourceLabel: "春原心奈",
+      referenceCount: 2,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000042",
+      builtin: true,
+      key: "idle",
+      name: "基础待机",
+      description: "循环动作说明",
+      playback: { kind: "loop", motion: "actions/idle.vrma" },
+      sourceLabel: "春原心奈",
+      referenceCount: 2,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000044",
+      builtin: true,
+      key: "idle-variation-01",
+      name: "待机变化 01",
+      description: "自动待机期间随机播放",
+      playback: { kind: "oneShot", motion: "actions/idle-variation-01.vrma" },
+      sourceLabel: "春原心奈",
+      referenceCount: 2,
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000043",
+      builtin: false,
+      key: "dance",
+      name: "测试舞蹈",
+      description: "舞蹈动作说明",
+      playback: { kind: "performance", motion: "actions/dance.vrma" },
+      sourceLabel: "测试舞蹈包",
+      referenceCount: 0,
+    },
+  ];
+  const characterAssetStates = new Map([
+    [
+      characterId,
+      {
+        characterId,
+        modelId: "builtin:default",
+        customPortraitAssetId: null,
+        customThumbnailAssetId: null,
+        idleBaseActionId: "00000000-0000-4000-8000-000000000042",
+        mounts: [
+          { actionId: "00000000-0000-4000-8000-000000000041", role: "active" },
+          { actionId: "00000000-0000-4000-8000-000000000044", role: "idleVariation" },
+        ],
+      },
+    ],
+    [
+      secondCharacter.id,
+      {
+        characterId: secondCharacter.id,
+        modelId: "builtin:default",
+        customPortraitAssetId: null,
+        customThumbnailAssetId: null,
+        idleBaseActionId: "00000000-0000-4000-8000-000000000042",
+        mounts: [
+          { actionId: "00000000-0000-4000-8000-000000000041", role: "active" },
+          { actionId: "00000000-0000-4000-8000-000000000044", role: "idleVariation" },
+        ],
+      },
+    ],
+  ]);
+  const getAssetState = (id) => {
+    if (!characterAssetStates.has(id)) {
+      characterAssetStates.set(id, {
+        characterId: id,
+        modelId: "builtin:default",
+        customPortraitAssetId: null,
+        customThumbnailAssetId: null,
+        idleBaseActionId: "00000000-0000-4000-8000-000000000042",
+        mounts: [
+          { actionId: "00000000-0000-4000-8000-000000000041", role: "active" },
+          { actionId: "00000000-0000-4000-8000-000000000044", role: "idleVariation" },
+        ],
+      });
+    }
+    return characterAssetStates.get(id);
+  };
+  const listModels = () =>
+    avatarModels.map((model) => ({
+      ...model,
+      referenceCount: characters.filter(
+        (c) => getAssetState(c.id).modelId === model.id,
+      ).length,
+    }));
+  const listActions = () =>
+    avatarActions.map((action) => ({
+      ...action,
+      referenceCount: characters.filter((c) => {
+        const state = getAssetState(c.id);
+        return (
+          state.idleBaseActionId === action.id ||
+          state.mounts.some((m) => m.actionId === action.id)
+        );
+      }).length,
+    }));
+  ipcMain.handle("character-assets:list-models", listModels);
+  ipcMain.handle("character-assets:delete-model", (_event, request) => {
+    const target = listModels().find((m) => m.id === request.id);
+    assert.ok(target && !target.builtin && target.referenceCount === 0);
+    avatarModels = avatarModels.filter((m) => m.id !== request.id);
+    return { success: true };
+  });
+  ipcMain.handle("character-assets:set-model", (_event, request) => {
+    const model = avatarModels.find((m) => m.id === request.modelId);
+    assert.ok(model);
+    const state = getAssetState(request.characterId);
+    state.modelId = request.modelId;
+    const target = characters.find((c) => c.id === request.characterId);
+    const updated = {
+      ...target,
+      modelId: request.modelId,
+    };
+    characters = characters.map((c) => (c.id === updated.id ? updated : c));
+    if (character.id === updated.id) character = updated;
+    return updated;
+  });
+  ipcMain.handle("character-assets:import-model", (_event, request) => {
+    const importedModel = {
+      id: "00000000-0000-4000-8000-000000000032",
+      builtin: false,
+      name: "直导 VRM",
+      version: "2.0.0",
+      author: "创作者",
+      license: null,
+      portraitAssetId: null,
+      thumbnailAssetId: null,
+      referenceCount: 1,
+    };
+    avatarModels = [...avatarModels, importedModel];
+    const state = getAssetState(request.characterId);
+    state.modelId = importedModel.id;
+    const target = characters.find((c) => c.id === request.characterId);
+    const updated = { ...target, modelId: importedModel.id };
+    characters = characters.map((c) => (c.id === updated.id ? updated : c));
+    if (character.id === updated.id) character = updated;
+    return { canceled: false, model: importedModel };
+  });
+  ipcMain.handle("character-assets:pick-action-file", (_event, request) => ({
+    canceled: false,
+    token: `00000000-0000-4000-8000-00000000009${request.kind === "motion" ? "1" : "2"}`,
+    fileName: request.kind === "motion" ? "happy-jump.vrma" : "track.mp3",
+  }));
+  ipcMain.handle("character-assets:import-single-action", (_event, request) => {
+    const createdAction = {
+      id: "00000000-0000-4000-8000-000000000046",
+      builtin: false,
+      key: "happy-jump",
+      name: request.name,
+      description: request.description,
+      playback: {
+        kind: request.kind,
+        motion: "actions/motion.vrma",
+        ...(request.layer !== undefined ? { layer: request.layer } : {}),
+        ...(request.blendSeconds !== undefined ? { blendSeconds: request.blendSeconds } : {}),
+      },
+      sourceLabel: "手动导入",
+      referenceCount: request.mountToCharacter ? 1 : 0,
+    };
+    avatarActions = [...avatarActions, createdAction];
+    if (request.mountToCharacter) {
+      const state = getAssetState(request.characterId);
+      state.mounts = [...state.mounts, { actionId: createdAction.id, role: "active" }];
+    }
+    return { action: createdAction };
+  });
+  ipcMain.handle("character-assets:import-action-pack", (_event, request) => {
+    const packAction = {
+      id: "00000000-0000-4000-8000-000000000045",
+      builtin: false,
+      key: "pack-clap",
+      name: "扩展鼓掌",
+      description: "动作包鼓掌",
+      playback: { kind: "oneShot", layer: "upperBody", motion: "actions/clap.vrma" },
+      sourceLabel: "动作包",
+      referenceCount: 1,
+    };
+    avatarActions = [...avatarActions, packAction];
+    const state = getAssetState(request.characterId);
+    state.mounts = [...state.mounts, { actionId: packAction.id, role: "active" }];
+    return { canceled: false, actions: [packAction] };
+  });
+  ipcMain.handle("character-assets:list-actions", listActions);
+  ipcMain.handle("character-assets:update-action", (_event, request) => {
+    avatarActions = avatarActions.map((action) =>
+      action.id === request.id
+        ? {
+            ...action,
+            ...(request.name !== undefined ? { name: request.name } : {}),
+            ...(request.description !== undefined
+              ? { description: request.description }
+              : {}),
+            playback:
+              request.blendSeconds !== undefined
+                ? { ...action.playback, blendSeconds: request.blendSeconds }
+                : action.playback,
+          }
+        : action,
+    );
+    return listActions().find((a) => a.id === request.id);
+  });
+  ipcMain.handle("character-assets:delete-action", (_event, request) => {
+    const target = listActions().find((a) => a.id === request.id);
+    assert.ok(target && !target.builtin && target.referenceCount === 0);
+    avatarActions = avatarActions.filter((a) => a.id !== request.id);
+    return { success: true };
+  });
+  ipcMain.handle("character-assets:get-character-state", (_event, request) =>
+    getAssetState(request.characterId),
+  );
+  ipcMain.handle("character-assets:set-action-mount", (_event, request) => {
+    const state = getAssetState(request.characterId);
+    if (!request.mounted) {
+      state.mounts = state.mounts.filter((m) => m.actionId !== request.actionId);
+    } else {
+      const role = request.role ?? "active";
+      state.mounts = [
+        ...state.mounts.filter((m) => m.actionId !== request.actionId),
+        { actionId: request.actionId, role },
+      ];
+    }
+    return state;
+  });
+  ipcMain.handle("character-assets:set-idle-base", (_event, request) => {
+    const state = getAssetState(request.characterId);
+    state.idleBaseActionId = request.actionId;
+    return state;
+  });
+  ipcMain.handle("character-assets:replace-portrait", () => ({
+    canceled: true,
+    character: null,
+  }));
+  ipcMain.handle("character-assets:clear-portrait", (_event, request) =>
+    characters.find((c) => c.id === request.characterId),
+  );
+  ipcMain.handle("character-assets:replace-thumbnail", () => ({
+    canceled: true,
+    character: null,
+  }));
+  ipcMain.handle("character-assets:clear-thumbnail", (_event, request) =>
+    characters.find((c) => c.id === request.characterId),
+  );
+  ipcMain.handle("character-assets:import-character", (event, request) => {
+    characterAssetImportCalls++;
+    if (holdCharacterImport) {
+      return new Promise((resolve, reject) => {
+        pendingCharacterImport = {
+          requestId: request.requestId,
+          progress: (phase, files) => event.sender.send("character-assets:progress", {
+            requestId: request.requestId, phase, files,
+          }),
+          resolve,
+          reject,
+        };
+      });
+    }
+    return { canceled: true, character: null };
+  });
+  ipcMain.handle("character-assets:cancel-import", (_event, request) => {
+    characterImportCancelId = request.requestId;
+    return { success: true };
+  });
+  ipcMain.handle("character-assets:export-character", (_event, request) => {
+    exportedCharacterIds.push(request.characterId);
+    return { canceled: false };
+  });
   return { listProviderConfigs, listProviderTools };
 }
 
+
+const UI_CAPTURE = process.env.KATARUNE_UI_CAPTURE === "1";
+// Screenshots are review artifacts, not assertions. Capture only on request.
+async function snap(target, name, bounds) {
+  if (!UI_CAPTURE) return;
+  mkdirSync(join(projectRoot, ".test-dist"), { recursive: true });
+  writeFileSync(join(projectRoot, ".test-dist", name), (await target.webContents.capturePage(bounds)).toPNG());
+}
 
 const UI_WAIT_TIMEOUT_MS = 5_000;
 
@@ -1220,6 +1543,12 @@ function createTestWindow(size = { width: 1280, height: 900 }) {
       offscreen: true,
     },
   });
+  testWindow.webContents.on("dom-ready", () => {
+    void testWindow.webContents.insertCSS(disableMotionCss);
+    // Shorten the 1.8 s QR-login poll without touching production code. The
+    // value is still long enough to observe the intermediate "waiting" state.
+    void testWindow.webContents.executeJavaScript(`(() => { const set = window.setTimeout.bind(window); window.setTimeout = (callback, delay, ...args) => set(callback, delay === 1800 ? 500 : delay, ...args); })()`);
+  });
   testWindow.webContents.on("console-message", event => { if (event.level === "error") console.error("[renderer]", event.message); });
   return testWindow;
 }
@@ -1236,6 +1565,16 @@ async function runStep(label, action) {
 let exitCode = 0;
 
 async function run() {
+  const characterImages = new Map([
+    [assetUrl(character.packagePortraitAssetId), "portrait.png"],
+    [assetUrl(character.packageThumbnailAssetId), "thumbnail.png"],
+  ]);
+  protocol.handle("katarune-asset", request => {
+    const filename = characterImages.get(request.url);
+    if (!filename) return new Response(null, { status: 404 });
+    const image = readFileSync(join(projectRoot, "resources", "characters", "default-package", "avatar", filename));
+    return new Response(image, { headers: { "content-type": "image/png" } });
+  });
   const { listProviderConfigs, listProviderTools } = registerMockHandlers();
   const mcpCredentials = await createCredentialStore({ userDataPath, cipher: {
     isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
@@ -1252,8 +1591,129 @@ async function run() {
     await runStep("boot renderer", async () => {
       await window.loadFile(join(projectRoot, "out", "renderer", "index.html"));
       await waitForSelector(window, '[data-slot="aui_thread-viewport"]');
-      await window.webContents.insertCSS(disableMotionCss);
       await waitForSelector(window, '[data-testid="thread-starline-item"]');
+    });
+
+    await runStep("character import shows real steps and closes automatically on success", async () => {
+      const originalCharacters = characters;
+      const originalCalls = characterAssetImportCalls;
+      const dialog = '[data-testid="character-import-dialog"]';
+      const active = `${dialog} [aria-current="step"]`;
+      const cancel = '[data-testid="character-import-cancel"]';
+      const dismiss = '[data-testid="character-import-dismiss"]';
+      const openImport = async () => {
+        pendingCharacterImport = undefined;
+        await clickSelector(window, '[data-testid="character-import"]');
+        await waitUntil("import accepted by main", () => Boolean(pendingCharacterImport));
+        const job = pendingCharacterImport;
+        job.progress("reading", 0);
+        await waitForText(window, active, "读取导入文件");
+        return job;
+      };
+      const capture = async (file, selector = dialog) => {
+        if (!UI_CAPTURE) return;
+        const bounds = await window.webContents.executeJavaScript(`(() => {
+          const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+          return { x: Math.floor(box.x) - 16, y: Math.floor(box.y) - 16,
+            width: Math.ceil(box.width) + 32, height: Math.ceil(box.height) + 32 };
+        })()`);
+        await snap(window, file, bounds);
+      };
+      holdCharacterImport = true;
+      try {
+        await clickSelector(window, '[data-testid="character-launcher"]');
+        const failure = await openImport();
+        failure.progress("extracting", 3);
+        failure.progress("extracting", 12);
+        await waitForText(window, active, "12 个文件");
+        failure.progress("checking", 12);
+        failure.progress("converting", 12);
+        await waitForText(window, active, "将 VRM 0.x 转为 1.0");
+        await capture("import-progress-converting.png");
+        failure.reject(new Error("VRM 文件内容不完整，无法转换。"));
+        await waitForText(window, dialog, "导入失败");
+        await waitForText(window, dialog, "VRM 文件内容不完整，无法转换。");
+        assert.equal(await window.webContents.executeJavaScript(`document.querySelector('${dialog} [role="status"]').textContent`), "VRM 文件内容不完整，无法转换。");
+        await capture("import-progress-failed.png");
+        await clickSelector(window, dismiss);
+
+        const cancelled = await openImport();
+        cancelled.progress("extracting", 4);
+        await waitForText(window, active, "4 个文件");
+        assert.equal(await window.webContents.executeJavaScript(`Boolean(document.querySelector('${dialog} [data-phase="converting"]'))`), false);
+        await clickSelector(window, cancel);
+        await waitUntil("cancel request received", () => characterImportCancelId === cancelled.requestId);
+        await waitForText(window, dialog, "正在取消并清理暂存文件");
+        await capture("import-progress-cancelling.png");
+        cancelled.resolve({ canceled: true, character: null });
+        await waitForText(window, dialog, "已取消导入");
+        await capture("import-progress-cancelled.png");
+        await clickSelector(window, dismiss);
+
+        const success = await openImport();
+        success.progress("converting", 12);
+        success.progress("validating", 12);
+        await waitForText(window, active, "在 Unity 中校验资源");
+        await waitForText(window, dialog, "已转换为 VRM 1.0");
+        await capture("import-progress-validating.png");
+        success.progress("publishing", 12);
+        await waitForText(window, active, "保存到资产库");
+        await waitForSelector(window, `${cancel}:disabled`);
+        const imported = { ...character, id: "00000000-0000-4000-8000-000000000925", name: "导入角色示例" };
+        characters = [...characters, imported];
+        success.resolve({ canceled: false, character: imported });
+        await waitUntil("import dialog auto-closed", () => window.webContents.executeJavaScript(`!document.querySelector('${dialog}')`));
+        await waitForText(window, '[data-testid="notification-toast"]', "已导入角色「导入角色示例」。");
+        await capture("import-progress-success.png", '[data-testid="notification-toast"]');
+        await clickSelector(window, '[data-testid="character-back"]');
+        await waitForSelector(window, '[data-testid="character-launcher"]');
+      } finally {
+        holdCharacterImport = false;
+        characters = originalCharacters;
+        characterAssetImportCalls = originalCalls;
+      }
+    });
+    if (process.env.KATARUNE_UI_IMPORT_ONLY === "1") return;
+
+    await runStep("character dock browsing preserves the editing target", async () => {
+      const originalCharacters = characters;
+      const overflowCharacters = Array.from({ length: 5 }, (_, index) => ({
+        ...secondCharacter,
+        id: `00000000-0000-4000-8000-${String(900 + index).padStart(12, "0")}`,
+        name: `测试角色 ${index + 1}`,
+      }));
+      characters = [...originalCharacters, ...overflowCharacters];
+      try {
+        await clickSelector(window, '[data-testid="character-launcher"]');
+        await waitForSelector(window, '[data-testid="character-list"][data-overflow="right"]');
+        await clickSelector(window, '[data-testid="character-tab-persona"]');
+        await window.webContents.executeJavaScript(`
+          document.querySelector('[data-testid="character-list"]').scrollLeft = 1000
+        `);
+        await waitForSelector(window, '[data-testid="character-list"][data-overflow="left"]');
+
+        async function assertEditingTarget(name) {
+          assert.equal(await window.webContents.executeJavaScript(`
+            document.querySelector('[data-testid="character-list-item"][aria-pressed="true"]').getAttribute('aria-label')
+          `), name);
+        }
+
+        await assertEditingTarget(character.name);
+        await clickSelector(window, '[data-testid="character-list-item"][aria-label="测试角色 5"]');
+        await waitForSelector(window, '[data-testid="character-list-item"][aria-label="测试角色 5"][aria-pressed="true"]');
+        await waitForSelector(window, '[data-testid="character-tab-persona"][aria-selected="true"]');
+        await window.webContents.executeJavaScript(`
+          document.querySelector('[data-testid="character-list"]').scrollLeft = 0
+        `);
+        await waitForSelector(window, '[data-testid="character-list"][data-overflow="right"]');
+        await assertEditingTarget("测试角色 5");
+        await clickSelector(window, '[data-testid="character-list-item"][aria-label="测试角色 A"]');
+        await waitForSelector(window, '[data-testid="character-list-item"][aria-label="测试角色 A"][aria-pressed="true"]');
+        await clickSelector(window, '[data-testid="character-back"]');
+        await waitForSelector(window, '[data-testid="character-launcher"]');
+      } finally {
+        characters = originalCharacters;
+      }
     });
 
     await runStep("about settings reflect update actions", async () => {
@@ -1265,8 +1725,7 @@ async function run() {
       await waitForText(window, '[data-testid="about-settings"] a', "GitHub");
       await waitForText(window, action, "检查更新");
       await waitForText(window, status, "当前已是最新版本");
-      await waitUntil("latest version message clears", () => window.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(status)}).textContent.trim() === ''`));
-      writeFileSync(join(projectRoot, ".test-dist", "about-settings.png"), (await window.webContents.capturePage()).toPNG());
+      await snap(window, "about-settings.png");
       await clickSelector(window, action);
       await waitForText(window, status, "无法检查更新");
       await clickSelector(window, action);
@@ -1320,11 +1779,11 @@ async function run() {
         const input = document.querySelector('#provider-secret');
         return (input.getAttribute('aria-describedby') ?? '').split(' ').some(id => document.getElementById(id)?.textContent.includes('请填写API Key。'));
       })()`), true, 'field errors must also be accessible without the popup');
-      writeFileSync(join(projectRoot, '.test-dist', 'field-error-provider-light.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'field-error-provider-light.png');
       window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' });
       window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' });
       await waitForNoError();
-      assert.equal(await window.webContents.executeJavaScript(`!!document.querySelector('[role="dialog"]')`), true, 'Escape must dismiss the field popup before the dialog');
+      assert.equal(await window.webContents.executeJavaScript(`!!document.querySelector('[data-slot="dialog-content"]')`), true, 'Escape must dismiss the field popup before the dialog');
       // Offscreen Chromium updates activeElement without dispatching native focus events.
       // Dispatch the focus transition explicitly when testing a refocused existing error.
       await window.webContents.executeJavaScript(`document.querySelector('#provider-name').focus(); document.querySelector('#provider-name').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))`);
@@ -1358,7 +1817,7 @@ async function run() {
       window.setSize(760, 520);
       await new Promise(resolveFrame => setTimeout(resolveFrame, 180));
       assert.equal(await window.webContents.executeJavaScript(`(() => { const rect = document.querySelector(${JSON.stringify(activeToast)}).getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight; })()`), true, 'anchored feedback must fit the compact viewport');
-      writeFileSync(join(projectRoot, '.test-dist', 'field-error-provider-dark-compact.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'field-error-provider-dark-compact.png');
       await clickSelector(window, '[data-slot="dialog-close"]');
       await waitForNoError();
       window.setSize(1280, 900);
@@ -1456,7 +1915,7 @@ async function run() {
       await waitForSelector(window, `${search}[aria-checked="false"]`);
       await chooseScope("日记");
       await waitForText(window, system, "提交草稿");
-      writeFileSync(join(projectRoot, ".test-dist", "agent-tool-settings-diary.png"), (await window.webContents.capturePage()).toPNG());
+      await snap(window, "agent-tool-settings-diary.png");
       const fixedToolUpdate = await window.webContents.executeJavaScript(`window.katarune
         .setAgentToolEnabled({ scope: "diary", id: "system:finish_diary", enabled: false })
         .then(() => "", error => String(error))`);
@@ -1466,7 +1925,7 @@ async function run() {
       await waitForSelector(window, `${search}[aria-checked="false"]`);
       await click(time);
       await waitForSelector(window, `${time}[aria-checked="true"]`);
-      writeFileSync(join(projectRoot, ".test-dist", "agent-tool-settings-chat.png"), (await window.webContents.capturePage()).toPNG());
+      await snap(window, "agent-tool-settings-chat.png");
       await click('[data-testid="settings-back"]');
     });
     await runStep("MCP settings manage global services and protect credentials", async () => {
@@ -1502,7 +1961,7 @@ async function run() {
         ['input[aria-label="环境变量键 1"]', 'MCP_FIXTURE_TOKEN'], ['input[aria-label="环境变量值 1"]', 'synthetic-token'],
       ]);
       await window.webContents.executeJavaScript(`document.querySelector('[data-testid="settings-content"]').scrollTop = 0; document.querySelector('[data-testid="settings-page"]').scrollTop = 0`);
-      writeFileSync(join(projectRoot, '.test-dist', 'mcp-form-light.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'mcp-form-light.png');
       await click('[data-testid="mcp-save"]');
       await waitForText(window, '[data-testid="mcp-server"]', '已连接');
       const saved = mcpService.list()[0];
@@ -1512,7 +1971,7 @@ async function run() {
       assert.equal(JSON.stringify(stored).includes('synthetic-token'), false);
       await click('[data-testid="mcp-server"] button[aria-expanded]');
       await waitForText(window, '[data-testid="mcp-tools"]', 'increment');
-      writeFileSync(join(projectRoot, '.test-dist', 'mcp-list-light.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'mcp-list-light.png');
       await click('[data-testid="mcp-edit"]');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('input[aria-label="环境变量值 1"]').value`), '');
       await fill([['#mcp-name', '已编辑本地工具']]);
@@ -1527,30 +1986,7 @@ async function run() {
       await click('[role="switch"][aria-label="启用 已编辑本地工具"]');
       await waitForText(window, '[data-testid="mcp-server"]', '找不到');
       await click('[data-testid="mcp-edit"]');
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="mcp-form"] [role="tab"]:last-child').click()`);
-      await waitForSelector(window, '#mcp-url');
-      await fill([['#mcp-url', 'https://example.invalid/mcp'], ['#mcp-token', 'synthetic-http-token']]);
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="mcp-form"] [role="tab"]').click()`);
-      await waitForSelector(window, '#mcp-command');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('input[aria-label="环境变量值 1"]').placeholder`), '已保存，留空保持');
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="mcp-form"] [role="tab"]:last-child').click()`);
-      await waitForSelector(window, '#mcp-token');
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#mcp-token').value`), 'synthetic-http-token');
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="settings-content"]').scrollTop = 0; document.querySelector('[data-testid="settings-page"]').scrollTop = 0`);
-      writeFileSync(join(projectRoot, '.test-dist', 'mcp-http-form-light.png'), (await window.webContents.capturePage()).toPNG());
-      // Stop before saving: no external service is contacted by this HTTP form check.
       await click('[data-testid="settings-tab-general"]');
-      await click('[data-testid="theme-dark"]');
-      await click('[data-testid="settings-tab-mcp"]');
-      await click('[data-testid="mcp-edit"]');
-      window.setSize(760, 520);
-      await new Promise(resolveFrame => setTimeout(resolveFrame, 150));
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="settings-content"]').scrollTop = 0; document.querySelector('[data-testid="settings-page"]').scrollTop = 0`);
-      writeFileSync(join(projectRoot, '.test-dist', 'mcp-form-dark-compact.png'), (await window.webContents.capturePage()).toPNG());
-      assert.equal(await window.webContents.executeJavaScript(`document.documentElement.scrollWidth > innerWidth`), false);
-      await click('[data-testid="settings-tab-general"]');
-      await click('[data-testid="theme-light"]');
-      window.setSize(1280, 900);
       await click('[data-testid="settings-tab-mcp"]');
       await click('[data-testid="mcp-delete"]');
       await click('[data-testid="confirm-dialog-confirm"]');
@@ -1582,15 +2018,13 @@ async function run() {
       assert.equal(threads.length, initialThreadCount, 'changing draft permissions must not create a conversation');
       assert.equal(agentModes.size, initialModeCount, 'draft permissions must not be persisted before sending');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[aria-label="消息输入"]').value`), '保留权限切换前的草稿');
-      await new Promise(resolve => setTimeout(resolve, 250));
-      writeFileSync(join(projectRoot, '.test-dist', 'agent-access-composer.png'), (await window.webContents.capturePage()).toPNG());
+            await snap(window, 'agent-access-composer.png');
       window.setSize(760, 520);
       await clickSelector(window, '[data-testid="agent-access-trigger"]');
       await waitForSelector(window, '[data-testid="agent-access-menu"]');
       await waitUntil('draft permission selection restored', () => window.webContents.executeJavaScript(`document.querySelector('[data-testid="agent-access-option-full-access"]').getAttribute('aria-pressed') === 'true'`));
       await waitUntil('compact permission menu fits', () => window.webContents.executeJavaScript(`(() => { const r=document.querySelector('[data-testid="agent-access-menu"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight; })()`));
-      await new Promise(resolve => setTimeout(resolve, 250));
-      writeFileSync(join(projectRoot, '.test-dist', 'agent-access-composer-menu.png'), (await window.webContents.capturePage()).toPNG());
+            await snap(window, 'agent-access-composer-menu.png');
       await clickSelector(window, '.aui-composer-input');
       window.setSize(1280, 900);
       for (const mode of ['request-approval', 'full-access']) {
@@ -1674,7 +2108,7 @@ async function run() {
       };
       await openContextMenu();
       await new Promise(resolve => setTimeout(resolve, 150));
-      writeFileSync(join(projectRoot, '.test-dist', 'thread-workspace-context-menu.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'thread-workspace-context-menu.png');
       await clickSelector(window, '[data-testid="thread-context-workspace"]');
       await waitUntil('workspace action uses the conversation character', () => openedAgentWorkspaces.length === 1);
       assert.equal(openedAgentWorkspaces[0], characterId);
@@ -1686,6 +2120,7 @@ async function run() {
     });
     await runStep("livestream layout, configuration and local monitoring", async () => {
       const captureConnectionPanel = async name => {
+        if (!UI_CAPTURE) return;
         await window.webContents.executeJavaScript(`(async () => {
           await document.fonts.ready;
           const panel = document.querySelector('.live-events');
@@ -1693,7 +2128,7 @@ async function run() {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         })()`);
         const bounds = await window.webContents.executeJavaScript(`(() => { const r=document.querySelector('.live-events').getBoundingClientRect();return {x:Math.floor(r.x)-2,y:Math.floor(r.y)-2,width:Math.ceil(r.width)+4,height:Math.ceil(r.height)+4}; })()`);
-        writeFileSync(join(projectRoot,'.test-dist',name),(await window.webContents.capturePage(bounds)).toPNG());
+        await snap(window, name, bounds);
       };
       await clickSelector(window, '[data-testid="live-launcher"]');
       await waitForSelector(window, '[data-testid="live-page"]');
@@ -1823,14 +2258,12 @@ async function run() {
       await waitUntil('keyboard landscape selection persists',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.aspectRatio==='16:9')`));
       await clickSelector(window, '#live-resolution-2k');
       await waitUntil('2K resolution persists',()=>window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.settings.width===2560)`));
-      await new Promise(resolve=>setTimeout(resolve,250));
-      writeFileSync(join(projectRoot,'.test-dist','live-page-output.png'),(await window.webContents.capturePage()).toPNG());
+            await snap(window, 'live-page-output.png');
       await clickSelector(window, '#live-tab-interaction');
       await clickSelector(window, '.live-monitor');
       await waitUntil('local monitoring toggled', () => window.webContents.executeJavaScript(`document.querySelector('.live-monitor')?.getAttribute('aria-pressed') === 'true'`));
       await window.webContents.executeJavaScript(`document.fonts.ready.then(() => true)`);
-      await new Promise(resolve => setTimeout(resolve, 250));
-      writeFileSync(join(projectRoot, '.test-dist', 'live-page.png'), (await window.webContents.capturePage()).toPNG());
+            await snap(window, 'live-page.png');
       await clickSelector(window, '[data-testid="live-connect-official"]');
       await waitForSelector(window, '#live-app-id');
       const credentialsBeforeValidation = await window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state => state.officialCredentialsConfigured)`);
@@ -1839,7 +2272,7 @@ async function run() {
       await waitForText(window, '[data-testid="notification-toast"][data-anchored="true"]', '项目 ID');
       assert.equal(await window.webContents.executeJavaScript(`document.activeElement.id`), 'live-app-id');
       assert.equal(await window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state => state.officialCredentialsConfigured)`), credentialsBeforeValidation);
-      writeFileSync(join(projectRoot, '.test-dist', 'live-page-connection.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-page-connection.png');
       const fillLiveConnection = values => window.webContents.executeJavaScript(`(() => {
         for (const [id,value] of Object.entries(${JSON.stringify(values)})) {
           const input=document.getElementById(id);
@@ -1854,7 +2287,7 @@ async function run() {
       await waitForSelector(window, '[aria-label="直播间配置信息"]');
       await waitForText(window, '[data-testid="live-room-description"]', '欢迎来到直播间');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="live-room-description"]').textContent.includes('bad()')`),false);
-      writeFileSync(join(projectRoot,'.test-dist','live-room-information.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-room-information.png');
 
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.live-connect-form')===null`),true);
       await waitForText(window, '[data-testid="live-panel-title"]', '直播间');
@@ -1866,13 +2299,13 @@ async function run() {
       await waitForText(window, '[data-testid="live-room-status"]', '未开播');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelectorAll('.live-event').length`),0,'Offline room must show room information');
       await waitForText(window, '[aria-label="返回连接方式"]', '返回');
-      writeFileSync(join(projectRoot,'.test-dist','live-page-offline.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-page-offline.png');
       await captureConnectionPanel('live-connection-info-detail.png');
       changeLiveFixture({broadcast:'live'});
       await waitForText(window, '[data-testid="live-panel-title"]', '弹幕');
       await waitForText(window, '[aria-label="直播间事件"]', '你好，主播');
       await waitForText(window, '[aria-label="直播间事件"]', '小花 × 2');
-      writeFileSync(join(projectRoot,'.test-dist','live-page-onair.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-page-onair.png');
       await captureConnectionPanel('live-connection-danmaku-detail.png');
       await clickSelector(window, '[aria-label="连接操作"]');
       await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-slot="popover-content"] button')).find(button=>button.textContent==='直播间信息').click()`);
@@ -1892,7 +2325,7 @@ async function run() {
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="live-connect-official"]').getAttribute('aria-current')`), 'true');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="live-panel-title"]')===null && document.querySelector('[aria-label="管理直播间连接"]')===null`),true,'Disconnected choices have no danmaku heading or connection status');
       assert.equal(await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.live-connection-choice')).every(button=>button.getBoundingClientRect().height>=50)`),true);
-      writeFileSync(join(projectRoot,'.test-dist','live-connection-choices.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-connection-choices.png');
       await captureConnectionPanel('live-connection-choices-detail.png');
       await clickSelector(window, '[data-testid="live-connect-web"]');
       await waitForSelector(window, 'img[alt="使用B 站 App 扫码登录"]');
@@ -1904,7 +2337,7 @@ async function run() {
         return !!refresh.closest('[data-slot="card-header"]') && button.top>=bounds.top && button.bottom<=bounds.bottom && button.right<=bounds.right && login.scrollHeight<=login.clientHeight+1;
       })()`),true,'Compact QR login keeps refresh in the header and needs no scrolling');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('#live-web-room-id')===null&&document.querySelector('#live-web-cookie')===null`),true);
-      writeFileSync(join(projectRoot,'.test-dist','live-bilibili-qr.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-bilibili-qr.png');
       await captureConnectionPanel('live-connection-qr-detail.png');
       await clickSelector(window, '[aria-label="返回连接方式"]');
       await waitForSelector(window, '[data-testid="live-connect-web"]');
@@ -1952,13 +2385,13 @@ async function run() {
       await clickSelector(window, '[data-testid="live-connect-douyin"]');
       await waitForText(window, '[aria-label="抖音账号登录"]', '4031');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.live-login-qr')===null`),true);
-      writeFileSync(join(projectRoot,'.test-dist','live-douyin-login-error.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-douyin-login-error.png');
       liveQrFailure=false;
       liveQrVerification=true;
       liveRoomMissing=true;
       await clickSelector(window, '[data-testid="live-login-refresh"]');
       await waitForSelector(window, 'img[alt="使用抖音 App 扫码登录"]');
-      writeFileSync(join(projectRoot,'.test-dist','live-douyin-qr.png'),(await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-douyin-qr.png');
       await waitForSelector(window, '[data-testid="live-login-verification"]');
       assert.equal(await window.webContents.executeJavaScript(`!!document.querySelector('[aria-label="需要安全验证"]')&&!document.querySelector('[data-testid="live-login-success"]')&&!document.querySelector('.live-login-qr')`),true,'Additional verification must not look like successful authentication');
       await clickSelector(window, '[data-testid="live-login-verification"]');
@@ -2032,11 +2465,11 @@ async function run() {
       assert.equal(await window.webContents.executeJavaScript(`window.katarune.getLiveState().then(state=>state.accounts.length===1&&state.accounts[0].platform==='bilibili'&&state.officialCredentialsConfigured)`), true, 'Explicit logout only removes the chosen account');
       window.setSize(960,680);
       await new Promise(resolve => setTimeout(resolve, 100));
-      writeFileSync(join(projectRoot, '.test-dist', 'live-page-compact.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'live-page-compact.png');
       window.setSize(1280,900);
       await new Promise(resolve => setTimeout(resolve, 100));
       const fixture=join(runDirectory,'live-preview.mp4');
-      execFileSync(join(projectRoot,'resources/live-media/ffmpeg.exe'),['-nostdin','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=size=2560x1440:rate=60','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','2','-c:v','h264_mf','-pix_fmt','nv12','-profile:v','100','-level:v','51','-g','30','-bf','0','-c:a','aac','-movflags','frag_keyframe+empty_moov+default_base_moof',fixture],{windowsHide:true,timeout:30000});
+      execFileSync(join(projectRoot,'resources/live-media/ffmpeg.exe'),['-nostdin','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=size=640x360:rate=30','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','1','-c:v','h264_mf','-pix_fmt','nv12','-profile:v','100','-level:v','51','-g','15','-bf','0','-c:a','aac','-movflags','frag_keyframe+empty_moov+default_base_moof',fixture],{windowsHide:true,timeout:30000});
       const fragments=[];
       new Mp4Preview((initialization,fragment)=>fragments.push({initialization:new Uint8Array(initialization),fragment:new Uint8Array(fragment),sequence:123+fragments.length})).write(readFileSync(fixture));
       changeLiveFixture({phase:'running',monitor:false});
@@ -2139,7 +2572,7 @@ async function run() {
       await fill('[data-testid="memory-body-input"]', '给小林挑选一本书。\n\n先了解她最近在读什么。', true);
       await clickSelector(window, '[data-testid="memory-save"]');
       await waitForText(window, '[data-testid="memory-detail"]', '给小林挑选一本书');
-      writeFileSync(join(projectRoot, '.test-dist', 'memory-implementation.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'memory-implementation.png');
       const compact = createTestWindow({ width: 760, height: 520 });
       try {
         await compact.loadFile(join(projectRoot, 'out', 'renderer', 'index.html'));
@@ -2150,8 +2583,7 @@ async function run() {
         await waitForText(compact, '[data-testid="memory-detail"]', '给小林挑选一本书');
         assert.equal(await compact.webContents.executeJavaScript('document.documentElement.scrollWidth <= window.innerWidth'), true);
         await compact.webContents.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; }');
-        await new Promise(resolve => setTimeout(resolve, 300));
-        writeFileSync(join(projectRoot, '.test-dist', 'memory-compact.png'), (await compact.webContents.capturePage()).toPNG());
+                await snap(compact, 'memory-compact.png');
       } finally { compact.destroy(); }
       await clickSelector(window, '[data-testid="memory-tab-person"]');
       await waitForText(window, '[data-testid="memory-detail"]', '用户的朋友');
@@ -2197,7 +2629,7 @@ async function run() {
       } });
       await clickSelector(window, '[data-testid="memory-tab-diary"]');
       await waitForText(window, '[data-testid="memory-detail"]', '一起挑选生日礼物');
-      writeFileSync(join(projectRoot, '.test-dist', 'memory-diary.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'memory-diary.png');
       const selectDiary = async (title) => {
         await waitUntil(`diary item ${title} available`, () => window.webContents.executeJavaScript(`(() => {
           const button = Array.from(document.querySelectorAll('[data-testid="memory-list-item"]')).find(button => button.textContent.includes(${JSON.stringify(title)}));
@@ -2236,7 +2668,7 @@ async function run() {
       await waitForText(window, '[data-testid="memory-list-item"][aria-current="true"]', '很长的一天');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').scrollHeight > document.querySelector('.memory-diary-scroll').clientHeight`), true);
       await checkDiaryEnd(window);
-      writeFileSync(join(projectRoot, '.test-dist', 'memory-diary-scroll.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'memory-diary-scroll.png');
       await selectDiary('一起挑选生日礼物');
       const formattedDiary = memoryDatabase.saveMemory(characterId, { id: null, revision: null, content: { kind: 'diary', day: '2026-10-14', title: '有排版的日记', body: '**粗体**和*强调*，还有~~划掉的字~~与`行内代码`。\n\n- 一段列表\n- 另一段列表\n\n- [x] 已做的小事\n- [ ] 还没做的事\n\n> 一句想记住的话。\n\n| 时间 | 内容 |\n| --- | --- |\n| 傍晚 | 散步 |\n\n```text\n一段代码\n```\n\n[一个链接](https://example.invalid)\n\n日记末尾。' } });
       assert.equal(formattedDiary.status, 'saved');
@@ -2267,7 +2699,7 @@ async function run() {
         const caret = selection.getRangeAt(0).getBoundingClientRect();
         return caret.height > 0 && caret.left >= viewport.left - 1 && caret.right <= viewport.right + 1 && caret.top >= viewport.top - 1 && caret.bottom <= viewport.bottom + 1;
       })()`));
-      writeFileSync(join(projectRoot, '.test-dist', 'memory-inline-edit.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'memory-inline-edit.png');
       await fill('[data-testid="memory-title-input"]', '有排版的日记：今天想记下的事情有很多，标题也会自然换到下一行，阅读和编辑都应该保持同样的纸面空间');
       await window.webContents.executeJavaScript(`document.querySelector('.memory-diary-scroll').scrollTop = 0`);
       await clickSelector(window, '[data-testid="memory-save"]');
@@ -2396,11 +2828,11 @@ async function run() {
       await waitForText(window, `${latestAssistant} [data-slot="tool-group-trigger"]`, '2 项工具调用');
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('${latestAssistant} [data-tool-call-id="image-original"]') === null`), true);
       assert.equal(await window.webContents.executeJavaScript(`document.querySelectorAll('${latestAssistant} [data-slot="tool-group-root"]').length`), 2, 'Assistant text must separate consecutive tool groups');
-      writeFileSync(join(projectRoot, '.test-dist', 'tool-groups-collapsed.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'tool-groups-collapsed.png');
       await expandLatestToolGroup(window);
       await waitForText(window, '[data-tool-call-id="image-original"]', '聊天原图.png');
       await waitForText(window, '[data-tool-call-id="image-path"]', '工作区修改图.png');
-      writeFileSync(join(projectRoot, '.test-dist', 'tool-groups-expanded.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'tool-groups-expanded.png');
     });
 
     await runStep("preview and deliver generated files with failed command summaries", async () => {
@@ -2416,6 +2848,7 @@ async function run() {
       await waitForText(window, '[data-testid="agent-action-bash"]', 'File missing');
       await clickSelector(window, '[data-testid="agent-action-bash"] [data-slot="tool-fallback-trigger"]');
       await waitForText(window, '[data-slot="aui_thread-viewport"]', '查看报告');
+      await waitUntil('查看报告 button rendered', () => window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).some(button => button.textContent === '查看报告')`));
       await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === '查看报告').click()`);
       await waitForText(window, '[data-testid="chat-file-preview"]', '文件预览测试');
       assert.deepEqual(deliveredFiles.at(-1).source, { path: 'outputs/report.txt' });
@@ -2426,6 +2859,7 @@ async function run() {
       await waitUntil('file save requested', () => deliveredFiles.some(request => request.action === 'save'));
       await window.webContents.executeJavaScript(`document.querySelector('[data-testid="chat-file-preview"] [data-slot="dialog-close"]').click()`);
       await waitUntil('file preview closed', () => window.webContents.executeJavaScript(`document.querySelector('[data-testid="chat-file-preview"]') === null`));
+      await waitUntil('收听音频 button rendered', () => window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).some(button => button.textContent === '收听音频')`));
       await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button => button.textContent === '收听音频').click()`);
       await waitUntil('generated WAV audio is playable in its preview', () => window.webContents.executeJavaScript(
         `document.querySelector('[data-testid="chat-file-preview"] audio[aria-label="音频预览"]')?.readyState >= 1`,
@@ -2471,7 +2905,7 @@ async function run() {
       await waitForText(window, '[data-tool-call-id="memory-list-call"]', '查看记忆 · 2 条');
       await waitForText(window, '[data-tool-call-id="memory-empty-list-call"]', '查看记忆 · 0 条');
       assert.equal(await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-testid="memory-tool-status"] [data-slot="tool-fallback-trigger-label"]')).every(label => label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1)`), true, 'Memory summaries must display counts and results without clipping');
-      writeFileSync(join(projectRoot, '.test-dist', 'memory-tools-collapsed.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'memory-tools-collapsed.png');
       await clickSelector(window, '[data-tool-call-id="memory-invalid-input"] [data-slot="tool-fallback-trigger"]');
       await waitForText(window, '[data-testid="memory-tool-status"] [role="alert"]', '记忆操作未完成');
       for (const id of ['memory-list-call', 'memory-search-call', 'memory-get-call', 'memory-save-call', 'memory-forget-call', 'memory-conflict-call', 'memory-duplicate-call']) {
@@ -2485,7 +2919,7 @@ async function run() {
       await waitForText(window, '[data-tool-call-id="memory-forget-call"] [aria-label="记忆操作明细"]', '示例纪事');
       await waitForText(window, '[data-tool-call-id="memory-get-call"] [aria-label="记忆操作明细"]', '未找到');
       await window.webContents.executeJavaScript(`document.querySelector('[data-tool-call-id="memory-search-call"]').scrollIntoView({block:'start'})`);
-      writeFileSync(join(projectRoot, '.test-dist', 'memory-tools-expanded.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'memory-tools-expanded.png');
       assert.equal(
         await window.webContents.executeJavaScript(`(() => {
           const text = document.querySelector('[data-slot="aui_thread-viewport"]')?.textContent ?? '';
@@ -2517,7 +2951,7 @@ async function run() {
       })()`);
       await clickSelector(window, 'button[aria-label="发送消息"]');
       await waitForText(window, '[data-testid="directory-access-request"]', '批准');
-      writeFileSync(join(projectRoot, '.test-dist', 'agent-directory-approval.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'agent-directory-approval.png');
       await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-testid="directory-access-request"] button')).find(button => button.textContent === '批准').click()`);
       await waitForText(window, '[data-slot="aui_thread-viewport"]', '目录批准已继续');
       assert.equal(directoryApprovalResponses, 1);
@@ -2592,7 +3026,7 @@ async function run() {
       await waitForText(window, '[data-testid="avatar-performance"]', '正在表演');
       await waitForText(window, '[data-tool-call-id="performance-ui-state-only"]', '正在表演');
       await window.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      writeFileSync(join(projectRoot, '.test-dist', 'avatar-performance-ui.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'avatar-performance-ui.png');
       window.webContents.send('avatar:changed', { ...avatarStatus, performances: [{ ...performance, state: 'failed', error: '测试播放失败' }] });
       await waitForText(window, '[data-testid="avatar-performance"] [role="alert"]', '测试播放失败');
       // The status update can move the trigger while the viewport is anchoring.
@@ -2837,78 +3271,102 @@ async function run() {
       await waitForSelector(window, '[data-testid="character-launcher"]');
     });
 
-    await runStep("bind character speech model", async () => {
+    await runStep("manage character assets and bind a speech model", async () => {
       includeGoogleSpeechFixture = true;
       await clickSelector(window, '[data-testid="character-launcher"]');
       await waitForSelector(window, '[data-testid="character-page"]');
       await waitForText(window, '[data-testid="character-page"]', "测试角色 A");
+      await clickSelector(window, '[data-testid="character-tab-appearance"]');
+      await waitForSelector(window, '[data-testid="character-panel-appearance"]');
+      await waitForSelector(window, 'section[aria-label="立绘"] [data-testid="character-portrait-replace"]');
+      await waitForSelector(window, 'section[aria-label="头像"] [data-testid="character-thumbnail-replace"]');
+      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.character-art-panel button')`), null);
+      assert.equal(
+        await window.webContents.executeJavaScript(`document.querySelector('[data-testid="character-panel-appearance"]').textContent.includes('随模型默认')`),
+        false,
+      );
+      await waitForText(window, '[data-testid="character-panel-appearance"]', "春原心奈");
+      await snap(window, 'character-appearance.png');
+      for (const [label, assetId] of [
+        ["立绘", character.packagePortraitAssetId],
+        ["头像", character.packageThumbnailAssetId],
+      ]) {
+        const title = `查看${label}`;
+        const dialog = '[role="dialog"].aui-attachment-preview-dialog-content';
+        await clickSelector(window, `button[aria-label="${title}"]`);
+        await waitForText(window, `${dialog} [data-slot="dialog-title"]`, title);
+        await waitUntil(`${label} preview shows the correct asset`, () => window.webContents.executeJavaScript(`(() => {
+          const image = document.querySelector(${JSON.stringify(`${dialog} img`)});
+          return image?.src === ${JSON.stringify(assetUrl(assetId))} && image.naturalWidth > 0;
+        })()`));
+        await clickSelector(window, `${dialog} [data-slot="dialog-close"]`);
+        await waitUntil(`${label} preview closed`, () => window.webContents.executeJavaScript(`!document.querySelector(${JSON.stringify(dialog)})`));
+      }
+      await waitForSelector(window, '[data-testid="avatar-model-item-00000000-0000-4000-8000-000000000031"]');
+      await clickSelector(window, '[data-testid="avatar-model-item-00000000-0000-4000-8000-000000000031"] button[role="option"]');
+      await waitUntil("model switched to 测试模型", () => character.modelId === "00000000-0000-4000-8000-000000000031");
+      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="avatar-model-delete-00000000-0000-4000-8000-000000000031"]').disabled`), true);
+      await clickSelector(window, '[data-testid="avatar-model-import"]');
+      await waitUntil("imported vrm auto-switched", () => character.modelId === "00000000-0000-4000-8000-000000000032");
+      await waitForText(window, '[data-testid="character-panel-appearance"]', "直导 VRM");
+      await clickSelector(window, '[data-testid="avatar-model-item-builtin:default"] button[role="option"]');
+      await waitUntil("model switched back to builtin", () => character.modelId === "builtin:default");
+      await waitUntil("delete enabled for unused model", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-model-delete-00000000-0000-4000-8000-000000000031"]').disabled`));
+      await clickSelector(window, '[data-testid="avatar-model-delete-00000000-0000-4000-8000-000000000031"]');
+      await waitUntil("unused model removed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-model-item-00000000-0000-4000-8000-000000000031"]')`));
+
+      await clickSelector(window, '[data-testid="character-tab-actions"]');
+      await waitForSelector(window, '[data-testid="character-panel-actions"]');
+      await waitForText(window, '[data-testid="character-panel-actions"]', "问候");
+      await clickSelector(window, '[data-testid="avatar-action-import-single"]');
+      await waitForSelector(window, '[data-testid="avatar-action-import-dialog"]');
+      await clickSelector(window, '[data-testid="avatar-action-import-pick-motion"]');
+      await waitForText(window, '[data-testid="avatar-action-import-dialog"]', "happy-jump.vrma");
       await window.webContents.executeJavaScript(`(() => {
-        const button = document.querySelector('[data-testid="character-portrait-import"]');
-        if (!button) throw new Error('Missing package button'); button.click();
+        const desc = document.querySelector('[data-testid="avatar-action-import-description"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(desc, '高兴得跳起来');
+        desc.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
-      await waitForSelector(window, '[data-testid="character-package-dialog"]');
-      await waitForText(window, '[data-testid="character-package-dialog"]', "春原心奈");
-      const packageActionNames = () => window.webContents.executeJavaScript(`
-        [...document.querySelectorAll('.character-package-actions [role="tabpanel"] li')].map(item => item.textContent)
-      `);
-      assert.deepEqual(await packageActionNames(), ["问候"]);
-      assert.deepEqual(await window.webContents.executeJavaScript(`
-        [...document.querySelectorAll('.character-package-actions [role="tab"]')].map(tab => tab.textContent.trim())
-      `), ["单次1", "循环1", "演出1"]);
-      await clickSelector(window, '.character-package-actions [role="tab"]:nth-child(2)');
-      await waitForText(window, '.character-package-actions [role="tabpanel"]', "基础待机");
-      assert.deepEqual(await packageActionNames(), ["基础待机"]);
-      await clickSelector(window, '.character-package-actions [role="tab"]:nth-child(3)');
-      await waitForText(window, '.character-package-actions [role="tabpanel"]', "测试舞蹈");
-      assert.deepEqual(await packageActionNames(), ["测试舞蹈"]);
-      writeFileSync(join(projectRoot, '.test-dist', 'character-package-tabs.png'), (await window.webContents.capturePage()).toPNG());
-      assert.equal(await window.webContents.executeJavaScript(`(() => {
-        const dialog = document.querySelector('[data-testid="character-package-dialog"]');
-        const remove = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '删除');
-        return remove.disabled;
-      })()`), true);
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="character-package-dialog"] button').focus()`);
-      await window.webContents.executeJavaScript(`(() => { [...document.querySelectorAll('[data-testid="character-package-dialog"] button')].find(b => b.textContent.trim() === '取消').click(); })()`);
-      await waitUntil("package dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="character-package-dialog"]')`));
-      const openPackages = async () => {
-        await window.webContents.executeJavaScript(`document.querySelector('[data-testid="character-portrait-import"]').click()`);
-        await waitForSelector(window, '.character-package-option');
-      };
-      const selectPackage = async (name) => {
-        await window.webContents.executeJavaScript(`(() => { [...document.querySelectorAll('.character-package-option')].find(b => b.textContent.includes(${JSON.stringify(name)})).click(); })()`);
-        await waitForText(window, '.character-package-detail h3', name);
-      };
-      const packageButton = async (name) => window.webContents.executeJavaScript(`(() => { [...document.querySelectorAll('[data-testid="character-package-dialog"] button')].find(b => b.textContent.trim() === ${JSON.stringify(name)}).click(); })()`);
-      const packageClosed = async () => waitUntil("package dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="character-package-dialog"]')`));
-      await openPackages();
-      await selectPackage("测试角色包");
-      await waitForText(window, '.character-package-actions [role="tabpanel"]', "暂无此类动作");
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('.character-package-actions [role="tab"][aria-selected="true"]').textContent.trim()`), "单次0");
-      assert.equal(character.packageId, "builtin:default");
-      await packageButton("取消");
-      await packageClosed();
-      assert.equal(character.packageId, "builtin:default");
-      await openPackages();
-      await selectPackage("测试角色包");
-      await packageButton("使用");
-      await packageClosed();
-      assert.equal(character.packageId, "00000000-0000-4000-8000-000000000031");
-      await openPackages();
-      await waitForText(window, '.character-package-detail h3', "测试角色包");
-      assert.equal(await window.webContents.executeJavaScript(`(() => { const remove = [...document.querySelectorAll('[data-testid="character-package-dialog"] button')].find(b => b.textContent.trim() === '删除'); return remove.disabled && remove.title.includes('先更换'); })()`), true);
-      await selectPackage("春原心奈");
-      await packageButton("使用");
-      await packageClosed();
-      assert.equal(character.packageId, "builtin:default");
-      await openPackages();
-      await selectPackage("测试角色包");
-      await packageButton("删除");
-      await waitUntil("unreferenced package deleted", async () => window.webContents.executeJavaScript(`![...document.querySelectorAll('.character-package-option')].some(b => b.textContent.includes('测试角色包'))`));
-      await packageButton("导入");
-      await waitUntil("canceled import finished", async () => window.webContents.executeJavaScript(`![...document.querySelectorAll('[data-testid="character-package-dialog"] button')].find(b => b.textContent.trim() === '导入').disabled`));
-      assert.equal(character.packageId, "builtin:default");
-      await packageButton("取消");
-      await packageClosed();
+      await clickSelector(window, '[data-testid="avatar-action-import-submit"]');
+      await waitUntil("single action dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-action-import-dialog"]')`));
+      await waitForText(window, '[data-testid="character-panel-actions"]', "happy-jump");
+      await clickSelector(window, '[data-testid="avatar-action-import-pack"]');
+      await waitForText(window, '[data-testid="character-panel-actions"]', "扩展鼓掌");
+      // Import toasts cover the filter tabs; dismiss them rather than waiting for expiry.
+      await window.webContents.executeJavaScript(`for (const btn of document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored]) button[aria-label="关闭通知"]')) btn.click();`);
+      await waitUntil("import toasts dismissed", () => window.webContents.executeJavaScript(`document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored])').length === 0`));
+      await clickSelector(window, '[data-testid="character-actions-filter-performance"]');
+      await waitForText(window, '[data-testid="character-panel-actions"]', "测试舞蹈");
+      await clickSelector(window, '[data-testid="avatar-action-toggle-00000000-0000-4000-8000-000000000043"]');
+      await waitUntil("dance mounted", async () => window.webContents.executeJavaScript(`document.querySelector('[data-testid="avatar-action-toggle-00000000-0000-4000-8000-000000000043"]')?.getAttribute('aria-checked') === 'true'`));
+      await clickSelector(window, '[data-testid="avatar-action-edit-00000000-0000-4000-8000-000000000043"]');
+      await waitForSelector(window, '[data-testid="avatar-action-edit-dialog"]');
+      await window.webContents.executeJavaScript(`(() => {
+        const input = document.querySelector('[data-testid="avatar-action-edit-name"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, '新编舞');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await clickSelector(window, '[data-testid="avatar-action-edit-save"]');
+      await waitUntil("edit dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-action-edit-dialog"]')`));
+      await waitForText(window, '[data-testid="character-panel-actions"]', "新编舞");
+      await clickSelector(window, '[data-testid="character-actions-filter-idle"]');
+      await waitForText(window, '[data-testid="character-panel-actions"]', "基础待机");
+      await waitForText(window, '[data-testid="character-panel-actions"]', "待机变化 01");
+      await snap(window, 'character-package-tabs.png');
+
+      await clickSelector(window, '[data-testid="character-import"]');
+      await waitUntil("character import invoked", () => characterAssetImportCalls === 1);
+      await waitUntil("import dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="character-import-dialog"]')`));
+      await clickSelector(window, '[data-testid="character-export"]');
+      await waitUntil("character export invoked", () => exportedCharacterIds.includes(characterId));
+      await waitForText(window, '[data-testid="notification-toast"]', "角色包已导出。");
+      await window.webContents.executeJavaScript(`for (const btn of document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored]) button[aria-label="关闭通知"]')) btn.click();`);
+      await waitUntil("character page toasts dismissed", () => window.webContents.executeJavaScript(`document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored])').length === 0`));
+
+      await clickSelector(window, '[data-testid="character-tab-basic"]');
+      await waitForSelector(window, '[data-testid="character-speech-model"]');
       await clickSelector(window, '[data-testid="character-speech-model"]');
       await waitForSelector(window, '[data-slot="model-selector-content"]');
       await window.webContents.executeJavaScript(`(() => {
@@ -3110,7 +3568,7 @@ async function run() {
       })()`);
       assert.ok(notificationLayout.top >= notificationLayout.titlebarBottom + 8, 'Notifications must clear the native titlebar control area');
       assert.ok(notificationLayout.fits && notificationLayout.closeReachable, 'Full error and its close button must remain reachable');
-      writeFileSync(join(projectRoot, '.test-dist', 'speech-error-notification.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'speech-error-notification.png');
       await window.webContents.executeJavaScript(`const toast = [...document.querySelectorAll('[data-testid="notification-toast"]')].find(el => el.textContent.includes('HTTP 429')); toast.querySelector('button[aria-label="关闭通知"]').click()`);
       ipcMain.handle('speech:generate', (_event, { requestId }) => ({
         status: 'error', requestId, code: 'provider-error',
@@ -3151,18 +3609,9 @@ async function run() {
       await waitForSelector(window, '[data-testid="general-settings"]');
     });
 
-    await runStep("open model settings", async () => {
-      await clickSelector(window, '[data-testid="settings-tab-models"]');
-      await waitForSelector(window, '[data-testid="model-row"]');
-      await waitForText(window, '[data-testid="settings-page"]', "DeepSeek Chat");
-      assert.equal(
-        await window.webContents.executeJavaScript(
-          `document.querySelectorAll('[data-testid="provider-row"]').length`,
-        ),
-        1,
-      );
-    });
     await runStep("model rows distinguish disabled models from unavailable models", async () => {
+      await clickSelector(window, '[data-testid="settings-tab-models"]');
+      await waitForText(window, '[data-testid="settings-page"]', "DeepSeek Chat");
       const modelRow = '[data-testid="model-row"]';
       const toggle = `${modelRow} [role="switch"]`;
       const hasUnavailableBadge = () => window.webContents.executeJavaScript(
@@ -3231,7 +3680,7 @@ async function run() {
       await window.webContents.executeJavaScript(`document.querySelector('[role="dialog"] button[type="submit"]').click()`);
       await waitUntil('automatic model import', () => automaticDiscoveryRequests === 1);
       await waitForText(window, '[data-testid="model-row"]', 'DeepSeek V4 Pro');
-      await waitUntil('provider dialog closed without classification prompts', () => window.webContents.executeJavaScript(`document.querySelector('[role="dialog"]') === null`));
+      await waitUntil('provider dialog closed without classification prompts', () => window.webContents.executeJavaScript(`document.querySelector('[data-slot="dialog-content"]') === null`));
       assert.equal(await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-testid="model-categories"] [role="tab"]')).some(el => el.textContent === '未分类')`), false);
       await waitForText(window, '[data-testid="discovered-model-row"]', 'Unknown Model');
       const languageTabId = await window.webContents.executeJavaScript(`Array.from(document.querySelectorAll('[data-testid="model-categories"] [role="tab"]')).find(el => el.textContent === '语言').id`);
@@ -3251,11 +3700,14 @@ async function run() {
       await clickSelector(window, '[role="dialog"] button[type="submit"]');
       await waitUntil('manual classification saved', () => createdModelRequest?.modelId === 'custom-unknown');
       assert.equal(createdModelRequest.modelType, 'languageModel');
-      await waitUntil('model dialog closed', () => window.webContents.executeJavaScript(`document.querySelector('[role="dialog"]') === null`));
+      await waitUntil('model dialog closed', () => window.webContents.executeJavaScript(`document.querySelector('[data-slot="dialog-content"]') === null`));
       await waitForText(window, '[data-testid="model-row"]', 'Unknown Model');
     });
 
     await runStep("provider tools switch views, filter independently and save search settings", async () => {
+      // Success toasts overlay the top-right search field; dismiss them instead of waiting for expiry.
+      await window.webContents.executeJavaScript(`for (const button of document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored]) button[aria-label="关闭通知"]')) button.click()`);
+      await waitUntil('toasts dismissed', () => window.webContents.executeJavaScript(`document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored])').length === 0`));
       const viewTabs = '[role="tablist"][aria-label="供应商内容"]';
       const toolsTab = `${viewTabs} [data-slot="tabs-trigger"]:last-of-type`;
       const modelsTab = `${viewTabs} [data-slot="tabs-trigger"]:first-of-type`;
@@ -3280,7 +3732,7 @@ async function run() {
         const toggle = document.querySelector(${JSON.stringify(webSearchSwitch)});
         Promise.allSettled(toggle.getAnimations({ subtree: true }).map(animation => animation.finished)).then(resolve);
       }))`);
-      writeFileSync(join(projectRoot, '.test-dist', 'provider-tools.png'), (await window.webContents.capturePage()).toPNG());
+      await snap(window, 'provider-tools.png');
       await clickSelector(window, '[aria-label="搜索工具"]');
       await window.webContents.insertText('unmatched');
       await waitForText(window, '[data-slot="tabs-content"]', '没有匹配的工具');

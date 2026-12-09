@@ -70,14 +70,13 @@ export class AvatarService {
     this.changed();
   }
   private diagnosticSource = { source: "unity" as const, processInstanceId: randomUUID() };
-  onOpenPackages: (() => void) | undefined;
   private packageResolver?: (characterId: string) => RuntimeCharacterPackage;
   private activePackageId: string | undefined;
   configurePackages(resolve: (characterId: string) => RuntimeCharacterPackage): void { this.packageResolver = resolve; }
-  async validatePackage(pack: RuntimeCharacterPackage, signal: AbortSignal): Promise<void> {
+  async validatePackage(pack: RuntimeCharacterPackage, signal: AbortSignal, convertedVrmPath?: string, onConverted?: () => void): Promise<void> {
     // Baking and cancellation belong to an import worker, keeping the current
     // avatar's animation and speech independent of preparation.
-    await validateCharacterPackage(this.executable, pack, signal);
+    await validateCharacterPackage(this.executable, pack, signal, convertedVrmPath, onConverted);
   }
   async switchPackage(characterId: string, pack: RuntimeCharacterPackage): Promise<void> {
     if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再切换角色包。");

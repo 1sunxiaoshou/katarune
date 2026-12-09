@@ -148,6 +148,10 @@ export async function runAgentPermissionMigrationIntegration(configValidator: Da
         .run("00000000-0000-4000-8000-000000000007", characterId, directory);
       sqlite.exec("ALTER TABLE assets DROP COLUMN source_path");
       sqlite.exec("ALTER TABLE app_settings DROP COLUMN agent_tool_overrides");
+      sqlite.exec("PRAGMA foreign_keys = OFF");
+      sqlite.exec("DROP TABLE character_actions; DROP TABLE avatar_action_resources;");
+      sqlite.exec("ALTER TABLE characters DROP COLUMN model_id; ALTER TABLE characters DROP COLUMN custom_portrait_asset_id; ALTER TABLE characters DROP COLUMN custom_thumbnail_asset_id; ALTER TABLE characters DROP COLUMN idle_base_action_id; ALTER TABLE characters DROP COLUMN actions_initialized;");
+      sqlite.exec("DROP TABLE avatar_actions; DROP TABLE avatar_models;");
       sqlite.prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?").run(1793441573888);
     } finally { sqlite.close(); }
 

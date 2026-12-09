@@ -745,6 +745,10 @@ try {
     legacyLiveSqlite.exec("ALTER TABLE live_settings DROP COLUMN douyin_credential_ref");
     legacyLiveSqlite.exec("ALTER TABLE assets DROP COLUMN source_path");
     legacyLiveSqlite.exec("ALTER TABLE app_settings DROP COLUMN agent_tool_overrides");
+    legacyLiveSqlite.exec("PRAGMA foreign_keys = OFF");
+    legacyLiveSqlite.exec("DROP TABLE character_actions; DROP TABLE avatar_action_resources;");
+    legacyLiveSqlite.exec("ALTER TABLE characters DROP COLUMN model_id; ALTER TABLE characters DROP COLUMN custom_portrait_asset_id; ALTER TABLE characters DROP COLUMN custom_thumbnail_asset_id; ALTER TABLE characters DROP COLUMN idle_base_action_id; ALTER TABLE characters DROP COLUMN actions_initialized;");
+    legacyLiveSqlite.exec("DROP TABLE avatar_actions; DROP TABLE avatar_models;");
     legacyLiveSqlite.exec("DELETE FROM __drizzle_migrations WHERE created_at >= 1793258398234");
   } finally { legacyLiveSqlite.close(); }
   runtime = openDatabase({
@@ -1013,8 +1017,8 @@ try {
   });
   assert.deepEqual(
     deletionRuntime.listCharacters().characters.map((character) => character.id),
-    [secondCreatedCharacter.id, createdCharacter.id, deletionDefault.id],
-    "快速连续创建仍应稳定插入角色列表顶部",
+    [deletionDefault.id, createdCharacter.id, secondCreatedCharacter.id],
+    "快速连续创建仍应稳定追加到角色列表末尾",
   );
 
   const nonActiveThreadId = "non-active-character-thread";

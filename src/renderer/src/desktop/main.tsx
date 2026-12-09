@@ -13,7 +13,6 @@ import {
   ArrowLeft,
   ChevronsLeft,
   ChevronsRight,
-  FolderOpen,
   Keyboard,
   LoaderCircle,
   MessageCircle,
@@ -354,29 +353,17 @@ function Desktop() {
     >
       <header>
         {state.panel === "more" && (
-          <span className="model-name">{p?.modelName || "桌宠"}</span>
-        )}
-        {state.panel === "more" && (
-          <>
-            <Icon
-              label="更换形象"
-              disabled={!ready || !!p?.loading}
-              onClick={() => command("open-model")}
-            >
-              <FolderOpen />
-            </Icon>
-            <Icon
-              label="重载模型"
-              disabled={!ready || !!p?.loading}
-              onClick={() => command("reload-model")}
-            >
-              {p?.loading ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <RotateCcw />
-              )}
-            </Icon>
-          </>
+          <Icon
+            label="重载模型"
+            disabled={!ready || !!p?.loading}
+            onClick={() => command("reload-model")}
+          >
+            {p?.loading ? (
+              <LoaderCircle className="animate-spin" />
+            ) : (
+              <RotateCcw />
+            )}
+          </Icon>
         )}
         <span className="spacer" />
         <Icon label="打开聊天" onClick={() => command("chat")}>

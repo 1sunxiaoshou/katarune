@@ -1,4 +1,4 @@
-import { cameraGlb } from "./cameraGlbFixture.mjs";
+import { cameraGlb, packGlb } from "./cameraGlbFixture.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile, rm, readdir } from "node:fs/promises";
@@ -10,13 +10,19 @@ import BetterSqlite3 from "better-sqlite3";
 import { openDatabase } from "../src/main/database/database";
 import { createAssetService } from "../src/main/assets/assetService";
 import { CharacterPackageService } from "../src/main/characters/characterPackageService";
+import { readLegacyVrmInfo, readVrmMetadata } from "../src/main/characters/vrmMetadata";
+import { validateCharacterPackage } from "../src/main/avatar/validateCharacterPackage";
 import {
   validateModelMetadata,
   validateModelSettings,
   validateProviderSettings,
 } from "../src/main/ai/providerDefinitions";
-import { DEFAULT_PACKAGE_ID, type RuntimeCharacterPackage } from "../src/shared/characterPackages";
+import { DEFAULT_PACKAGE_ID, type PackageProgress, type RuntimeCharacterPackage } from "../src/shared/characterPackages";
 import { packageZip } from "./packageZip";
+
+function modelFixture(name: string): Buffer {
+  return packGlb({ asset: { version: "2.0" }, extensions: { VRMC_vrm: { specVersion: "1.0", meta: { name } } } });
+}
 
 void app
   .whenReady()
@@ -43,6 +49,8 @@ void app
       cancelValidation = false;
     let validateAudio: ((pack: RuntimeCharacterPackage) => Promise<void>) | undefined;
     let deletionDuringValidation: string | undefined;
+    const realLegacyModel = process.env.KATARUNE_TEST_LEGACY_VRM;
+    let conversions = 0;
     const service = new CharacterPackageService(
       db,
       assets,
@@ -153,7 +161,7 @@ void app
               data: manifestBytes ?? JSON.stringify(manifest),
             },
             { name: "portrait.png", data: portrait },
-            { name: "avatar.vrm", data: "model fixture validated by callback" },
+            { name: "avatar.vrm", data: modelFixture("角色包测试模型") },
             {
               name: "wave.vrma",
               data: "animation fixture validated by callback",
@@ -401,20 +409,320 @@ void app
       assert.equal(db.fetchCharacterPackage(v2.id).actions[0]!.key, "001");
       assert.equal(db.fetchCharacterPackage(v2.id).actions[1]!.playback?.kind, "loop");
       db.deleteCharacterPackage(v2.id);
-      const sharedModel = assets.resolveManagedPath(
-        db
-          .fetchCharacterPackage(first.id)
-          .resources.find((r) => r.path === "avatar.vrm")!.assetId,
-      );
+      const sharedModelAssetId = db
+        .fetchCharacterPackage(first.id)
+        .resources.find((r) => r.path === "avatar.vrm")!.assetId;
+      const sharedModel = assets.resolveManagedPath(sharedModelAssetId);
       db.bindCharacterPackage(role.id, DEFAULT_PACKAGE_ID);
       assert.deepEqual(db.deleteCharacterPackage(first.id), []);
       assert.ok(existsSync(sharedModel));
       for (const id of db.deleteCharacterPackage(second.id))
         assets.removeExact(id);
+      // The shared model remains in the global avatar_models library until removed there.
+      assert.ok(existsSync(sharedModel));
+      const matchingModel = db.listAvatarModels().find(
+        (m) => !m.builtin && m.referenceCount === 0 && db.fetchAvatarModel(m.id).modelAssetId === sharedModelAssetId,
+      );
+      assert.ok(matchingModel);
+      for (const id of db.deleteAvatarModel(matchingModel.id)) assets.removeExact(id);
       assert.equal(existsSync(sharedModel), false);
       assert.equal(db.fetchCharacter(role.id).name, "独立角色");
+
+      // Phase 1: decoupled libraries, character import/export, and cross-character action reuse.
+      const reopenedService = new CharacterPackageService(
+        db,
+        assets,
+        directory,
+        join(images, "default-package"),
+        async (pack, signal, convertedVrmPath, onConverted) => {
+          if (!convertedVrmPath) return;
+          if (failValidation) {
+            await writeFile(convertedVrmPath, "interrupted output");
+            throw new Error("bad VRM fixture");
+          }
+          conversions++;
+          assert.ok(await readLegacyVrmInfo(pack.model));
+          if (realLegacyModel) {
+            await validateCharacterPackage(
+              process.env.KATARUNE_TEST_AVATAR_PLAYER
+                ?? join(process.cwd(), "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe"),
+              pack, signal, convertedVrmPath, onConverted,
+            );
+          } else {
+            await writeFile(convertedVrmPath, modelFixture("转换后的模型"));
+            onConverted?.();
+          }
+        },
+      );
+      await reopenedService.initialize();
+      assert.ok(reopenedService.listModels().some((m) => m.builtin && m.id === "builtin:default"));
+      assert.ok(reopenedService.listActions().some((a) => a.builtin && a.key === "sad-water"));
+      const importedZip = join(directory, "imported-char.zip");
+      await writeFile(
+        importedZip,
+        packageZip([
+          {
+            name: "manifest.json",
+            data: JSON.stringify({
+              formatVersion: 3,
+              name: "导入新角色",
+              version: "1.5.0",
+              author: "创作者甲",
+              persona: "温柔又可靠的伙伴。",
+              portrait: "portrait.png",
+              model: "avatar.vrm",
+              actions: [
+                {
+                  key: "wave",
+                  name: "新招手",
+                  description: "开场挥手",
+                  playback: { kind: "oneShot", motion: "wave2.vrma" },
+                },
+              ],
+            }),
+          },
+          { name: "portrait.png", data: portrait },
+          { name: "avatar.vrm", data: modelFixture("独立角色测试模型") },
+          { name: "wave2.vrma", data: "imported character distinct wave animation" },
+        ]),
+      );
+      const importedChar = await reopenedService.importCharacterFromPackage(
+        importedZip,
+        randomUUID(),
+        () => {},
+      );
+      assert.equal(importedChar.name, "导入新角色");
+      assert.equal(importedChar.systemPrompt, "温柔又可靠的伙伴。");
+      assert.ok(importedChar.modelId && importedChar.modelId !== "builtin:default");
+      const importedState = reopenedService.getCharacterState(importedChar.id);
+      assert.equal(importedState.modelId, importedChar.modelId);
+      const importedWave = reopenedService.listActions().find((a) => a.name === "新招手");
+      assert.ok(importedWave);
+      assert.ok(importedState.mounts.some((m) => m.actionId === importedWave.id && m.role === "active"));
+
+      // Cross-character reuse: mount a builtin dance onto imported character and edit action globally.
+      const sadWater = reopenedService.listActions().find((a) => a.builtin && a.key === "sad-water")!;
+      const mountedState = reopenedService.setCharacterActionMount(importedChar.id, sadWater.id, true, "active");
+      assert.ok(mountedState.mounts.some((m) => m.actionId === sadWater.id));
+      const updatedWave = reopenedService.updateAction({
+        id: importedWave.id,
+        name: "全局改名招手",
+        description: "给 AI 的新版描述",
+      });
+      assert.equal(updatedWave.name, "全局改名招手");
+      const assembledRuntime = reopenedService.runtimeForCharacter(importedChar.id);
+      assert.ok(assembledRuntime.actions.some((a) => a.id === importedWave.id && a.name === "全局改名招手"));
+      assert.ok(assembledRuntime.actions.some((a) => a.id === sadWater.id));
+
+      // Independent portrait replacement and clear.
+      const customPortraitFile = join(directory, "custom-portrait.png");
+      await writeFile(customPortraitFile, portrait);
+      const withCustomPortrait = await reopenedService.replaceCharacterPortrait(importedChar.id, customPortraitFile);
+      assert.ok(withCustomPortrait.customPortraitAssetId);
+      const clearedPortrait = reopenedService.clearCharacterPortrait(importedChar.id);
+      assert.equal(clearedPortrait.customPortraitAssetId, null);
+
+      // Reference protection blocks deleting active model or mounted action.
+      assert.throws(() => reopenedService.deleteModel(importedChar.modelId!), /正在被角色使用/);
+      assert.throws(() => reopenedService.deleteAction(importedWave.id), /正在被角色挂载/);
+
+      // Export and re-import round-trip.
+      const exportedZip = join(directory, "exported-character.zip");
+      await reopenedService.exportCharacterToPackage(importedChar.id, exportedZip);
+      const roundTripped = await reopenedService.importCharacterFromPackage(
+        exportedZip,
+        randomUUID(),
+        () => {},
+      );
+      assert.equal(roundTripped.name, "导入新角色");
+      assert.equal(roundTripped.systemPrompt, "温柔又可靠的伙伴。");
+      const roundTripRuntime = reopenedService.runtimeForCharacter(roundTripped.id);
+      assert.ok(roundTripRuntime.actions.some((a) => a.name === "全局改名招手"));
+      assert.ok(roundTripRuntime.actions.some((a) => a.key === "sad-water"));
+
+      // Phase 3: standalone .vrm import (preserves character portrait), single action, and action pack.
+      const requiredVrmBones = [
+        "hips", "spine", "head",
+        "leftUpperLeg", "leftLowerLeg", "leftFoot",
+        "rightUpperLeg", "rightLowerLeg", "rightFoot",
+        "leftUpperArm", "leftLowerArm", "leftHand",
+        "rightUpperArm", "rightLowerArm", "rightHand",
+      ] as const;
+      const vrmDoc = Buffer.from(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          nodes: requiredVrmBones.map((name) => ({ name })),
+          buffers: [{ byteLength: portrait.length }],
+          bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: portrait.length }],
+          images: [{ bufferView: 0, mimeType: "image/png" }],
+          extensions: {
+            VRMC_vrm: {
+              specVersion: "1.0",
+              meta: {
+                name: "直导模型",
+                version: "2.4.0",
+                authors: ["模型师"],
+                thumbnailImage: 0,
+              },
+              humanoid: {
+                humanBones: Object.fromEntries(
+                  requiredVrmBones.map((name, index) => [name, { node: index }]),
+                ),
+              },
+            },
+          },
+        }),
+        "utf8",
+      );
+      const jsonChunk = Buffer.concat([vrmDoc, Buffer.alloc((4 - (vrmDoc.length % 4)) % 4, 0x20)]);
+      const binChunk = Buffer.concat([portrait, Buffer.alloc((4 - (portrait.length % 4)) % 4, 0x00)]);
+      const glbHeader = Buffer.alloc(12);
+      glbHeader.writeUInt32LE(0x46546c67, 0);
+      glbHeader.writeUInt32LE(2, 4);
+      glbHeader.writeUInt32LE(12 + 8 + jsonChunk.length + 8 + binChunk.length, 8);
+      const jHead = Buffer.alloc(8);
+      jHead.writeUInt32LE(jsonChunk.length, 0);
+      jHead.writeUInt32LE(0x4e4f534a, 4);
+      const bHead = Buffer.alloc(8);
+      bHead.writeUInt32LE(binChunk.length, 0);
+      bHead.writeUInt32LE(0x004e4942, 4);
+      const standaloneVrm = join(directory, "standalone.vrm");
+      await writeFile(standaloneVrm, Buffer.concat([glbHeader, jHead, jsonChunk, bHead, binChunk]));
+
+      const portraitBeforeSwitch = db.fetchCharacter(importedChar.id).packagePortraitAssetId;
+      const importedVrmModel = await reopenedService.importModelFromVrm(
+        standaloneVrm,
+        randomUUID(),
+        () => {},
+      );
+      assert.equal(importedVrmModel.name, "直导模型");
+      assert.equal(importedVrmModel.version, "2.4.0");
+      assert.ok(importedVrmModel.thumbnailAssetId);
+      const afterModelSwitch = reopenedService.setCharacterModel(importedChar.id, importedVrmModel.id);
+      assert.equal(afterModelSwitch.modelId, importedVrmModel.id);
+      assert.equal(
+        afterModelSwitch.packagePortraitAssetId,
+        portraitBeforeSwitch,
+        "Switching 3D model must not overwrite character portrait",
+      );
+
+      const singleMotion = join(directory, "happy-jump.vrma");
+      await writeFile(singleMotion, "single-action-vrma-fixture");
+      const singleAction = await reopenedService.importSingleAction({
+        requestId: randomUUID(),
+        characterId: importedChar.id,
+        mountToCharacter: true,
+        name: "开心跳跃",
+        description: "表达开心的原地跳跃",
+        kind: "oneShot",
+        layer: "body",
+        blendSeconds: 0.25,
+        motionPath: singleMotion,
+      });
+      assert.equal(singleAction.name, "开心跳跃");
+      assert.ok(
+        reopenedService
+          .getCharacterState(importedChar.id)
+          .mounts.some((m) => m.actionId === singleAction.id),
+      );
+
+      const actionPackZip = join(directory, "dance-pack.zip");
+      await writeFile(
+        actionPackZip,
+        packageZip([
+          {
+            name: "manifest.json",
+            data: JSON.stringify({
+              formatVersion: 3,
+              kind: "actions",
+              name: "动作扩展集",
+              version: "1.0.0",
+              actions: [
+                {
+                  key: "pack-spin",
+                  name: "扩展转圈",
+                  description: "轻快转身",
+                  playback: { kind: "oneShot", motion: "spin.vrma" },
+                },
+              ],
+            }),
+          },
+          { name: "spin.vrma", data: "pack-spin-motion-bytes" },
+        ]),
+      );
+      const packActions = await reopenedService.importActionPack(
+        actionPackZip,
+        randomUUID(),
+        importedChar.id,
+        () => {},
+      );
+      assert.equal(packActions.length, 1);
+      assert.equal(packActions[0]!.name, "扩展转圈");
+      assert.ok(
+        reopenedService
+          .runtimeForCharacter(importedChar.id)
+          .actions.some((a) => a.id === packActions[0]!.id),
+      );
+
+      const legacyBytes = realLegacyModel
+        ? await readFile(realLegacyModel)
+        : packGlb({
+            asset: { version: "2.0" },
+            extensions: { VRM: { meta: { title: "旧模型", licenseName: "CC_BY" } } },
+          });
+      const legacyPath = join(directory, "旧模型.vrm");
+      await writeFile(legacyPath, legacyBytes);
+      const beforeFailedConversion = db.listAssets().length;
+      failValidation = true;
+      await assert.rejects(reopenedService.importModelFromVrm(legacyPath, randomUUID(), () => {}), /bad VRM fixture/);
+      failValidation = false;
+      assert.equal(db.listAssets().length, beforeFailedConversion);
+      assert.deepEqual(await readdir(join(directory, "package-staging")), []);
+
+      const modelPhases: PackageProgress["phase"][] = [];
+      const legacyModel = await reopenedService.importModelFromVrm(
+        legacyPath, randomUUID(), ({ phase }) => modelPhases.push(phase),
+      );
+      assert.deepEqual(modelPhases, ["converting", "validating", "publishing"]);
+      const convertedAsset = db.fetchAvatarModel(legacyModel.id).modelAssetId!;
+      await readVrmMetadata(assets.resolveManagedPath(convertedAsset));
+      assert.deepEqual(await readFile(legacyPath), legacyBytes);
+      assert.equal(legacyModel.license, (await readLegacyVrmInfo(legacyPath))?.license);
+
+      const legacyZip = join(directory, "legacy.zip");
+      const legacyZipBytes = packageZip([
+        { name: "manifest.json", data: JSON.stringify({
+          formatVersion: 3, name: "旧模型角色", version: "1.0.0",
+          model: "avatar.vrm", portrait: "portrait.png", actions: [],
+        }) },
+        { name: "avatar.vrm", data: legacyBytes },
+        { name: "portrait.png", data: portrait },
+      ]);
+      await writeFile(legacyZip, legacyZipBytes);
+      const packagePhases: PackageProgress["phase"][] = [];
+      const legacyCharacter = await reopenedService.importCharacterFromPackage(
+        legacyZip, randomUUID(), ({ phase }) => packagePhases.push(phase),
+      );
+      assert.deepEqual(packagePhases.slice(-4), ["checking", "converting", "validating", "publishing"]);
+      await readVrmMetadata(reopenedService.runtimeForCharacter(legacyCharacter.id).model);
+      assert.deepEqual(await readFile(legacyZip), legacyZipBytes);
+      const exportedLegacy = join(directory, "legacy-export.zip");
+      await reopenedService.exportCharacterToPackage(legacyCharacter.id, exportedLegacy);
+      const roundTripLegacy = await reopenedService.importCharacterFromPackage(exportedLegacy, randomUUID(), () => {});
+      await readVrmMetadata(reopenedService.runtimeForCharacter(roundTripLegacy.id).model);
+      assert.equal(conversions, 2, "the exported package should already contain VRM 1.0");
+      assert.deepEqual(await readdir(join(directory, "package-staging")), []);
+      if (realLegacyModel) {
+        const cancelRequestId = randomUUID();
+        await assert.rejects(reopenedService.importModelFromVrm(legacyPath, cancelRequestId, ({ phase }) => {
+          if (phase === "validating") reopenedService.cancel(cancelRequestId);
+        }), { name: "AbortError" });
+        assert.deepEqual(await readdir(join(directory, "package-staging")), []);
+      }
+      console.log(realLegacyModel ? "VRM 0.x Player conversion passed." : "VRM 0.x import and export transaction passed.");
+
       console.log(
-        "Character package: migration, builtin offline images, repeat IDs, deduplication, reference deletion, rollback and cancellation passed.",
+        "Character package: migration, builtin offline images, repeat IDs, deduplication, reference deletion, rollback, cancellation and decoupled asset round-trip passed.",
       );
     } finally {
       db.close();

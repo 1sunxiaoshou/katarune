@@ -9,7 +9,7 @@ import {
   validatePackageSrt,
   validateCameraGlb,
 } from "../src/main/characters/packageArchive";
-import { isPackagePath, packageAnimationFiles, packageAudioFiles, packageSubtitleFiles, packageCameraFiles, primaryPlaybackFile } from "../src/shared/characterPackages";
+import { actionPackManifestSchema, isPackagePath, packageAnimationFiles, packageAudioFiles, packageSubtitleFiles, packageCameraFiles, primaryPlaybackFile } from "../src/shared/characterPackages";
 import { packageZip } from "./packageZip";
 
 const manifest = {
@@ -98,6 +98,46 @@ describe("character package import boundary", () => {
   });
   it("rejects a manifest from the preceding unsupported format", () => {
     expect(() => parsePackageManifest(JSON.stringify({ ...manifest, formatVersion: 2 }))).toThrow();
+  });
+  it("supports optional multiline persona on character manifests and validates action packs", () => {
+    const withPersona = parsePackageManifest(JSON.stringify({
+      ...manifest,
+      persona: "第一行性格\n第二行设定",
+    }));
+    expect(withPersona.persona).toBe("第一行性格\n第二行设定");
+    expect(() =>
+      parsePackageManifest(JSON.stringify({ ...manifest, persona: "x".repeat(20_001) })),
+    ).toThrow();
+    expect(() =>
+      parsePackageManifest(JSON.stringify({ ...manifest, persona: "bad\u0007text" })),
+    ).toThrow();
+
+    const actionPack = actionPackManifestSchema.parse({
+      formatVersion: 3,
+      kind: "actions",
+      name: "日常动作包",
+      version: "1.0.0",
+      actions: [action("wave"), action("dance", "performance")],
+    });
+    expect(packageAnimationFiles(actionPack)).toEqual(["wave.vrma", "dance.vrma"]);
+    expect(() =>
+      actionPackManifestSchema.parse({
+        formatVersion: 3,
+        kind: "actions",
+        name: "空包",
+        version: "1.0.0",
+        actions: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      actionPackManifestSchema.parse({
+        formatVersion: 3,
+        kind: "actions",
+        name: "重名包",
+        version: "1.0.0",
+        actions: [action("wave"), action("wave")],
+      }),
+    ).toThrow(/唯一/);
   });
   it("accepts an empty catalog and Unicode resource paths", () => {
     expect(parsePackageManifest(JSON.stringify(manifest)).actions).toEqual([]);

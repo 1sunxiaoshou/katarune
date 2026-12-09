@@ -1,4 +1,4 @@
-import { count, eq, and, notExists } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import {
   characterPackageSchema,
   DEFAULT_PACKAGE_ID,
@@ -6,13 +6,17 @@ import {
   type CharacterPackage,
   type CharacterPackageManifest,
 } from "../../shared/characterPackages";
+import { DEFAULT_MODEL_ID } from "../../shared/characterAssets";
+import { deleteUnreferencedAssets } from "./characterAssetRepository";
 import {
   assets,
+  avatarActions,
+  avatarModels,
+  characterActions,
   characters,
   characterPackages,
   packageResources,
   packageActions,
-  messageAssets,
 } from "./schema";
 import type { KataruneDatabase, ReadyAssetRegistration } from "./types";
 
@@ -152,15 +156,60 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
       return fetchCharacterPackage(registration.id);
     },
     bindCharacterPackage: (characterId: string, packageId: string): void => {
-      fetchCharacterPackage(packageId);
-      if (
-        db
-          .update(characters)
-          .set({ packageId, updatedAt: new Date() })
-          .where(eq(characters.id, characterId))
-          .run().changes !== 1
-      )
-        throw new Error("角色不存在。");
+      const pack = fetchCharacterPackage(packageId);
+      db.transaction((tx) => {
+        const updatePayload: {
+          packageId: string;
+          updatedAt: Date;
+          modelId?: string;
+          customPortraitAssetId?: string | null;
+          customThumbnailAssetId?: string | null;
+          idleBaseActionId?: string | null;
+          actionsInitialized?: boolean;
+        } = { packageId, updatedAt: new Date() };
+        if (packageId === DEFAULT_PACKAGE_ID) {
+          const builtins = tx.select().from(avatarActions).where(eq(avatarActions.builtin, true)).all();
+          if (builtins.length > 0) {
+            const idleBase = builtins.find((action) => action.defaultRole === "idleBase");
+            updatePayload.modelId = DEFAULT_MODEL_ID;
+            updatePayload.customPortraitAssetId = null;
+            updatePayload.customThumbnailAssetId = null;
+            updatePayload.idleBaseActionId = idleBase?.id ?? null;
+            updatePayload.actionsInitialized = true;
+            tx.delete(characterActions).where(eq(characterActions.characterId, characterId)).run();
+            for (const action of builtins) {
+              if (action.defaultRole === "idleBase") continue;
+              tx.insert(characterActions)
+                .values({
+                  characterId,
+                  actionId: action.id,
+                  role: action.defaultRole === "idleVariation" ? "idleVariation" : "active",
+                })
+                .onConflictDoNothing()
+                .run();
+            }
+          }
+        } else {
+          const modelAssetId = pack.resources.find((resource) => resource.path === pack.manifest.model)?.assetId;
+          const matchingModel = modelAssetId
+            ? tx.select().from(avatarModels).where(eq(avatarModels.modelAssetId, modelAssetId)).get()
+            : undefined;
+          if (matchingModel) {
+            updatePayload.modelId = matchingModel.id;
+            updatePayload.customPortraitAssetId = matchingModel.portraitAssetId !== pack.portraitAssetId ? pack.portraitAssetId : null;
+            updatePayload.customThumbnailAssetId = matchingModel.thumbnailAssetId !== pack.thumbnailAssetId ? pack.thumbnailAssetId : null;
+          }
+        }
+        if (
+          tx
+            .update(characters)
+            .set(updatePayload)
+            .where(eq(characters.id, characterId))
+            .run().changes !== 1
+        ) {
+          throw new Error("角色不存在。");
+        }
+      });
     },
     deleteCharacterPackage: (id: string): string[] =>
       db.transaction((tx) => {
@@ -171,49 +220,7 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
           throw new Error("角色包正在被角色使用，请先更换角色包。");
         const candidates = [...new Set(pack.resources.map((r) => r.assetId))];
         tx.delete(characterPackages).where(eq(characterPackages.id, id)).run();
-        const removed: string[] = [];
-        for (const id of candidates) {
-          const result = tx
-            .delete(assets)
-            .where(
-              and(
-                eq(assets.id, id),
-                notExists(
-                  tx
-                    .select()
-                    .from(packageResources)
-                    .where(eq(packageResources.assetId, assets.id)),
-                ),
-                notExists(
-                  tx
-                    .select()
-                    .from(characters)
-                    .where(eq(characters.portraitAssetId, assets.id)),
-                ),
-                notExists(
-                  tx
-                    .select()
-                    .from(messageAssets)
-                    .where(eq(messageAssets.assetId, assets.id)),
-                ),
-                notExists(
-                  tx
-                    .select()
-                    .from(characterPackages)
-                    .where(eq(characterPackages.portraitAssetId, assets.id)),
-                ),
-                notExists(
-                  tx
-                    .select()
-                    .from(characterPackages)
-                    .where(eq(characterPackages.thumbnailAssetId, assets.id)),
-                ),
-              ),
-            )
-            .run();
-          if (result.changes) removed.push(id);
-        }
-        return removed;
+        return deleteUnreferencedAssets(tx, candidates);
       }),
   };
 }

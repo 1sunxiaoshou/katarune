@@ -75,7 +75,6 @@ export class AvatarDesktopWindows {
   private hasSavedLayout = false;
   private capsuleWidth = 220;
   private error: string | null = null;
-  private dialogOpen = false;
   private pendingLayout:
     | { id: string; timer: ReturnType<typeof setTimeout> }
     | undefined;
@@ -397,7 +396,6 @@ export class AvatarDesktopWindows {
         // dismiss a panel that has already been reopened/focused. A click on
         // the capsule is handled by its button, rather than racing that click.
         if (
-          this.dialogOpen ||
           !window.isVisible() ||
           window.isFocused() ||
           this.windows.get("capsule")?.isFocused()
@@ -686,7 +684,6 @@ export class AvatarDesktopWindows {
         "close-panel",
         "reset-layout",
         "display",
-        "open-model",
         "reload-model",
         "affect",
         "action",
@@ -820,7 +817,6 @@ export class AvatarDesktopWindows {
         this.saveSoon();
         break;
       }
-      case "open-model": { this.avatar.onOpenPackages?.(); break; }
       case "reload-model": { await this.avatar.reloadPackage(); break; }
       case "affect":
       case "action":

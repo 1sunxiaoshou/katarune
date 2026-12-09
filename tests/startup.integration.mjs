@@ -126,11 +126,10 @@ app.once("browser-window-created", async (_event, window) => {
       };
       await verifyCard('.chat-character-entry .character-list-portrait img');
       window.webContents.send("character-packages:open", state.activeCharacter.id);
-      await wait('[data-testid="character-package-dialog"] .character-package-art img');
+      await wait('[data-testid="character-panel-appearance"] .character-asset-row');
       await verifyCard('[data-testid="character-list-item"] .character-list-portrait img');
       await new Promise(resolve => setTimeout(resolve, 350)); // Allow the 200 ms entry transition to paint before capture.
       await writeFile(join(directory, "character-packages.png"), (await window.capturePage()).toPNG());
-      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="character-package-dialog"] [data-slot="dialog-close"]').click()`);
       await window.webContents.executeJavaScript(`document.querySelector('[data-testid="character-back"]').click()`);
     }
     await wait('[data-testid="avatar-toggle"]');

@@ -25,7 +25,7 @@ try {
     const run = spawnSync(
       electronPath,
       [join(output, "character-package.integration.js")],
-      { env, stdio: "inherit", windowsHide: true, timeout: 60000 },
+      { env, stdio: "inherit", windowsHide: true, timeout: env.KATARUNE_TEST_LEGACY_VRM ? 300000 : 60000 },
     );
     process.exitCode = run.status ?? 1;
   }

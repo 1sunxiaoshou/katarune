@@ -6,8 +6,10 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as yauzl from "yauzl";
 import { z } from "zod";
+import { OperationRejected } from "../diagnostics/operationRejected";
 import {
   isPackagePath,
+  actionPackManifestSchema,
   characterPackageManifestSchema,
 } from "../../shared/characterPackages";
 
@@ -19,8 +21,45 @@ export async function hashFile(
   await pipeline(createReadStream(path), hash, { signal });
   return hash.digest("hex");
 }
+export async function copyAndHashFile(
+  sourcePath: string,
+  destinationPath: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const hash = createHash("sha256");
+  const tap = new Transform({
+    transform(chunk, _encoding, callback) {
+      hash.update(chunk);
+      callback(null, chunk);
+    },
+  });
+  await pipeline(
+    createReadStream(sourcePath),
+    tap,
+    createWriteStream(destinationPath),
+    { signal },
+  );
+  return hash.digest("hex");
+}
 export function parsePackageManifest(source: string) {
-  return characterPackageManifestSchema.parse(parseUniqueJson(source));
+  const raw = parseUniqueJson(source);
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && "kind" in raw && raw.kind === "actions") {
+    throw new OperationRejected("unsupported-media", "这是动作扩展包，请在「动作」页签使用「导入动作包」。");
+  }
+  return characterPackageManifestSchema.parse(raw);
+}
+export function parseActionPackManifest(source: string) {
+  const raw = parseUniqueJson(source);
+  if (
+    raw !== null &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    !("kind" in raw) &&
+    ("model" in raw || "portrait" in raw)
+  ) {
+    throw new OperationRejected("unsupported-media", "这是完整角色包，请在底部操作栏使用「导入角色」。");
+  }
+  return actionPackManifestSchema.parse(raw);
 }
 const cameraGlbHeaderSchema = z.object({
   asset: z.object({ version: z.literal("2.0") }),
@@ -30,7 +69,7 @@ const cameraGlbHeaderSchema = z.object({
   images: z.array(z.object({ uri: z.string().optional() }).passthrough()).max(256).optional(),
 });
 export function validateCameraGlb(bytes: Uint8Array): void {
-  const fail = () => new Error("镜头需要不超过 16 MiB 的自包含 glTF 2.0 GLB 文件。");
+  const fail = () => new OperationRejected("invalid-input", "镜头需要不超过 16 MiB 的自包含 glTF 2.0 GLB 文件。");
   if (bytes.byteLength < 20 || bytes.byteLength > 16 * 1024 ** 2) throw fail();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== bytes.byteLength) throw fail();
@@ -80,15 +119,15 @@ function parseUniqueJson(source: string): unknown {
 
 export function validatePackageSrt(bytes: Uint8Array): number {
   if (bytes.byteLength === 0 || bytes.byteLength > 1024 ** 2)
-    throw new Error("舞蹈字幕必须为不超过 1 MiB 的 SRT 文件。");
+    throw new OperationRejected("invalid-input", "舞蹈字幕必须为不超过 1 MiB 的 SRT 文件。");
   let source: string;
   try { source = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-  catch { throw new Error("舞蹈字幕必须使用 UTF-8 编码。"); }
+  catch { throw new OperationRejected("invalid-input", "舞蹈字幕必须使用 UTF-8 编码。"); }
   source = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(source))
-    throw new Error("舞蹈字幕包含不支持的控制字符。");
+    throw new OperationRejected("invalid-input", "舞蹈字幕包含不支持的控制字符。");
   const blocks = source.replace(/^ +$/gm, "").trim().split(/\n{2,}/);
-  if (blocks.length > 4096) throw new Error("舞蹈字幕最多包含 4096 条。");
+  if (blocks.length > 4096) throw new OperationRejected("invalid-input", "舞蹈字幕最多包含 4096 条。");
   let previousId = 0, previousEnd = 0;
   const time = (hours: string, minutes: string, seconds: string, milliseconds: string) =>
     Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds) + Number(milliseconds) / 1000;
@@ -98,14 +137,14 @@ export function validatePackageSrt(bytes: Uint8Array): number {
     const timing = timeline?.trim().match(/^(\d{2}):([0-5]\d):([0-5]\d),(\d{3}) *--> *(\d{2}):([0-5]\d):([0-5]\d),(\d{3})$/);
     if (!identifier || !/^[1-9]\d*$/.test(identifier.trim()) || !Number.isInteger(id) || id > 2147483647
         || (previousId === 0 ? id !== 1 : id <= previousId) || !timing)
-      throw new Error("舞蹈字幕的编号或 SRT 时间格式无效。");
+      throw new OperationRejected("invalid-input", "舞蹈字幕的编号或 SRT 时间格式无效。");
     const start = time(timing[1]!, timing[2]!, timing[3]!, timing[4]!);
     const end = time(timing[5]!, timing[6]!, timing[7]!, timing[8]!);
     const text = lines.join("\n").trim();
     if (end <= start || start < previousEnd || end > 3600)
-      throw new Error("舞蹈字幕时间必须递增、不重叠且不超过一小时。");
+      throw new OperationRejected("invalid-input", "舞蹈字幕时间必须递增、不重叠且不超过一小时。");
     if (!text || [...text].length > 1000)
-      throw new Error("每条舞蹈字幕必须包含 1–1000 个字符。");
+      throw new OperationRejected("invalid-input", "每条舞蹈字幕必须包含 1–1000 个字符。");
     previousId = id; previousEnd = end;
   }
   return previousEnd;

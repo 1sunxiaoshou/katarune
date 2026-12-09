@@ -132,12 +132,77 @@ export const packageActions = sqliteTable("character_package_actions", {
   playback: text("playback", { mode: "json" }).$type<import("../../shared/characterPackages").ActionPlayback>(),
 });
 
+export const avatarModels = sqliteTable(
+  "avatar_models",
+  {
+    id: text("id").primaryKey(),
+    builtin: integer("builtin", { mode: "boolean" }).notNull().default(false),
+    name: text("name").notNull(),
+    version: text("version").notNull(),
+    author: text("author"),
+    license: text("license"),
+    modelAssetId: text("model_asset_id").references(() => assets.id, { onDelete: "restrict" }),
+    builtinPath: text("builtin_path"),
+    portraitAssetId: text("portrait_asset_id").references(() => assets.id, { onDelete: "restrict" }),
+    thumbnailAssetId: text("thumbnail_asset_id").references(() => assets.id, { onDelete: "restrict" }),
+    sourceHash: text("source_hash"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    check(
+      "avatar_models_source_check",
+      sql`(${table.builtin} = 1 and ${table.modelAssetId} is null) or (${table.builtin} = 0 and ${table.modelAssetId} is not null and ${table.builtinPath} is null)`,
+    ),
+  ],
+);
+
+export const avatarActions = sqliteTable(
+  "avatar_actions",
+  {
+    id: text("id").primaryKey(),
+    builtin: integer("builtin", { mode: "boolean" }).notNull().default(false),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    playback: text("playback", { mode: "json" }).$type<import("../../shared/characterPackages").ActionPlayback>().notNull(),
+    sourceLabel: text("source_label"),
+    defaultRole: text("default_role", { enum: ["active", "idleBase", "idleVariation"] }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    check(
+      "avatar_actions_default_role_check",
+      sql`${table.defaultRole} is null or ${table.defaultRole} in ('active', 'idleBase', 'idleVariation')`,
+    ),
+  ],
+);
+
+export const avatarActionResources = sqliteTable(
+  "avatar_action_resources",
+  {
+    actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "cascade" }),
+    path: text("path").notNull(),
+    assetId: text("asset_id").notNull().references(() => assets.id, { onDelete: "restrict" }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.actionId, table.path] }),
+    index("avatar_action_resources_asset_id_idx").on(table.assetId),
+  ],
+);
+
 export const characters = sqliteTable(
   "characters",
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     packageId: text("package_id").notNull().default("builtin:default").references(() => characterPackages.id, { onDelete: "restrict" }),
+    modelId: text("model_id").notNull().default("builtin:default").references(() => avatarModels.id, { onDelete: "restrict" }),
+    customPortraitAssetId: text("custom_portrait_asset_id").references(() => assets.id, { onDelete: "restrict" }),
+    customThumbnailAssetId: text("custom_thumbnail_asset_id").references(() => assets.id, { onDelete: "restrict" }),
+    idleBaseActionId: text("idle_base_action_id").references(() => avatarActions.id, { onDelete: "set null" }),
+    actionsInitialized: integer("actions_initialized", { mode: "boolean" }).notNull().default(false),
     portraitAssetId: text("portrait_asset_id").references(() => assets.id, {
       onDelete: "restrict",
     }),
@@ -167,6 +232,20 @@ export const characters = sqliteTable(
       "characters_portrait_zoom_check",
       sql`${table.portraitZoom} >= 1 and ${table.portraitZoom} <= 3`,
     ),
+  ],
+);
+
+export const characterActions = sqliteTable(
+  "character_actions",
+  {
+    characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+    actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "restrict" }),
+    role: text("role", { enum: ["active", "idleVariation"] }).notNull().default("active"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.characterId, table.actionId] }),
+    index("character_actions_action_id_idx").on(table.actionId),
+    check("character_actions_role_check", sql`${table.role} in ('active', 'idleVariation')`),
   ],
 );
 

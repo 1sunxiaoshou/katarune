@@ -1,3 +1,4 @@
+import { createCharacterAssetRepository } from "./characterAssetRepository";
 import { createCharacterPackageRepository } from "./characterPackageRepository";
 import { createMemoryRepository } from "./memoryRepository";
 import { join } from "node:path";
@@ -257,6 +258,7 @@ export function openDatabase({
     ...characterRepository,
     ...assetRepository,
     ...createCharacterPackageRepository(database),
+    ...createCharacterAssetRepository(database),
     ...createMemoryRepository(database, characterRepository.fetchCharacter),
     ...createAgentToolRepository(database, threadRepository.fetchThread),
     ...createMcpRepository(database),

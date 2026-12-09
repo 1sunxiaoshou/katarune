@@ -1,4 +1,5 @@
 import { CharacterPackageService } from "./characters/characterPackageService";
+import { registerCharacterAssetHandlers } from "./ipc/characterAssetHandlers";
 import { registerCharacterPackageHandlers } from "./ipc/characterPackageHandlers";
 import { AvatarDesktopWindows } from "./avatar/avatarDesktopWindows";
 import { setAvatarChatWindow } from "./ipc/avatarHandlers";
@@ -134,6 +135,20 @@ function createMainWindow(): BrowserWindow {
     event.preventDefault();
   });
 
+  if (!app.isPackaged) {
+    window.webContents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown") return;
+      const isF12 = input.key === "F12" && !input.control && !input.alt && !input.meta;
+      const isInspectorShortcut =
+        input.key.toLowerCase() === "i" &&
+        ((input.control && input.shift && !input.alt && !input.meta) ||
+          (input.meta && input.alt && !input.control && !input.shift));
+      if (!isF12 && !isInspectorShortcut) return;
+      event.preventDefault();
+      window.webContents.toggleDevTools();
+    });
+  }
+
   const rendererUrl = process.env.ELECTRON_RENDERER_URL;
   if (rendererUrl !== undefined) {
     void window.loadURL(rendererUrl);
@@ -225,11 +240,11 @@ void app.whenReady().then(async () => {
   const localPackageRoot = join(app.getAppPath(), ".cache", "default-character-package");
   characterPackageService = new CharacterPackageService(databaseRuntime, assetService, app.getPath("userData"),
     !app.isPackaged && existsSync(join(localPackageRoot, "manifest.json")) ? localPackageRoot : builtinPackageRoot,
-    (pack, signal) => avatarService!.validatePackage(pack, signal));
+    (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted));
   await characterPackageService.initialize();
-  avatarService.configurePackages(characterId => characterPackageService!.runtime(databaseRuntime!.fetchCharacter(characterId).packageId!));
-  avatarService.onOpenPackages = () => { mainWindow?.show(); mainWindow?.focus(); mainWindow?.webContents.send("character-packages:open", avatarService?.status.binding?.characterId ?? null); };
+  avatarService.configurePackages(characterId => characterPackageService!.runtimeForCharacter(characterId));
   registerCharacterPackageHandlers(characterPackageService, databaseRuntime, avatarService);
+  registerCharacterAssetHandlers(characterPackageService, databaseRuntime, avatarService);
   avatarService.configureSpeech(speechService,
     await createSpeechTemporaryDirectory(join(app.getPath("userData"), "speech-playback")));
   diaryService = createDiaryService({ database: databaseRuntime, aiRuntime });

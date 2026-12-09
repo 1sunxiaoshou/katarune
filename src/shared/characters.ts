@@ -26,6 +26,10 @@ export const characterSchema = z
     id: z.uuid(),
     name: characterNameSchema,
     packageId: z.optional(z.string()),
+    modelId: z.optional(z.string()),
+    customPortraitAssetId: z.optional(z.nullable(z.uuid())),
+    customThumbnailAssetId: z.optional(z.nullable(z.uuid())),
+    idleBaseActionId: z.optional(z.nullable(z.uuid())),
     packagePortraitAssetId: z.optional(z.nullable(z.uuid())),
     packageThumbnailAssetId: z.optional(z.nullable(z.uuid())),
     portraitAssetId: z.nullable(z.uuid()),
@@ -78,6 +82,20 @@ export const deleteCharacterResultSchema = z.strictObject({
   activeCharacter: characterSchema,
 });
 
+export const importCharacterResultSchema = z.strictObject({
+  canceled: z.boolean(),
+  character: z.nullable(characterSchema),
+});
+
+export const exportCharacterResultSchema = z.strictObject({
+  canceled: z.boolean(),
+});
+
+export const replaceCharacterImageResultSchema = z.strictObject({
+  canceled: z.boolean(),
+  character: z.nullable(characterSchema),
+});
+
 export const defaultCharacterConfigSchema = z.strictObject({
   version: z.literal(1),
   character: z.strictObject({
@@ -100,4 +118,7 @@ export type CharacterIdRequest = Readonly<z.infer<typeof characterIdRequestSchem
 export type CreateCharacterRequest = Readonly<z.infer<typeof createCharacterRequestSchema>>;
 export type UpdateCharacterRequest = Readonly<z.infer<typeof updateCharacterRequestSchema>>;
 export type DeleteCharacterResult = Readonly<z.infer<typeof deleteCharacterResultSchema>>;
+export type ImportCharacterResult = Readonly<z.infer<typeof importCharacterResultSchema>>;
+export type ExportCharacterResult = Readonly<z.infer<typeof exportCharacterResultSchema>>;
+export type ReplaceCharacterImageResult = Readonly<z.infer<typeof replaceCharacterImageResultSchema>>;
 export type DefaultCharacterConfig = Readonly<z.infer<typeof defaultCharacterConfigSchema>>;

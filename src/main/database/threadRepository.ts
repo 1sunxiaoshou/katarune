@@ -28,9 +28,10 @@ export function createThreadRepository(
     threadId: string,
     characterId: string,
   ): ThreadMetadata => {
-    const thread = database
-      .select()
+    const row = database
+      .select({ thread: threads, accessMode: threadToolAccess.mode })
       .from(threads)
+      .leftJoin(threadToolAccess, eq(threads.id, threadToolAccess.threadId))
       .where(
         and(
           eq(threads.id, threadId),
@@ -39,17 +40,18 @@ export function createThreadRepository(
       )
       .get();
 
-    if (thread === undefined) {
+    if (row === undefined) {
       throw new OperationRejected("resource-unavailable");
     }
 
     return threadMetadataSchema.parse({
-      remoteId: thread.id,
-      kind: thread.kind,
-      status: thread.status,
-      title: thread.title,
-      lastMessageAt: thread.lastMessageAt ?? thread.createdAt,
-      characterId: thread.characterId,
+      remoteId: row.thread.id,
+      kind: row.thread.kind,
+      status: row.thread.status,
+      title: row.thread.title,
+      lastMessageAt: row.thread.lastMessageAt ?? row.thread.createdAt,
+      characterId: row.thread.characterId,
+      accessMode: row.accessMode ?? "request-approval",
     });
   };
 
@@ -93,8 +95,9 @@ export function createThreadRepository(
     listThreads: (characterId) =>
       threadListSchema.parse({
         threads: database
-          .select()
+          .select({ thread: threads, accessMode: threadToolAccess.mode })
           .from(threads)
+          .leftJoin(threadToolAccess, eq(threads.id, threadToolAccess.threadId))
           .where(
             and(
               eq(threads.characterId, characterId),
@@ -109,13 +112,14 @@ export function createThreadRepository(
             desc(threads.id),
           )
           .all()
-          .map((thread) => ({
+          .map(({ thread, accessMode }) => ({
             remoteId: thread.id,
             kind: thread.kind,
             status: thread.status,
             title: thread.title,
             lastMessageAt: thread.lastMessageAt ?? thread.createdAt,
             characterId: thread.characterId,
+            accessMode: accessMode ?? "request-approval",
           })),
       }),
     initializeThread,
