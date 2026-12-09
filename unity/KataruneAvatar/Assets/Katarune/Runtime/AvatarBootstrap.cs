@@ -116,6 +116,17 @@ namespace Katarune.Avatar
             try
             {
                 var package = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(args[inputIndex + 1]));
+                var conversionIndex = Array.IndexOf(args, "--converted-vrm");
+                if (conversionIndex >= 0)
+                {
+                    if (conversionIndex + 1 >= args.Length)
+                        throw new ArgumentException("Missing converted VRM destination.");
+                    var destination = args[conversionIndex + 1];
+                    LegacyVrmConverter.Convert(package.model, destination);
+                    package.model = destination;
+                    var resultDirectory = Path.GetDirectoryName(Path.GetFullPath(args[outputIndex + 1]));
+                    File.WriteAllText(Path.Combine(resultDirectory, "conversion-complete"), "");
+                }
                 _motions = gameObject.AddComponent<AvatarMotionController>();
                 _visuals = gameObject.AddComponent<AvatarVisualController>();
                 _visuals.Configure(softOutlineEnabled: false);

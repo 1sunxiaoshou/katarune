@@ -15,7 +15,7 @@ namespace Katarune.Avatar.Tests
         [UnityTest]
         public IEnumerator NativeCurvesSamplePresetCustomAndIndependentLookAtRootWithoutHumanoid()
         {
-            var path = WriteFixture(); VrmaSource source = null;
+            var path = WriteFixture(version: null); VrmaSource source = null;
             try
             {
                 var loading = VrmaSource.LoadAsync(path, CancellationToken.None);
@@ -52,6 +52,20 @@ namespace Katarune.Avatar.Tests
             finally { File.Delete(path); }
         }
 
+        [UnityTest]
+        public IEnumerator RejectsExplicitUnknownVersion()
+        {
+            var path = WriteFixture(version: "2.0");
+            try
+            {
+                var loading = VrmaSource.LoadAsync(path, CancellationToken.None);
+                while (!loading.IsCompleted) yield return null;
+                Assert.That(Assert.Throws<InvalidDataException>(() => loading.GetAwaiter().GetResult()).Message,
+                    Is.EqualTo("动画必须是 VRMA 1.0。"));
+            }
+            finally { File.Delete(path); }
+        }
+
         [Test]
         public void LookAtUsesZxyYawAndUpPositivePitchAndRejectsInvalidRotations()
         {
@@ -62,7 +76,18 @@ namespace Katarune.Avatar.Tests
             Assert.Throws<InvalidDataException>(() => VrmaSource.GazeAngles(new Quaternion(float.NaN, 0, 0, 1)));
         }
 
-        private static string WriteFixture(bool invalid = false)
+        [Test]
+        public void LegacyEyeGazeUsesBothEyesRelativeToTheirRestRotations()
+        {
+            var leftRest = Quaternion.Euler(0f, -10f, 0f);
+            var rightRest = Quaternion.Euler(0f, 10f, 0f);
+            var gaze = VrmaSource.LegacyEyeGaze(Quaternion.Euler(8f, -24f, 0f) * leftRest, leftRest,
+                Quaternion.Euler(12f, -16f, 0f) * rightRest, rightRest);
+            Assert.That(gaze.x, Is.EqualTo(-20f).Within(.001f));
+            Assert.That(gaze.y, Is.EqualTo(-10f).Within(.001f));
+        }
+
+        private static string WriteFixture(bool invalid = false, string version = "1.0")
         {
             var json = @"{""asset"":{""version"":""2.0""},""scene"":0,""scenes"":[{""nodes"":[0,1,2]}],
 ""nodes"":[{""name"":""Happy""},{""name"":""Custom""},{""name"":""Gaze""}],
@@ -74,6 +99,8 @@ namespace Katarune.Avatar.Tests
 ""animations"":[{""name"":""AllTracks"",""samplers"":[{""input"":0,""output"":1,""interpolation"":""LINEAR""},{""input"":0,""output"":2,""interpolation"":""LINEAR""},{""input"":0,""output"":3,""interpolation"":""LINEAR""}],
 ""channels"":[{""sampler"":0,""target"":{""node"":0,""path"":""translation""}},{""sampler"":1,""target"":{""node"":1,""path"":""translation""}},{""sampler"":2,""target"":{""node"":2,""path"":""rotation""}}]}]}";
             if (invalid) json = json.Replace("\"path\":\"translation\"", "\"path\":\"scale\"");
+            if (version != "1.0")
+                json = json.Replace("\"specVersion\":\"1.0\",", version == null ? "" : $"\"specVersion\":\"{version}\",");
             var jsonBytes = Encoding.UTF8.GetBytes(json); var padded = (jsonBytes.Length + 3) & ~3;
             var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".vrma");
             using var writer = new BinaryWriter(File.Create(path));

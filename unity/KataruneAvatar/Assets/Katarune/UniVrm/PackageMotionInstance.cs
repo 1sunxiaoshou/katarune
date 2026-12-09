@@ -38,10 +38,19 @@ namespace Katarune.Avatar
         private readonly UnityEngine.Avatar _avatar;
         private readonly Dictionary<ExpressionKey, Transform> _expressions;
         private readonly Transform _lookAt;
+        private readonly (Transform Left, Transform Right) _legacyEyes;
+        private readonly (Quaternion Left, Quaternion Right) _legacyEyeRest;
         public float Duration => _state.length;
         private VrmaSource(GameObject root, Animation animation, AnimationState state, InitRotationPoseProvider pose,
-            UnityEngine.Avatar avatar, Dictionary<ExpressionKey, Transform> expressions, Transform lookAt, VrmaPoseProvider normalizedPose)
-        { _root = root; _animation = animation; _state = state; _pose = pose; _avatar = avatar; _expressions = expressions; _lookAt = lookAt; _normalizedPose = normalizedPose; }
+            UnityEngine.Avatar avatar, Dictionary<ExpressionKey, Transform> expressions, Transform lookAt,
+            (Transform Left, Transform Right) legacyEyes, VrmaPoseProvider normalizedPose)
+        {
+            _root = root; _animation = animation; _state = state; _pose = pose; _avatar = avatar;
+            _expressions = expressions; _lookAt = lookAt; _normalizedPose = normalizedPose;
+            _legacyEyes = legacyEyes;
+            if (legacyEyes.Left != null)
+                _legacyEyeRest = (legacyEyes.Left.localRotation, legacyEyes.Right.localRotation);
+        }
 
         public static async Task<VrmaSource> LoadAsync(string path, CancellationToken token)
         {
@@ -54,7 +63,8 @@ namespace Katarune.Avatar
                 foreach (var entry in extensions.ObjectItems())
                     if (entry.Key.GetString() == VRMC_vrm_animation.ExtensionName)
                         extension = UniGLTF.Extensions.VRMC_vrm_animation.GltfDeserializer.Deserialize(entry.Value);
-            var expressionNodes = ValidateTracks(data, extension);
+            var expressionNodes = ValidateTracks(data, extension, out var legacyEyes);
+            if (extension.Humanoid != null) MakeSourceNodeNamesUnique(data.GLTF);
             // 0.131's VRMA importer removes expression nodes and all but the first scene root,
             // and does not import LookAt. Keep the complete glTF curves in its native importer;
             // humanoid normalization/retargeting below still use the same official implementation.
@@ -98,13 +108,33 @@ namespace Katarune.Avatar
                 source.Root.hideFlags = HideFlags.HideAndDontSave;
                 return new VrmaSource(source.Root, animation, state, pose, avatar,
                     expressionNodes.ToDictionary(pair => pair.Key, pair => importer.Nodes[pair.Value], ExpressionKey.Comparer),
-                    extension.LookAt?.Node is int gaze ? importer.Nodes[gaze] : null, normalizedPose);
+                    extension.LookAt?.Node is int gaze ? importer.Nodes[gaze] : null,
+                    legacyEyes.HasValue ? (importer.Nodes[legacyEyes.Value.Left], importer.Nodes[legacyEyes.Value.Right]) : default,
+                    normalizedPose);
             }
             catch { Destroy(avatar); Destroy(source.Root); throw; }
         }
-        internal static Dictionary<ExpressionKey, int> ValidateTracks(GltfData data, VRMC_vrm_animation extension)
+        private static void MakeSourceNodeNamesUnique(glTF gltf)
         {
-            if (extension == null || extension.SpecVersion != "1.0") throw new InvalidDataException("动画必须是 VRMA 1.0。");
+            // VRMA maps by node index, but Unity's Humanoid avatar builder resolves bones by name.
+            // Rename before the glTF importer constructs the hierarchy and animation paths.
+            var reserved = gltf.nodes.Select(node => node.name).ToHashSet(StringComparer.Ordinal);
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            for (var index = 0; index < gltf.nodes.Count; index++)
+            {
+                var node = gltf.nodes[index];
+                if (!string.IsNullOrEmpty(node.name) && used.Add(node.name)) continue;
+                var name = $"KataruneNode{index}";
+                while (!reserved.Add(name)) name += "_";
+                node.name = name;
+            }
+        }
+        private static Dictionary<ExpressionKey, int> ValidateTracks(GltfData data, VRMC_vrm_animation extension,
+            out (int Left, int Right)? legacyEyes)
+        {
+            // Older VRMA exporters omitted the version field while using the same humanoid track layout.
+            if (extension == null || (extension.SpecVersion != null && extension.SpecVersion != "1.0"))
+                throw new InvalidDataException("动画必须是 VRMA 1.0。");
             var gltf = data.GLTF;
             if (gltf.nodes == null || gltf.nodes.Count == 0 || gltf.scene < 0 || gltf.scene >= gltf.scenes.Count)
                 throw new InvalidDataException("VRMA 节点或场景无效。");
@@ -158,13 +188,29 @@ namespace Katarune.Avatar
             if (gltf.animations == null || gltf.animations.Count != 1 || gltf.animations[0].channels.Count == 0)
                 throw new InvalidDataException("每个 VRMA 必须包含一段非空动画。");
             var animation = gltf.animations[0]; var targets = new HashSet<(int, string)>();
+            var contributingNodes = new HashSet<int>(humanNodes);
+            var parents = new Dictionary<int, int>();
+            foreach (var parent in reachable)
+                foreach (var child in gltf.nodes[parent].children ?? Array.Empty<int>()) parents.Add(child, parent);
+            foreach (var bone in humanNodes)
+                for (var node = bone; parents.TryGetValue(node, out var parent) && contributingNodes.Add(parent); node = parent) { }
+            legacyEyes = FindLegacyEyes(gltf, extension);
+            var hasPlayableTrack = false;
             foreach (var channel in animation.channels)
             {
                 var target = channel.target;
-                if (target == null || !targets.Add((target.node, target.path)) ||
-                    !(humanNodes.Contains(target.node) && (target.path == "rotation" || (target.path == "translation" && target.node == extension.Humanoid.HumanBones.Hips.Node))
-                        || expressionSet.Contains(target.node) && target.path == "translation" || target.node == lookAt && target.path == "rotation"))
+                if (target == null || !reachable.Contains(target.node) || !targets.Add((target.node, target.path)))
                     throw new InvalidDataException("动画包含不符合 VRMA 规范的轨道。");
+                var isRotation = target.path == "rotation";
+                var isTranslation = target.path == "translation";
+                var isMappedTrack = (isRotation && (contributingNodes.Contains(target.node) || target.node == lookAt
+                        || target.node == legacyEyes?.Left || target.node == legacyEyes?.Right))
+                    || (isTranslation && (expressionSet.Contains(target.node) || target.node == extension.Humanoid?.HumanBones?.Hips?.Node));
+                // Extra source-rig rotations can contribute through parent transforms. Leaf rotations
+                // with no target are harmless and must not be the only animation in the file.
+                if (!isMappedTrack && !(isRotation && humanNodes.Count > 0 && !assigned.Contains(target.node)))
+                    throw new InvalidDataException("动画包含不符合 VRMA 规范的轨道。");
+                hasPlayableTrack |= isMappedTrack;
                 if (channel.sampler < 0 || channel.sampler >= animation.samplers.Count) throw new InvalidDataException("VRMA 动画采样器无效。");
                 var sampler = animation.samplers[channel.sampler];
                 if (sampler.input < 0 || sampler.input >= gltf.accessors.Count || sampler.output < 0 || sampler.output >= gltf.accessors.Count)
@@ -190,7 +236,22 @@ namespace Katarune.Avatar
                         if (!float.IsFinite(norm) || Mathf.Abs(norm - 1f) > .01f) throw new InvalidDataException("VRMA 动画旋转须为单位四元数。");
                     }
             }
+            if (!hasPlayableTrack) throw new InvalidDataException("VRMA 没有有效的动画或正时长。");
             return expressions;
+        }
+        private static (int Left, int Right)? FindLegacyEyes(glTF gltf, VRMC_vrm_animation extension)
+        {
+            if (extension.LookAt?.Node != null || extension.Humanoid?.HumanBones?.Head?.Node is not int head)
+                return null;
+            // Older VRoid rigs exported these eye joints directly. Only recognize the named pair
+            // immediately below the mapped head, and only when both have rotation tracks.
+            var children = gltf.nodes[head].children ?? Array.Empty<int>();
+            var left = Array.FindAll(children, node => gltf.nodes[node].name == "J_Adj_L_FaceEye");
+            var right = Array.FindAll(children, node => gltf.nodes[node].name == "J_Adj_R_FaceEye");
+            if (left.Length != 1 || right.Length != 1) return null;
+            var rotationNodes = gltf.animations[0].channels.Where(channel => channel.target?.path == "rotation")
+                .Select(channel => channel.target.node).ToHashSet();
+            return rotationNodes.Contains(left[0]) && rotationNodes.Contains(right[0]) ? (left[0], right[0]) : null;
         }
         internal static void ValidateSelfContained(GltfData data)
         {
@@ -214,6 +275,9 @@ namespace Katarune.Avatar
                     tracks.Expressions[pair.Key] = Mathf.Clamp01(value);
                 }
                 if (_lookAt != null) tracks.LookAt = GazeAngles(_lookAt.localRotation);
+                else if (_legacyEyes.Left != null)
+                    tracks.LookAt = LegacyEyeGaze(_legacyEyes.Left.localRotation, _legacyEyeRest.Left,
+                        _legacyEyes.Right.localRotation, _legacyEyeRest.Right);
             }
             if (_pose == null) return;
             Vrm10Retarget.Retarget((_normalizedPose, _pose), (target, target));
@@ -233,6 +297,13 @@ namespace Katarune.Avatar
             // Unity's Euler decomposition is extrinsic ZXY, as required by VRMA. Pitch is up-positive in UniVRM.
             var angles = rotation.normalized.eulerAngles;
             return new Vector2(Mathf.DeltaAngle(0f, angles.y), -Mathf.DeltaAngle(0f, angles.x));
+        }
+        internal static Vector2 LegacyEyeGaze(Quaternion left, Quaternion leftRest, Quaternion right, Quaternion rightRest)
+        {
+            var a = GazeAngles(left * Quaternion.Inverse(leftRest));
+            var b = GazeAngles(right * Quaternion.Inverse(rightRest));
+            return new Vector2(Mathf.DeltaAngle(0f, Mathf.LerpAngle(a.x, b.x, .5f)),
+                Mathf.DeltaAngle(0f, Mathf.LerpAngle(a.y, b.y, .5f)));
         }
         private static void Destroy(UnityEngine.Object value)
         { if (value == null) return; if (Application.isPlaying) UnityEngine.Object.Destroy(value); else UnityEngine.Object.DestroyImmediate(value); }
