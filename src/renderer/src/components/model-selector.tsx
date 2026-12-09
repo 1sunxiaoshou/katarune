@@ -14,7 +14,7 @@ import {
 } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useCommandState } from "cmdk";
-import { ArrowRightIcon, CheckIcon, ChevronDownIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, LinkIcon } from "lucide-react";
 import { useAui } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
 import { selectionCopy } from "./model-selection-copy";
@@ -317,22 +317,39 @@ function ModelSelectorTrigger({
       {!onSetup && <ChevronDownIcon className="size-4 opacity-50" />}
     </PopoverTrigger>
   );
-  if (!onSetup) return trigger;
   return (
-    <span className="relative block w-full min-w-0">
+    <span className="relative block w-full min-w-0" data-slot="model-selector-trigger-wrap">
       {trigger}
-      <button type="button" aria-label={selectionCopy.modelSettings} title={selectionCopy.modelSettings}
-        disabled={props.disabled}
-        className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
-        onClick={onSetup}>
-        <ArrowRightIcon className="size-4" aria-hidden="true" />
-      </button>
+      {onSetup && (
+        <button type="button" aria-label={selectionCopy.modelSettings} title={selectionCopy.modelSettings}
+          disabled={props.disabled}
+          className="absolute inset-y-0 right-0 flex w-9 items-center justify-center rounded-r-md text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+          onClick={onSetup}>
+          <ArrowRightIcon className="size-4" aria-hidden="true" />
+        </button>
+      )}
     </span>
   );
 }
 
-function ModelSelectorBadge({ children }: { children: string }): React.JSX.Element {
-  return <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal leading-none text-muted-foreground">{children}</span>;
+function ModelSelectorBadge({
+  children,
+  className,
+}: {
+  children: string;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <span
+      className={cn(
+        "flex size-3.5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3.5",
+        className,
+      )}
+    >
+      <LinkIcon aria-hidden="true" />
+      <span className="sr-only">{children}</span>
+    </span>
+  );
 }
 
 export type ModelSelectorValueProps = {
@@ -368,17 +385,6 @@ function ModelSelectorValue({
 }: ModelSelectorValueProps) {
   const { selectedModel, efforts, effort } = useModelSelectorContext();
 
-  if (!selectedModel) {
-    return (
-      <span
-        data-slot="model-selector-value"
-        className={cn("text-muted-foreground", className)}
-      >
-        {placeholder}
-      </span>
-    );
-  }
-
   const effortName =
     showEffort && effort !== undefined
       ? efforts?.find((e) => e.id === effort)?.name
@@ -387,13 +393,28 @@ function ModelSelectorValue({
   return (
     <span
       data-slot="model-selector-value"
-      className={cn("flex min-w-0 items-center gap-2", selectedModel.placeholder && "text-muted-foreground", selectedModel.disabled && "text-warning", className)}
+      className={cn(
+        "flex min-w-0 items-center gap-2",
+        (!selectedModel || selectedModel.placeholder) && "text-muted-foreground",
+        selectedModel?.disabled && "text-warning",
+        className,
+      )}
     >
-      {selectedModel.badge && !selectedModel.placeholder && <ModelSelectorBadge>{selectedModel.badge}</ModelSelectorBadge>}
-      {selectedModel.icon && <ModelIcon>{selectedModel.icon}</ModelIcon>}
-      <span className={cn("truncate", selectedModel.badge ? "font-normal" : "font-medium")}>{selectedModel.name}</span>
+      {selectedModel?.badge && !selectedModel.placeholder && (
+        <ModelSelectorBadge key="badge">{selectedModel.badge}</ModelSelectorBadge>
+      )}
+      {selectedModel?.icon && <ModelIcon key="icon">{selectedModel.icon}</ModelIcon>}
+      <span
+        key="name"
+        className={cn(
+          "truncate",
+          !selectedModel ? "font-normal" : "font-medium",
+        )}
+      >
+        {selectedModel ? selectedModel.name : placeholder}
+      </span>
       {effortName && (
-        <span className="text-muted-foreground min-w-7.5 truncate text-center">
+        <span key="effort" className="text-muted-foreground min-w-7.5 truncate text-center">
           {effortName}
         </span>
       )}
@@ -582,13 +603,15 @@ function ModelSelectorItem({
     >
       {children ?? (
         <>
+          {model.badge && (
+            <ModelSelectorBadge className="mt-[3px]">{model.badge}</ModelSelectorBadge>
+          )}
           {model.icon && (
             <ModelIcon className="mt-[3px]">{model.icon}</ModelIcon>
           )}
           <span className="flex min-w-0 flex-col">
             <span className="flex min-w-0 items-center gap-2">
-              {model.badge && <ModelSelectorBadge>{model.badge}</ModelSelectorBadge>}
-              <span className={cn("truncate", model.badge ? "font-normal" : "font-medium")}>{model.name}</span>
+              <span className="truncate font-medium">{model.name}</span>
             </span>
             {model.description && (
               <span className="text-muted-foreground truncate text-xs">

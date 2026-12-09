@@ -699,7 +699,7 @@ function ModelSettings({ provider, models, availableModelIds, onChanged, discove
             <ModelTypeIcon type={model.modelType} />
             <Switch
               size="sm"
-              className="justify-self-center"
+              className="justify-self-center data-disabled:cursor-default"
               checked={model.enabled}
               disabled={submitting}
               aria-label={`${model.displayName ?? model.modelId}启用状态`}

@@ -64,7 +64,7 @@ export function DefaultModelsSettings({ dataState, onOpenModels }: { dataState: 
     <div className="grid min-h-12 items-center gap-3 pb-2 sm:grid-cols-[6rem_minmax(0,1fr)]">
       <span className="pl-4 text-sm font-medium text-muted-foreground">音色</span>
       <div className="w-full min-w-0 max-w-[17rem] justify-self-end">
-        <SpeechVoicePicker key={speechModel?.id ?? "none"} model={speechModel} value={appSettings.defaultSpeechVoice}
+        <SpeechVoicePicker model={speechModel} value={appSettings.defaultSpeechVoice}
           disabled={disabled || !speechModel} testId="default-speech-voice" onChange={(voice) => void save({ defaultSpeechVoice: voice })} />
       </div>
     </div>

@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { Command, CommandInput, CommandItem, CommandList } from "./command";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 export function OptionSelect<T extends string | number>({
-  id, label, value, options, disabled = false, title, onValueChange,
+  id, label, value, options, disabled = false, title, triggerClassName, onValueChange,
 }: {
   id: string;
   label: string;
@@ -13,6 +14,7 @@ export function OptionSelect<T extends string | number>({
   options: readonly { value: T; label: string }[];
   disabled?: boolean;
   title?: string;
+  triggerClassName?: string;
   onValueChange: (value: T) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -31,7 +33,7 @@ export function OptionSelect<T extends string | number>({
           setOpen(true);
         }
       }}
-      render={<Button variant="outline" className="w-full min-w-0 justify-between font-normal" />}
+      render={<Button variant="outline" className={cn("w-full min-w-0 justify-between font-normal", triggerClassName)} />}
     >
       <span className="truncate">{options.find(option => option.value === value)?.label}</span>
       <ChevronDownIcon className="size-4 text-muted-foreground" aria-hidden="true" />

@@ -8,7 +8,7 @@ export function ModelChoice({ options, value, onChange, label, testId, disabled 
   if (!available && onOpenSettings) return <ModelSelectorSetupButton warning={warning} disabled={disabled} data-testid={testId} aria-label={`${label}：前往模型设置`} onClick={onOpenSettings} />;
   const searchable = options.filter((option) => !option.disabled).length > 6;
   return <ModelSelectorRoot models={options} value={value} onValueChange={onChange}>
-    <ModelSelectorTrigger className="w-full min-w-0" title={options.find((option) => option.id === value)?.name} aria-label={label} data-testid={testId} disabled={disabled} />
+    <ModelSelectorTrigger className="w-full min-w-0" aria-label={label} data-testid={testId} disabled={disabled} />
     <ModelSelectorContent searchable={searchable} align="end">
       {searchable && <ModelSelectorSearch placeholder="搜索…" />}
       <ModelSelectorList>

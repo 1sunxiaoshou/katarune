@@ -27,12 +27,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogTrigger } from "@/components/ui/dialog";
+import { ImagePreviewDialogContent } from "@/components/image-preview-dialog";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { cn } from "@/lib/utils";
 import { ChatFileLink, formatFileSize } from "../chat/ChatFileLink";
@@ -44,30 +40,6 @@ const useAttachmentSrc = () => {
     if (s.attachment.type !== "image") return undefined;
     return s.attachment.content?.find((part) => part.type === "image")?.image;
   });
-};
-
-type AttachmentPreviewProps = {
-  src: string;
-};
-
-const AttachmentPreview: FC<AttachmentPreviewProps> = ({ src }) => {
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  if (failed) return <p role="alert" className="p-4 text-sm text-muted-foreground">图片不可用，原文件可能已移动或删除，请重新添加。</p>;
-  return (
-    <img
-      src={src}
-      alt="Attachment preview"
-      className={cn(
-        "block h-auto max-h-[80vh] w-auto max-w-full object-contain",
-        isLoaded
-          ? "aui-attachment-preview-image-loaded"
-          : "aui-attachment-preview-image-loading invisible",
-      )}
-      onLoad={() => setIsLoaded(true)}
-      onError={() => setFailed(true)}
-    />
-  );
 };
 
 const AttachmentPreviewDialog: FC<PropsWithChildren> = ({ children }) => {
@@ -82,14 +54,11 @@ const AttachmentPreviewDialog: FC<PropsWithChildren> = ({ children }) => {
         className="aui-attachment-preview-trigger hover:bg-accent/50 cursor-pointer transition-colors"
         render={isValidElement(children) ? children : <button type="button" />}
       />
-      <DialogContent className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&_svg]:text-background [&>button]:hover:[&_svg]:text-destructive p-2 sm:max-w-3xl [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100 [&>button]:ring-0!">
-        <DialogTitle className="aui-sr-only sr-only">
-          Image Attachment Preview
-        </DialogTitle>
-        <div className="aui-attachment-preview bg-background relative mx-auto flex max-h-[80dvh] w-full items-center justify-center overflow-hidden">
-          <AttachmentPreview src={src} />
-        </div>
-      </DialogContent>
+      <ImagePreviewDialogContent
+        src={src}
+        title="Image Attachment Preview"
+        unavailableMessage="图片不可用，原文件可能已移动或删除，请重新添加。"
+      />
     </Dialog>
   );
 };

@@ -19,7 +19,6 @@ export function PageHeader({ title, onBack, backLabel = "返回聊天", backDisa
         <ArrowLeftIcon aria-hidden="true" />
       </TooltipIconButton>
       <h1>{title}</h1>
-      <div className="page-header-line" aria-hidden="true" />
       {trailing != null ? <div className="page-header-trailing">{trailing}</div> : null}
     </header>
   );

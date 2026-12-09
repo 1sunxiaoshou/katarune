@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { notify } from "../notifications";
 import { Form } from "./form";
 
@@ -15,7 +15,7 @@ import {
 interface ConfirmDialogProps {
   readonly open: boolean;
   readonly title: string;
-  readonly description: string;
+  readonly description: ReactNode;
   readonly confirmLabel: string;
   readonly pendingLabel?: string;
   readonly errorLabel?: string;
@@ -28,7 +28,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
-  pendingLabel = "处理中……",
+  pendingLabel = "处理中…",
   errorLabel = "操作失败，请重试。",
   onOpenChange,
   onConfirm,
@@ -50,15 +50,40 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!pending) onOpenChange(nextOpen); }}>
-      <DialogContent className="sm:max-w-sm" data-testid="confirm-dialog">
-        <Form className="grid gap-5" onSubmit={(event) => void submit(event)}>
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
+      <DialogContent
+        className="rounded-2xl p-6 shadow-lg sm:max-w-[400px]"
+        data-testid="confirm-dialog"
+        showCloseButton={false}
+      >
+        <Form className="grid gap-6" onSubmit={(event) => void submit(event)}>
+          <DialogHeader className="gap-2.5">
+            <DialogTitle className="text-[16px] leading-snug font-semibold tracking-[-0.01em] break-words">
+              {title}
+            </DialogTitle>
+            <DialogDescription className="text-[13.5px] leading-relaxed text-muted-foreground">
+              {description}
+            </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
-            <Button data-testid="confirm-dialog-cancel" type="button" variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>取消</Button>
-            <Button data-testid="confirm-dialog-confirm" type="submit" variant="destructive" disabled={pending}>{pending ? pendingLabel : confirmLabel}</Button>
+          <DialogFooter className="gap-2.5 pt-0">
+            <Button
+              className="h-9 rounded-lg px-4"
+              data-testid="confirm-dialog-cancel"
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => onOpenChange(false)}
+            >
+              取消
+            </Button>
+            <Button
+              className="h-9 rounded-lg px-4"
+              data-testid="confirm-dialog-confirm"
+              type="submit"
+              variant="destructive"
+              disabled={pending}
+            >
+              {pending ? pendingLabel : confirmLabel}
+            </Button>
           </DialogFooter>
         </Form>
       </DialogContent>
