@@ -193,7 +193,7 @@ void app
         secondZip = await makeZip("second");
       const first = await service.import(firstZip, randomUUID(), () => {});
       const firstRuntime = service.runtime(first.id);
-      assert.deepEqual(firstRuntime.idle.variations, builtinRuntime.idle.variations);
+      assert.deepEqual(firstRuntime.idle.variations, [], "整包不能混入其他人物的待机动作");
       const repeated = await service.import(firstZip, randomUUID(), () => {});
       assert.equal(repeated.id, first.id);
       assert.equal(repeated.actions[0]!.id, first.actions[0]!.id);
@@ -218,7 +218,10 @@ void app
         systemPrompt: "保留提示词",
       });
       assert.equal(role.packageId, DEFAULT_PACKAGE_ID);
+      assert.equal(role.usesPackage, true);
+      assert.deepEqual(service.runtimeForCharacter(role.id), builtinRuntime);
       db.bindCharacterPackage(role.id, first.id);
+      assert.deepEqual(service.runtimeForCharacter(role.id), firstRuntime);
       assert.throws(() => service.remove(first.id), /先更换/);
       const before = service.list().length;
       failValidation = true;
@@ -418,17 +421,11 @@ void app
       assert.ok(existsSync(sharedModel));
       for (const id of db.deleteCharacterPackage(second.id))
         assets.removeExact(id);
-      // The shared model remains in the global avatar_models library until removed there.
-      assert.ok(existsSync(sharedModel));
-      const matchingModel = db.listAvatarModels().find(
-        (m) => !m.builtin && m.referenceCount === 0 && db.fetchAvatarModel(m.id).modelAssetId === sharedModelAssetId,
-      );
-      assert.ok(matchingModel);
-      for (const id of db.deleteAvatarModel(matchingModel.id)) assets.removeExact(id);
+      // The last package reference owns the file. No standalone library entry is created.
       assert.equal(existsSync(sharedModel), false);
       assert.equal(db.fetchCharacter(role.id).name, "独立角色");
 
-      // Phase 1: decoupled libraries, character import/export, and cross-character action reuse.
+      // Imported partners share immutable package resources, never their persona or custom portraits.
       const reopenedService = new CharacterPackageService(
         db,
         assets,
@@ -468,6 +465,7 @@ void app
               name: "导入新角色",
               version: "1.5.0",
               author: "创作者甲",
+              body: { standingRootY: -0.01, height: 1.52, radius: 0.2 },
               persona: "温柔又可靠的伙伴。",
               portrait: "portrait.png",
               model: "avatar.vrm",
@@ -493,26 +491,24 @@ void app
       );
       assert.equal(importedChar.name, "导入新角色");
       assert.equal(importedChar.systemPrompt, "温柔又可靠的伙伴。");
-      assert.ok(importedChar.modelId && importedChar.modelId !== "builtin:default");
-      const importedState = reopenedService.getCharacterState(importedChar.id);
-      assert.equal(importedState.modelId, importedChar.modelId);
-      const importedWave = reopenedService.listActions().find((a) => a.name === "新招手");
-      assert.ok(importedWave);
-      assert.ok(importedState.mounts.some((m) => m.actionId === importedWave.id && m.role === "active"));
-
-      // Cross-character reuse: mount a builtin dance onto imported character and edit action globally.
-      const sadWater = reopenedService.listActions().find((a) => a.builtin && a.key === "sad-water")!;
-      const mountedState = reopenedService.setCharacterActionMount(importedChar.id, sadWater.id, true, "active");
-      assert.ok(mountedState.mounts.some((m) => m.actionId === sadWater.id));
-      const updatedWave = reopenedService.updateAction({
-        id: importedWave.id,
-        name: "全局改名招手",
-        description: "给 AI 的新版描述",
-      });
-      assert.equal(updatedWave.name, "全局改名招手");
+      assert.ok(importedChar.usesPackage && importedChar.packageId !== DEFAULT_PACKAGE_ID);
       const assembledRuntime = reopenedService.runtimeForCharacter(importedChar.id);
-      assert.ok(assembledRuntime.actions.some((a) => a.id === importedWave.id && a.name === "全局改名招手"));
-      assert.ok(assembledRuntime.actions.some((a) => a.id === sadWater.id));
+      assert.deepEqual(assembledRuntime.actions.map((action) => action.key), ["wave"]);
+      assert.equal(assembledRuntime.body?.standingRootY, -0.01);
+      const sameBody = await reopenedService.importCharacterFromPackage(importedZip, randomUUID(), () => {});
+      assert.notEqual(sameBody.id, importedChar.id);
+      assert.equal(sameBody.packageId, importedChar.packageId);
+      assert.equal(reopenedService.detail(assembledRuntime.id).referenceCount, 2);
+      await reopenedService.initialize();
+      assert.ok(!reopenedService.listActions().some((action) => action.name === "新招手"));
+      assert.ok(!reopenedService.listModels().some((model) => model.name === "导入新角色"));
+      assert.deepEqual(reopenedService.runtimeForCharacter(importedChar.id), assembledRuntime);
+      db.bindCharacterPackage(role.id, assembledRuntime.id);
+      assert.equal(db.fetchCharacter(role.id).systemPrompt, "保留提示词");
+      assert.equal(db.fetchCharacter(role.id).name, "独立角色");
+      assert.deepEqual(reopenedService.runtimeForCharacter(role.id), assembledRuntime);
+      db.bindCharacterPackage(role.id, DEFAULT_PACKAGE_ID);
+      assert.deepEqual(reopenedService.runtimeForCharacter(role.id), builtinRuntime);
 
       // Independent portrait replacement and clear.
       const customPortraitFile = join(directory, "custom-portrait.png");
@@ -522,9 +518,7 @@ void app
       const clearedPortrait = reopenedService.clearCharacterPortrait(importedChar.id);
       assert.equal(clearedPortrait.customPortraitAssetId, null);
 
-      // Reference protection blocks deleting active model or mounted action.
-      assert.throws(() => reopenedService.deleteModel(importedChar.modelId!), /正在被角色使用/);
-      assert.throws(() => reopenedService.deleteAction(importedWave.id), /正在被角色挂载/);
+      assert.throws(() => reopenedService.remove(assembledRuntime.id), /先更换/);
 
       // Export and re-import round-trip.
       const exportedZip = join(directory, "exported-character.zip");
@@ -537,8 +531,30 @@ void app
       assert.equal(roundTripped.name, "导入新角色");
       assert.equal(roundTripped.systemPrompt, "温柔又可靠的伙伴。");
       const roundTripRuntime = reopenedService.runtimeForCharacter(roundTripped.id);
-      assert.ok(roundTripRuntime.actions.some((a) => a.name === "全局改名招手"));
-      assert.ok(roundTripRuntime.actions.some((a) => a.key === "sad-water"));
+      assert.deepEqual(roundTripRuntime.actions.map((a) => a.name), ["新招手"]);
+      assert.deepEqual(roundTripRuntime.body, assembledRuntime.body);
+      // Simulate a pre-package partner for the existing independent-asset regression path.
+      const original = db.createCharacter({ name: "原有角色", modelConfigId: null, speechModelConfigId: null,
+        speechVoice: null, systemPrompt: "旧组合" });
+      const fixture = new BetterSqlite3(join(directory, "katarune.sqlite"));
+      try {
+        fixture.prepare("UPDATE characters SET uses_package = 0 WHERE id = ?").run(original.id);
+      } finally { fixture.close(); }
+      await reopenedService.initialize();
+
+      const originalBody = reopenedService.runtimeForCharacter(original.id);
+      assert.deepEqual(originalBody.body, builtinRuntime.body);
+      assert.throws(() => db.bindCharacterPackage(role.id, null), /没有可恢复/);
+      db.bindCharacterPackage(original.id, assembledRuntime.id);
+      db.bindCharacterPackage(original.id, roundTripRuntime.id);
+      await reopenedService.initialize();
+      assert.equal(db.fetchCharacter(original.id).previousPackageId, DEFAULT_PACKAGE_ID);
+      assert.equal(reopenedService.runtimeForCharacter(original.id).id, roundTripRuntime.id);
+      db.bindCharacterPackage(original.id, null);
+      assert.equal(db.fetchCharacter(original.id).systemPrompt, "旧组合");
+      assert.equal(db.fetchCharacter(original.id).usesPackage, false);
+      assert.equal(db.fetchCharacter(original.id).previousPackageId, null);
+      assert.deepEqual(reopenedService.runtimeForCharacter(original.id), originalBody);
 
       // Phase 3: standalone .vrm import (preserves character portrait), single action, and action pack.
       const requiredVrmBones = [
@@ -589,7 +605,7 @@ void app
       const standaloneVrm = join(directory, "standalone.vrm");
       await writeFile(standaloneVrm, Buffer.concat([glbHeader, jHead, jsonChunk, bHead, binChunk]));
 
-      const portraitBeforeSwitch = db.fetchCharacter(importedChar.id).packagePortraitAssetId;
+      const portraitBeforeSwitch = db.fetchCharacter(original.id).packagePortraitAssetId;
       const importedVrmModel = await reopenedService.importModelFromVrm(
         standaloneVrm,
         randomUUID(),
@@ -598,7 +614,7 @@ void app
       assert.equal(importedVrmModel.name, "直导模型");
       assert.equal(importedVrmModel.version, "2.4.0");
       assert.ok(importedVrmModel.thumbnailAssetId);
-      const afterModelSwitch = reopenedService.setCharacterModel(importedChar.id, importedVrmModel.id);
+      const afterModelSwitch = reopenedService.setCharacterModel(original.id, importedVrmModel.id);
       assert.equal(afterModelSwitch.modelId, importedVrmModel.id);
       assert.equal(
         afterModelSwitch.packagePortraitAssetId,
@@ -610,7 +626,7 @@ void app
       await writeFile(singleMotion, "single-action-vrma-fixture");
       const singleAction = await reopenedService.importSingleAction({
         requestId: randomUUID(),
-        characterId: importedChar.id,
+        characterId: original.id,
         mountToCharacter: true,
         name: "开心跳跃",
         description: "表达开心的原地跳跃",
@@ -622,7 +638,7 @@ void app
       assert.equal(singleAction.name, "开心跳跃");
       assert.ok(
         reopenedService
-          .getCharacterState(importedChar.id)
+          .getCharacterState(original.id)
           .mounts.some((m) => m.actionId === singleAction.id),
       );
 
@@ -653,14 +669,14 @@ void app
       const packActions = await reopenedService.importActionPack(
         actionPackZip,
         randomUUID(),
-        importedChar.id,
+        original.id,
         () => {},
       );
       assert.equal(packActions.length, 1);
       assert.equal(packActions[0]!.name, "扩展转圈");
       assert.ok(
         reopenedService
-          .runtimeForCharacter(importedChar.id)
+          .runtimeForCharacter(original.id)
           .actions.some((a) => a.id === packActions[0]!.id),
       );
 

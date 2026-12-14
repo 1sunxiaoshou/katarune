@@ -368,12 +368,12 @@ export function CharacterList({
             </TooltipIconButton>
             <span className="character-dock-actions-divider" aria-hidden="true" />
             <TooltipIconButton
-              aria-label="导入角色"
+              aria-label="从人物包创建角色"
               className="character-dock-action"
               data-testid="character-import"
               disabled={importing}
               side="top"
-              tooltip="导入角色"
+              tooltip="从人物包创建角色"
               onClick={onImport}
             >
               <DownloadIcon aria-hidden="true" strokeWidth={2.2} />

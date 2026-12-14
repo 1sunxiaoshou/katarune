@@ -7,43 +7,15 @@ import {
 import { mcpApi } from "./mcp";
 import { liveApi } from "./live";
 import { APP_UPDATE_CHANNELS, appUpdateStateSchema, type AppUpdateState } from "../shared/appUpdates";
-import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
+import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, type PackageBindRequest, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
 import {
-  avatarActionIdRequestSchema,
-  avatarActionListSchema,
-  avatarActionSchema,
-  avatarModelIdRequestSchema,
-  avatarModelListSchema,
   CHARACTER_ASSET_CHANNELS,
   characterAssetCharacterRequestSchema,
-  characterAssetStateSchema,
   characterExportRequestSchema,
   characterImportRequestSchema,
-  importActionPackRequestSchema,
-  importActionPackResultSchema,
-  importAvatarModelResultSchema,
-  importModelRequestSchema,
-  importSingleActionRequestSchema,
-  importSingleActionResultSchema,
-  pickActionImportFileRequestSchema,
-  pickActionImportFileResultSchema,
-  setCharacterActionMountRequestSchema,
-  setCharacterIdleBaseRequestSchema,
-  setCharacterModelRequestSchema,
-  updateAvatarActionRequestSchema,
-  type AvatarActionIdRequest,
-  type AvatarModelIdRequest,
   type CharacterAssetCharacterRequest,
   type CharacterExportRequest,
   type CharacterImportRequest,
-  type ImportActionPackRequest,
-  type ImportModelRequest,
-  type ImportSingleActionRequest,
-  type PickActionImportFileRequest,
-  type SetCharacterActionMountRequest,
-  type SetCharacterIdleBaseRequest,
-  type SetCharacterModelRequest,
-  type UpdateAvatarActionRequest,
 } from "../shared/characterAssets";
 import { AVATAR_CHANNELS, avatarBindingSchema, avatarSpeechErrorSchema, avatarStatusSchema, avatarVoiceStateSchema, avatarPlaybackControlSchema, avatarUserSubtitleSchema, type AvatarBinding } from "../shared/avatar";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -193,25 +165,12 @@ const api: KataruneApi = Object.freeze({
   importCharacterPackage: (value: { requestId: string }) => invokeValidated(PACKAGE_CHANNELS.import, packageImportResultSchema, packageImportRequestSchema.parse(value)),
   cancelCharacterPackageImport: (value: { requestId: string }) => invokeValidated(PACKAGE_CHANNELS.cancel, operationSuccessSchema, packageImportRequestSchema.parse(value)),
   deleteCharacterPackage: (value: { id: string }) => invokeValidated(PACKAGE_CHANNELS.remove, operationSuccessSchema, packageIdRequestSchema.parse(value)),
-  bindCharacterPackage: (value: { characterId: string; packageId: string }) => invokeValidated(PACKAGE_CHANNELS.bind, characterSchema, packageBindSchema.parse(value)),
+  bindCharacterPackage: (value: PackageBindRequest) => invokeValidated(PACKAGE_CHANNELS.bind, characterSchema, packageBindSchema.parse(value)),
   onCharacterPackageProgress: (listener: (value: PackageProgress) => void) => {
     const handle = (_event: Electron.IpcRendererEvent, value: unknown) => { const parsed = packageProgressSchema.safeParse(value); if (parsed.success) listener(parsed.data); };
     ipcRenderer.on(PACKAGE_CHANNELS.progress, handle); return () => { ipcRenderer.removeListener(PACKAGE_CHANNELS.progress, handle); };
   },
   onOpenCharacterPackages: (listener: (characterId: string | null) => void) => { const handle = (_event: Electron.IpcRendererEvent, value: unknown) => listener(typeof value === "string" ? value : null); ipcRenderer.on("character-packages:open", handle); return () => { ipcRenderer.removeListener("character-packages:open", handle); }; },
-  listAvatarModels: () => invokeValidated(CHARACTER_ASSET_CHANNELS.listModels, avatarModelListSchema),
-  deleteAvatarModel: (request: AvatarModelIdRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.deleteModel, operationSuccessSchema, avatarModelIdRequestSchema.parse(request)),
-  setCharacterModel: (request: SetCharacterModelRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.setCharacterModel, characterSchema, setCharacterModelRequestSchema.parse(request)),
-  importAvatarModel: (request: ImportModelRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importModel, importAvatarModelResultSchema, importModelRequestSchema.parse(request)),
-  listAvatarActions: () => invokeValidated(CHARACTER_ASSET_CHANNELS.listActions, avatarActionListSchema),
-  updateAvatarAction: (request: UpdateAvatarActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.updateAction, avatarActionSchema, updateAvatarActionRequestSchema.parse(request)),
-  deleteAvatarAction: (request: AvatarActionIdRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.deleteAction, operationSuccessSchema, avatarActionIdRequestSchema.parse(request)),
-  pickActionImportFile: (request: PickActionImportFileRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.pickActionFile, pickActionImportFileResultSchema, pickActionImportFileRequestSchema.parse(request)),
-  importSingleAvatarAction: (request: ImportSingleActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importSingleAction, importSingleActionResultSchema, importSingleActionRequestSchema.parse(request)),
-  importAvatarActionPack: (request: ImportActionPackRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importActionPack, importActionPackResultSchema, importActionPackRequestSchema.parse(request)),
-  getCharacterAssetState: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.getCharacterState, characterAssetStateSchema, characterAssetCharacterRequestSchema.parse(request)),
-  setCharacterActionMount: (request: SetCharacterActionMountRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.setCharacterActionMount, characterAssetStateSchema, setCharacterActionMountRequestSchema.parse(request)),
-  setCharacterIdleBase: (request: SetCharacterIdleBaseRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.setCharacterIdleBase, characterAssetStateSchema, setCharacterIdleBaseRequestSchema.parse(request)),
   replaceCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replacePortrait, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
   clearCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.clearPortrait, characterSchema, characterAssetCharacterRequestSchema.parse(request)),
   replaceCharacterThumbnail: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replaceThumbnail, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),

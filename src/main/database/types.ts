@@ -113,6 +113,7 @@ export interface DatabaseRuntime extends ReturnType<typeof import("./mcpReposito
   createCharacter(
     request: CreateCharacterRequest,
     portraitAsset?: ReadyAssetRegistration,
+    packageId?: string,
   ): Character;
   deleteCharacter(id: string): DeleteCharacterResult;
   fetchCharacter(id: string): Character;

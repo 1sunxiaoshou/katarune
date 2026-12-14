@@ -153,12 +153,29 @@ namespace Katarune.Avatar
         {
             var renderers = avatar.GetComponentsInChildren<Renderer>(true);
             if (renderers.Length == 0) throw new InvalidOperationException("The avatar contains no renderers.");
-            var bounds = renderers[0].bounds;
+            var bounds = RestBounds(renderers[0]);
             for (var index = 1; index < renderers.Length; index += 1)
-            {
-                bounds.Encapsulate(renderers[index].bounds);
-            }
+                bounds.Encapsulate(RestBounds(renderers[index]));
             return bounds;
+        }
+
+        // Spring bones can update before the asynchronous import returns. The mesh's
+        // bind-pose bounds stay constant, unlike a skinned renderer's culling bounds.
+        private static Bounds RestBounds(Renderer renderer)
+        {
+            if (renderer is not SkinnedMeshRenderer skin || skin.sharedMesh == null) return renderer.bounds;
+            var local = skin.sharedMesh.bounds;
+            var matrix = skin.transform.localToWorldMatrix;
+            var world = new Bounds(matrix.MultiplyPoint3x4(local.center), Vector3.zero);
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var point = new Vector3(
+                    (corner & 1) == 0 ? local.min.x : local.max.x,
+                    (corner & 2) == 0 ? local.min.y : local.max.y,
+                    (corner & 4) == 0 ? local.min.z : local.max.z);
+                world.Encapsulate(matrix.MultiplyPoint3x4(point));
+            }
+            return world;
         }
 
         private static void SetLayerRecursively(GameObject root, int layer)

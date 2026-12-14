@@ -28,6 +28,8 @@ function setup() {
   const release = vi.fn(),
     service = {
       runtime: vi.fn((id) => ({ id })),
+      runtimeForCharacter: vi.fn(() => ({ id: "previous-custom-assembly" })),
+      legacyRuntime: vi.fn(() => ({ id: "saved-combination" })),
       retain: vi.fn(() => release),
       cancel: vi.fn(),
       import: vi.fn(),
@@ -73,6 +75,17 @@ describe("character package IPC transactions", () => {
     );
     expect(release).toHaveBeenCalledTimes(2);
   });
+  it("only restores a combination saved for the same character", async () => {
+    const { invoke, avatar, db, service } = setup();
+    await expect(invoke(PACKAGE_CHANNELS.bind, { characterId, packageId: null })).rejects.toThrow();
+    expect(avatar.switchPackage).not.toHaveBeenCalled();
+    const current = { packageId, previousPackageId: "builtin:default", usesPackage: true };
+    db.fetchCharacter.mockReturnValue(current);
+    await invoke(PACKAGE_CHANNELS.bind, { characterId, packageId: null });
+    expect(service.legacyRuntime).toHaveBeenCalledWith(characterId);
+    expect(avatar.switchPackage).toHaveBeenCalledWith(characterId, { id: "saved-combination" });
+    expect(db.bindCharacterPackage).toHaveBeenCalledWith(characterId, null);
+  });
   it("does not persist a rejected Unity candidate", async () => {
     const { invoke, avatar, db, release } = setup();
     avatar.switchPackage.mockRejectedValueOnce(new Error("bad model"));
@@ -82,7 +95,7 @@ describe("character package IPC transactions", () => {
     expect(db.bindCharacterPackage).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledTimes(2);
   });
-  it("restores the previous package when saving the binding fails", async () => {
+  it("restores the actual previous assembly when saving the binding fails", async () => {
     const { invoke, avatar, db, release } = setup();
     db.bindCharacterPackage.mockImplementationOnce(() => {
       throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
@@ -91,7 +104,7 @@ describe("character package IPC transactions", () => {
       invoke(PACKAGE_CHANNELS.bind, { characterId, packageId }),
     ).rejects.toThrow("磁盘空间不足，请清理后重试。");
     expect(avatar.switchPackage).toHaveBeenNthCalledWith(2, characterId, {
-      id: "builtin:default",
+      id: "previous-custom-assembly",
     });
     expect(release).toHaveBeenCalledTimes(2);
   });

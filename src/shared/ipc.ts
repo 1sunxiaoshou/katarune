@@ -688,7 +688,7 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   importCharacterPackage(request: { requestId: string }): Promise<{ canceled: boolean; package: import("./characterPackages").CharacterPackage | null }>;
   cancelCharacterPackageImport(request: { requestId: string }): Promise<OperationSuccess>;
   deleteCharacterPackage(request: { id: string }): Promise<OperationSuccess>;
-  bindCharacterPackage(request: { characterId: string; packageId: string }): Promise<Character>;
+  bindCharacterPackage(request: import("./characterPackages").PackageBindRequest): Promise<Character>;
   onCharacterPackageProgress(listener: (progress: import("./characterPackages").PackageProgress) => void): () => void;
   onOpenCharacterPackages(listener: (characterId: string | null) => void): () => void;
   prepareRealtimeAsr(request: import('./asr').RealtimeAsrRequest): Promise<import('./asr').AsrResult>;

@@ -143,6 +143,15 @@ export type PackageAction = z.infer<typeof packageActionSchema>;
 export const characterPackageManifestSchema = z.strictObject({
   ...manifestFields,
   formatVersion: z.literal(3),
+  body: z.strictObject({
+    standingRootY: z.number().min(-2).max(2),
+    height: z.number().min(0.4).max(2.5),
+    radius: z.number().min(0.08).max(0.5),
+    walk: z.strictObject({
+      action: actionKey,
+      metersPerSecond: z.number().min(0.1).max(3),
+    }).optional(),
+  }).optional(),
   actions: z.array(packageActionSchema).max(256),
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
   bindings: actionBindingsSchema.optional(),
@@ -160,6 +169,17 @@ export const characterPackageManifestSchema = z.strictObject({
     if (kind && action && ((action.playback.layer ?? "body") !== "body" || (action.playback.blending ?? "override") !== "override" || (action.playback.kind === "loop" && (action.playback.enter || action.playback.exit))))
       context.addIssue({ code: "custom", path, message: "自动待机使用全身覆盖，基础循环不包含进入或退出段。" });
   };
+  if (manifest.body) {
+    if (manifest.body.radius * 2 >= manifest.body.height)
+      context.addIssue({ code: "custom", path: ["body", "radius"], message: "碰撞体直径必须小于高度。" });
+    const walk = manifest.body.walk;
+    if (walk) {
+      const clip = actions.get(walk.action)?.playback;
+      if (walk.action === manifest.idle?.base || clip?.kind !== "loop" ||
+          (clip.layer ?? "body") !== "body" || clip.blending === "additive" || clip.enter || clip.exit)
+        context.addIssue({ code: "custom", path: ["body", "walk", "action"], message: "行走必须引用包内独立的全身循环动作，不含进退段。" });
+    }
+  }
   if (manifest.idle?.base) check(manifest.idle.base, ["idle", "base"], "loop");
   const variations = manifest.idle?.variations ?? [];
   if (new Set(variations).size !== variations.length) context.addIssue({ code: "custom", path: ["idle", "variations"], message: "待机变化不能重复引用。" });
@@ -209,8 +229,10 @@ export const packageListSchema = z.array(characterPackageSchema);
 export const packageIdRequestSchema = z.strictObject({ id: packageIdSchema });
 export const packageBindSchema = z.strictObject({
   characterId: z.uuid(),
-  packageId: packageIdSchema,
+  // null restores this character's own saved combination, resolved by the main process.
+  packageId: packageIdSchema.nullable(),
 });
+export type PackageBindRequest = z.infer<typeof packageBindSchema>;
 export const packageImportRequestSchema = z.strictObject({
   requestId: z.uuid(),
 });
@@ -240,6 +262,7 @@ export interface RuntimeCharacterPackage {
   id: string;
   version: string;
   model: string;
+  body?: CharacterPackageManifest["body"];
   idle: { base?: string; variations: string[] };
   actions: CharacterPackage["actions"];
   bindings: { role: string; actionId: string }[];

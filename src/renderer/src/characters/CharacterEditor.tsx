@@ -9,22 +9,11 @@ import {
 } from "react";
 import {
   BoxIcon,
-  PersonStandingIcon,
   SparklesIcon,
   UserRoundIcon,
 } from "lucide-react";
-import type {
-  ActionImportFileKind,
-  AvatarAction,
-  AvatarModel,
-  CharacterActionRole,
-  CharacterAssetState,
-  ImportSingleActionRequest,
-  PickActionImportFileResult,
-  UpdateAvatarActionRequest,
-} from "../../../shared/characterAssets";
+import type { CharacterPackage } from "../../../shared/characterPackages";
 import { CharacterAppearancePanel } from "./CharacterAppearancePanel";
-import { CharacterActionsPanel } from "./CharacterActionsPanel";
 import { ProviderLogo } from "@/components/provider-logo";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -74,7 +63,7 @@ type SaveState =
   | { readonly status: "saved"; readonly message: string }
   | { readonly status: "error"; readonly message: string };
 
-export type CharacterSectionTab = "basic" | "persona" | "appearance" | "actions";
+export type CharacterSectionTab = "basic" | "persona" | "appearance";
 
 const CHARACTER_TABS: readonly {
   readonly id: CharacterSectionTab;
@@ -84,45 +73,25 @@ const CHARACTER_TABS: readonly {
   { id: "basic", label: "基础", Icon: UserRoundIcon },
   { id: "persona", label: "人格", Icon: SparklesIcon },
   { id: "appearance", label: "形象", Icon: BoxIcon },
-  { id: "actions", label: "动作", Icon: PersonStandingIcon },
 ];
 
 interface CharacterEditorProps {
   readonly activeTab: CharacterSectionTab;
   readonly availableModelIds: ReadonlySet<string>;
-  readonly avatarActions: readonly AvatarAction[];
-  readonly avatarModels: readonly AvatarModel[];
+  readonly packages: readonly CharacterPackage[];
   readonly busyAssetMutation: boolean;
   readonly character: Character;
-  readonly characterAssetState: CharacterAssetState | null;
   readonly focusName: boolean;
   readonly models: readonly ModelConfig[];
   readonly onClearPortrait: () => void;
   readonly onClearThumbnail: () => void;
-  readonly onDeleteAction: (actionId: string) => void;
-  readonly onDeleteModel: (modelId: string) => void;
   readonly onFocusNameHandled: () => void;
-  readonly onImportActionPack: () => void;
-  readonly onImportModel: () => void;
-  readonly onImportSingleAction: (
-    request: ImportSingleActionRequest,
-  ) => Promise<AvatarAction>;
-  readonly onPickActionFile: (
-    kind: ActionImportFileKind,
-  ) => Promise<PickActionImportFileResult>;
+  readonly onInstallPackage: () => void;
+  readonly onBindPackage: (id: string | null) => void;
+  readonly onRemovePackage: (id: string) => Promise<void>;
   readonly onReplacePortrait: () => void;
   readonly onReplaceThumbnail: () => void;
-  readonly onSelectModel: (modelId: string) => void;
-  readonly onSetIdleBase: (actionId: string | null) => void;
   readonly onTabChange: (tab: CharacterSectionTab) => void;
-  readonly onToggleActionMount: (
-    actionId: string,
-    mounted: boolean,
-    role?: CharacterActionRole,
-  ) => void;
-  readonly onUpdateAction: (
-    request: UpdateAvatarActionRequest,
-  ) => Promise<AvatarAction>;
   readonly providers: readonly ProviderConfig[];
   readonly onCharacterUpdated: (
     request: UpdateCharacterRequest,
@@ -133,29 +102,20 @@ interface CharacterEditorProps {
 export function CharacterEditor({
   activeTab,
   availableModelIds,
-  avatarActions,
-  avatarModels,
+  packages,
   busyAssetMutation,
   character,
-  characterAssetState,
   focusName,
   models,
   onClearPortrait,
   onClearThumbnail,
-  onDeleteAction,
-  onDeleteModel,
   onFocusNameHandled,
-  onImportActionPack,
-  onImportModel,
-  onImportSingleAction,
-  onPickActionFile,
+  onBindPackage,
+  onInstallPackage,
+  onRemovePackage,
   onReplacePortrait,
   onReplaceThumbnail,
-  onSelectModel,
-  onSetIdleBase,
   onTabChange,
-  onToggleActionMount,
-  onUpdateAction,
   providers,
   onCharacterUpdated,
   onOpenSettings,
@@ -433,8 +393,7 @@ export function CharacterEditor({
     if (
       next === "basic" ||
       next === "persona" ||
-      next === "appearance" ||
-      next === "actions"
+      next === "appearance"
     ) {
       onTabChange(next);
     }
@@ -673,36 +632,15 @@ export function CharacterEditor({
         >
           <CharacterAppearancePanel
             character={character}
-            assetState={characterAssetState}
-            models={avatarModels}
+            packages={packages}
             busy={busyAssetMutation}
             onReplacePortrait={onReplacePortrait}
             onClearPortrait={onClearPortrait}
             onReplaceThumbnail={onReplaceThumbnail}
             onClearThumbnail={onClearThumbnail}
-            onSelectModel={onSelectModel}
-            onImportModel={onImportModel}
-            onDeleteModel={onDeleteModel}
-          />
-        </TabsContent>
-
-        <TabsContent
-          className="character-panel-content character-panel-content-fill"
-          data-testid="character-panel-actions"
-          value="actions"
-        >
-          <CharacterActionsPanel
-            characterId={character.id}
-            actions={avatarActions}
-            assetState={characterAssetState}
-            busy={busyAssetMutation}
-            onToggleMount={onToggleActionMount}
-            onSetIdleBase={onSetIdleBase}
-            onUpdateAction={onUpdateAction}
-            onDeleteAction={onDeleteAction}
-            onPickActionFile={onPickActionFile}
-            onImportSingleAction={onImportSingleAction}
-            onImportActionPack={onImportActionPack}
+            onBindPackage={onBindPackage}
+            onInstallPackage={onInstallPackage}
+            onRemovePackage={onRemovePackage}
           />
         </TabsContent>
       </section>

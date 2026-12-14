@@ -135,7 +135,7 @@ namespace Katarune.Avatar.Tests
             yield return null;
         }
 
-        private static AvatarRuntimeFacade CreateLocalRuntime(string name, out GameObject gameObject)
+        internal static AvatarRuntimeFacade CreateLocalRuntime(string name, out GameObject gameObject)
         {
             gameObject = new GameObject(name) { tag = "MainCamera" };
             gameObject.AddComponent<Camera>();

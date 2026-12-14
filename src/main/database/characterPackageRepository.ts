@@ -1,4 +1,4 @@
-import { count, eq } from "drizzle-orm";
+import { count, eq, or } from "drizzle-orm";
 import {
   characterPackageSchema,
   DEFAULT_PACKAGE_ID,
@@ -6,13 +6,9 @@ import {
   type CharacterPackage,
   type CharacterPackageManifest,
 } from "../../shared/characterPackages";
-import { DEFAULT_MODEL_ID } from "../../shared/characterAssets";
 import { deleteUnreferencedAssets } from "./characterAssetRepository";
 import {
   assets,
-  avatarActions,
-  avatarModels,
-  characterActions,
   characters,
   characterPackages,
   packageResources,
@@ -63,7 +59,7 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
           db
             .select({ n: count() })
             .from(characters)
-            .where(eq(characters.packageId, id))
+            .where(or(eq(characters.packageId, id), eq(characters.previousPackageId, id)))
             .get()?.n ?? 0,
       }),
       sourceHash: row.sourceHash,
@@ -155,61 +151,19 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
       });
       return fetchCharacterPackage(registration.id);
     },
-    bindCharacterPackage: (characterId: string, packageId: string): void => {
-      const pack = fetchCharacterPackage(packageId);
-      db.transaction((tx) => {
-        const updatePayload: {
-          packageId: string;
-          updatedAt: Date;
-          modelId?: string;
-          customPortraitAssetId?: string | null;
-          customThumbnailAssetId?: string | null;
-          idleBaseActionId?: string | null;
-          actionsInitialized?: boolean;
-        } = { packageId, updatedAt: new Date() };
-        if (packageId === DEFAULT_PACKAGE_ID) {
-          const builtins = tx.select().from(avatarActions).where(eq(avatarActions.builtin, true)).all();
-          if (builtins.length > 0) {
-            const idleBase = builtins.find((action) => action.defaultRole === "idleBase");
-            updatePayload.modelId = DEFAULT_MODEL_ID;
-            updatePayload.customPortraitAssetId = null;
-            updatePayload.customThumbnailAssetId = null;
-            updatePayload.idleBaseActionId = idleBase?.id ?? null;
-            updatePayload.actionsInitialized = true;
-            tx.delete(characterActions).where(eq(characterActions.characterId, characterId)).run();
-            for (const action of builtins) {
-              if (action.defaultRole === "idleBase") continue;
-              tx.insert(characterActions)
-                .values({
-                  characterId,
-                  actionId: action.id,
-                  role: action.defaultRole === "idleVariation" ? "idleVariation" : "active",
-                })
-                .onConflictDoNothing()
-                .run();
-            }
-          }
-        } else {
-          const modelAssetId = pack.resources.find((resource) => resource.path === pack.manifest.model)?.assetId;
-          const matchingModel = modelAssetId
-            ? tx.select().from(avatarModels).where(eq(avatarModels.modelAssetId, modelAssetId)).get()
-            : undefined;
-          if (matchingModel) {
-            updatePayload.modelId = matchingModel.id;
-            updatePayload.customPortraitAssetId = matchingModel.portraitAssetId !== pack.portraitAssetId ? pack.portraitAssetId : null;
-            updatePayload.customThumbnailAssetId = matchingModel.thumbnailAssetId !== pack.thumbnailAssetId ? pack.thumbnailAssetId : null;
-          }
-        }
-        if (
-          tx
-            .update(characters)
-            .set(updatePayload)
-            .where(eq(characters.id, characterId))
-            .run().changes !== 1
-        ) {
-          throw new Error("角色不存在。");
-        }
-      });
+    bindCharacterPackage: (characterId: string, packageId: string | null): void => {
+      const current = db.select().from(characters).where(eq(characters.id, characterId)).get();
+      if (!current) throw new Error("角色不存在。");
+      if (packageId !== null) fetchCharacterPackage(packageId);
+      const next = packageId ?? current.previousPackageId;
+      if (!next) throw new Error("当前角色没有可恢复的原有组合。");
+      // Preserve the original source while the user tries any number of whole packages.
+      const previousPackageId = packageId === null
+        ? null
+        : current.usesPackage ? current.previousPackageId : current.packageId;
+      db.update(characters)
+        .set({ packageId: next, usesPackage: packageId !== null, previousPackageId, updatedAt: new Date() })
+        .where(eq(characters.id, characterId)).run();
     },
     deleteCharacterPackage: (id: string): string[] =>
       db.transaction((tx) => {

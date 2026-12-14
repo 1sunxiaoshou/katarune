@@ -59,6 +59,7 @@ export function registerCharacterPackageHandlers(
         : await dialog.showOpenDialog(options);
       if (job.canceled || selection.canceled || !selection.filePaths[0])
         return { canceled: true, package: null };
+      event.sender.send(PACKAGE_CHANNELS.progress, { requestId, phase: "reading", files: 0 });
       const pack = await service.import(
         selection.filePaths[0],
         requestId,
@@ -68,6 +69,9 @@ export function registerCharacterPackageHandlers(
         },
       );
       return { canceled: false, package: pack };
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return { canceled: true, package: null };
+      throw error;
     } finally {
       owners.delete(requestId);
       event.sender.removeListener("destroyed", cancel);
@@ -79,14 +83,18 @@ export function registerCharacterPackageHandlers(
     binding.add(characterId);
     const releases: (() => void)[] = [];
     try {
-      const previous = db.fetchCharacter(characterId).packageId!;
-      releases.push(service.retain(previous));
-      releases.push(service.retain(packageId));
-      await avatar.switchPackage(characterId, service.runtime(packageId));
+      const current = db.fetchCharacter(characterId);
+      const target = packageId ?? current.previousPackageId;
+      if (!target || !current.packageId) throw new OperationRejected("configuration-required", "没有可恢复的原有组合。");
+      if (current.usesPackage !== false) releases.push(service.retain(current.packageId));
+      if (packageId !== null) releases.push(service.retain(target));
+      const previousRuntime = service.runtimeForCharacter(characterId);
+      const candidate = packageId === null ? service.legacyRuntime(characterId) : service.runtime(target);
+      await avatar.switchPackage(characterId, candidate);
       try {
         db.bindCharacterPackage(characterId, packageId);
       } catch (error) {
-        await avatar.switchPackage(characterId, service.runtime(previous));
+        await avatar.switchPackage(characterId, previousRuntime);
         throw error;
       }
       return db.fetchCharacter(characterId);

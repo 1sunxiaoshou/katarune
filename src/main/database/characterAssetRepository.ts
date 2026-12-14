@@ -14,7 +14,6 @@ import {
   type UpdateAvatarActionRequest,
 } from "../../shared/characterAssets";
 import {
-  DEFAULT_PACKAGE_ID,
   packageAnimationFiles,
   packageAudioFiles,
   packageCameraFiles,
@@ -85,25 +84,6 @@ export interface RegisterActionInput {
   resources: { path: string; assetId: string }[];
   newAssets?: readonly ReadyAssetRegistration[];
   preferredId?: string;
-}
-
-export interface ImportCharacterFromPackageDbInput {
-  name: string;
-  systemPrompt: string;
-  sourceHash: string | null;
-  model: Omit<RegisterModelInput, "newAssets">;
-  actions: {
-    key: string;
-    name: string;
-    description: string;
-    playback: ActionPlayback;
-    resources: { path: string; assetId: string }[];
-    mountRole: "active" | "idleBase" | "idleVariation" | null;
-  }[];
-  packagePortraitAssetId: string;
-  packageThumbnailAssetId: string | null;
-  inheritDefaultIdleVariations: boolean;
-  newAssets: readonly ReadyAssetRegistration[];
 }
 
 export interface ImportActionPackDbInput {
@@ -893,104 +873,15 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         return deleteUnreferencedAssets(tx, [current.customThumbnailAssetId]);
       }),
 
-    registerImportedCharacterPackage: (input: ImportCharacterFromPackageDbInput): string =>
-      db.transaction((tx) => {
-        const now = new Date();
-        insertReadyAssets(tx, input.newAssets, now);
-        const model = registerModelInTx(tx, input.model, now);
-        const characterId = randomUUID();
-        let idleBaseActionId: string | null = null;
-        const mounts: { actionId: string; role: CharacterActionRole }[] = [];
-
-        for (const actionInput of input.actions) {
-          const action = registerActionInTx(
-            tx,
-            {
-              key: actionInput.key,
-              name: actionInput.name,
-              description: actionInput.description,
-              playback: actionInput.playback,
-              sourceLabel: input.name,
-              resources: actionInput.resources,
-            },
-            now,
-          );
-          if (actionInput.mountRole === "idleBase") {
-            idleBaseActionId = action.id;
-          } else if (actionInput.mountRole === "idleVariation" || actionInput.mountRole === "active") {
-            mounts.push({ actionId: action.id, role: actionInput.mountRole });
-          }
-        }
-
-        if (input.inheritDefaultIdleVariations) {
-          const builtinVariations = tx
-            .select({ id: avatarActions.id })
-            .from(avatarActions)
-            .where(
-              and(
-                eq(avatarActions.builtin, true),
-                eq(avatarActions.defaultRole, "idleVariation"),
-              ),
-            )
-            .all();
-          for (const variation of builtinVariations) {
-            if (!mounts.some((mount) => mount.actionId === variation.id)) {
-              mounts.push({ actionId: variation.id, role: "idleVariation" });
-            }
-          }
-        }
-
-        tx.insert(characters)
-          .values({
-            id: characterId,
-            name: input.name,
-            packageId: DEFAULT_PACKAGE_ID,
-            modelId: model.id,
-            customPortraitAssetId: input.packagePortraitAssetId,
-            customThumbnailAssetId: input.packageThumbnailAssetId,
-            idleBaseActionId,
-            actionsInitialized: true,
-            portraitAssetId: null,
-            modelConfigId: null,
-            speechModelConfigId: null,
-            speechVoice: null,
-            useDefaultSpeechModel: true,
-            useDefaultSpeechVoice: true,
-            systemPrompt: input.systemPrompt,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run();
-
-        for (const mount of mounts) {
-          tx.insert(characterActions)
-            .values({
-              characterId,
-              actionId: mount.actionId,
-              role: mount.role,
-            })
-            .onConflictDoNothing()
-            .run();
-        }
-        return characterId;
-      }),
-
-    listActionsMountedForCharacterIds: (actionId: string): string[] =>
-      db
-        .select({ id: characters.id })
-        .from(characters)
-        .where(
-          or(
-            eq(characters.idleBaseActionId, actionId),
-            sql`exists (select 1 from ${characterActions} where ${characterActions.characterId} = ${characters.id} and ${characterActions.actionId} = ${actionId})`,
-          ),
-        )
-        .all()
-        .map((row) => row.id),
-
     backfillLegacyPackagesAndCharacters: (): void => {
       db.transaction((tx) => {
         const now = new Date();
+        const uninitializedCharacters = tx
+          .select()
+          .from(characters)
+          .where(and(eq(characters.actionsInitialized, false), eq(characters.usesPackage, false)))
+          .all();
+        if (!uninitializedCharacters.length) return;
         const packageMapping = new Map<
           string,
           {
@@ -1006,7 +897,8 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         const legacyPackages = tx
           .select()
           .from(characterPackages)
-          .where(eq(characterPackages.builtin, false))
+          .where(and(eq(characterPackages.builtin, false),
+            inArray(characterPackages.id, uninitializedCharacters.map((row) => row.packageId))))
           .all();
 
         for (const pack of legacyPackages) {
@@ -1090,12 +982,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
             inheritDefaultIdleVariations: pack.manifest.idle?.variations === undefined,
           });
         }
-
-        const uninitializedCharacters = tx
-          .select()
-          .from(characters)
-          .where(eq(characters.actionsInitialized, false))
-          .all();
 
         const builtinVariations = tx
           .select({ id: avatarActions.id })

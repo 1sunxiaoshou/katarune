@@ -747,7 +747,7 @@ try {
     legacyLiveSqlite.exec("ALTER TABLE app_settings DROP COLUMN agent_tool_overrides");
     legacyLiveSqlite.exec("PRAGMA foreign_keys = OFF");
     legacyLiveSqlite.exec("DROP TABLE character_actions; DROP TABLE avatar_action_resources;");
-    legacyLiveSqlite.exec("ALTER TABLE characters DROP COLUMN model_id; ALTER TABLE characters DROP COLUMN custom_portrait_asset_id; ALTER TABLE characters DROP COLUMN custom_thumbnail_asset_id; ALTER TABLE characters DROP COLUMN idle_base_action_id; ALTER TABLE characters DROP COLUMN actions_initialized;");
+    legacyLiveSqlite.exec("ALTER TABLE characters DROP COLUMN model_id; ALTER TABLE characters DROP COLUMN custom_portrait_asset_id; ALTER TABLE characters DROP COLUMN custom_thumbnail_asset_id; ALTER TABLE characters DROP COLUMN idle_base_action_id; ALTER TABLE characters DROP COLUMN actions_initialized; ALTER TABLE characters DROP COLUMN uses_package; ALTER TABLE characters DROP COLUMN previous_package_id;");
     legacyLiveSqlite.exec("DROP TABLE avatar_actions; DROP TABLE avatar_models;");
     legacyLiveSqlite.exec("DELETE FROM __drizzle_migrations WHERE created_at >= 1793258398234");
   } finally { legacyLiveSqlite.close(); }

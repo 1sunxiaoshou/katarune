@@ -244,7 +244,7 @@ void app.whenReady().then(async () => {
   await characterPackageService.initialize();
   avatarService.configurePackages(characterId => characterPackageService!.runtimeForCharacter(characterId));
   registerCharacterPackageHandlers(characterPackageService, databaseRuntime, avatarService);
-  registerCharacterAssetHandlers(characterPackageService, databaseRuntime, avatarService);
+  registerCharacterAssetHandlers(characterPackageService, databaseRuntime);
   avatarService.configureSpeech(speechService,
     await createSpeechTemporaryDirectory(join(app.getPath("userData"), "speech-playback")));
   diaryService = createDiaryService({ database: databaseRuntime, aiRuntime });

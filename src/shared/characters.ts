@@ -26,6 +26,8 @@ export const characterSchema = z
     id: z.uuid(),
     name: characterNameSchema,
     packageId: z.optional(z.string()),
+    usesPackage: z.optional(z.boolean()),
+    previousPackageId: z.optional(z.nullable(z.string())),
     modelId: z.optional(z.string()),
     customPortraitAssetId: z.optional(z.nullable(z.uuid())),
     customThumbnailAssetId: z.optional(z.nullable(z.uuid())),

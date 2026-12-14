@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 namespace Katarune.Avatar
 {
     // Screen backgrounds and optional world-space Prefabs share the avatar camera.
-    // No extra window, camera, texture upload or model transform changes.
+    // The world stays at its authored origin and scale. Only the camera cutaway follows the actor.
     [DefaultExecutionOrder(1000)]
     public sealed class AvatarImmersiveBackdrop : MonoBehaviour
     {
@@ -20,8 +20,8 @@ namespace Katarune.Avatar
         private static readonly int StageId = Shader.PropertyToID("_KataruneStage");
         private GameObject _world;
         private MeshRenderer _renderer;
-        private Vector3 _stageOrigin;
-        private float _stageScale = 1f;
+        private Vector3 _actorPosition;
+        internal bool HasActiveWorld => _world != null && _world.activeSelf;
 
         internal void SetBackground(string id)
         {
@@ -73,20 +73,16 @@ namespace Katarune.Avatar
             Resources.Load<Shader>(AvatarBackgroundCatalog.ShaderPath)
                 ?? throw new InvalidOperationException("背景合成 Shader 缺失。"));
 
-        internal void SetStage(Vector3 origin, float height)
+        internal void SetActorPosition(Vector3 position)
         {
-            _stageOrigin = origin;
-            _stageScale = Mathf.Max(.1f, height / 1.65f);
+            _actorPosition = position;
             UpdateStage();
         }
 
         private void UpdateStage()
         {
             if (_world == null) return;
-            _world.transform.position = _stageOrigin;
-            _world.transform.localScale = Vector3.one * _stageScale;
-            Shader.SetGlobalVector(StageId, new Vector4(
-                _stageOrigin.x, _stageOrigin.y, _stageOrigin.z, _stageScale));
+            Shader.SetGlobalVector(StageId, new Vector4(_actorPosition.x, 0f, _actorPosition.z, 1f));
             _world.SetActive(_opacity > 0f);
         }
 

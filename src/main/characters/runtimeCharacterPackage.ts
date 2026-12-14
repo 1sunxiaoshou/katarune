@@ -139,7 +139,6 @@ export function assembleCharacterRuntimePackage(input: {
 export function createRuntimeCharacterPackage(
   pack: PackageContents,
   resolvePath: ResolvePath,
-  loadDefaults?: () => { pack: PackageContents; resolvePath: ResolvePath },
 ): RuntimeCharacterPackage {
   const { manifest } = pack;
   const actions = pack.actions.map(action => ({
@@ -153,21 +152,7 @@ export function createRuntimeCharacterPackage(
     return action.id;
   };
 
-  let variations = manifest.idle?.variations?.map(actionId);
-  if (variations === undefined && loadDefaults) {
-    const defaults = loadDefaults();
-    variations = (defaults.pack.manifest.idle?.variations ?? []).map(defaultKey => {
-      const action = defaults.pack.actions.find(action => action.key === defaultKey);
-      if (!action) throw new Error("默认包待机引用已损坏。");
-      if (!actions.some(existing => existing.id === action.id)) {
-        let key = action.key;
-        while (actions.some(existing => existing.key === key)) key = `fallback-${key}`;
-        actions.push({ ...action, key, playback: resolvePlayback(action.playback, defaults.resolvePath) });
-      }
-      return action.id;
-    });
-  }
-
+  const variations = manifest.idle?.variations?.map(actionId);
   const model = resolvePath(manifest.model);
   const base = manifest.idle?.base ? actionId(manifest.idle.base) : undefined;
   const bindings: RuntimeCharacterPackage["bindings"] = [];
@@ -179,6 +164,7 @@ export function createRuntimeCharacterPackage(
     id: pack.id,
     version: manifest.version,
     model,
+    ...(manifest.body ? { body: manifest.body } : {}),
     actions,
     idle: {
       ...(base ? { base } : {}),

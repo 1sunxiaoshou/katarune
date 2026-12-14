@@ -113,6 +113,8 @@ let character = {
   id: characterId,
   name: "测试角色 A",
   packageId: "builtin:default",
+  usesPackage: false,
+  previousPackageId: null,
   modelId: "builtin:default",
   customPortraitAssetId: null,
   customThumbnailAssetId: null,
@@ -1081,7 +1083,17 @@ function registerMockHandlers() {
     referenceCount: characters.filter(c => c.packageId === pack.id).length }));
   ipcMain.handle("character-packages:list", listPackages);
   ipcMain.handle("character-packages:detail", (_event, request) => listPackages().find(pack => pack.id === request.id));
-  ipcMain.handle("character-packages:import", () => ({ canceled: true, package: null }));
+  ipcMain.handle("character-packages:import", () => {
+    const installed = {
+      ...builtin,
+      id: "00000000-0000-4000-8000-000000000032",
+      builtin: false,
+      manifest: { ...builtin.manifest, name: "新安装人物包" },
+      referenceCount: 0,
+    };
+    packages = [...packages, installed];
+    return { canceled: false, package: installed };
+  });
   ipcMain.handle("character-packages:cancel", () => ({ success: true }));
   ipcMain.handle("character-packages:delete", (_event, request) => {
     const pack = listPackages().find(pack => pack.id === request.id);
@@ -1090,276 +1102,23 @@ function registerMockHandlers() {
     return { success: true };
   });
   ipcMain.handle("character-packages:bind", (_event, request) => {
-    const pack = packages.find(pack => pack.id === request.packageId);
+    const current = characters.find(c => c.id === request.characterId);
+    const restoring = request.packageId === null;
+    const pack = packages.find(pack => pack.id === (request.packageId ?? current.previousPackageId));
     assert.ok(pack);
-    const updated = { ...characters.find(c => c.id === request.characterId), packageId: request.packageId, packagePortraitAssetId: pack.portraitAssetId, packageThumbnailAssetId: pack.thumbnailAssetId };
+    const updated = {
+      ...current,
+      packageId: pack.id,
+      usesPackage: !restoring,
+      previousPackageId: restoring ? null : current.usesPackage ? current.previousPackageId : current.packageId,
+      packagePortraitAssetId: pack.portraitAssetId,
+      packageThumbnailAssetId: pack.thumbnailAssetId,
+    };
     characters = characters.map(c => c.id === updated.id ? updated : c);
     if (character.id === updated.id) character = updated;
     return updated;
   });
 
-  let avatarModels = [
-    {
-      id: "builtin:default",
-      builtin: true,
-      name: "春原心奈",
-      version: "1.0.0",
-      author: null,
-      license: null,
-      portraitAssetId: "00000000-0000-4000-8000-000000000002",
-      thumbnailAssetId: "00000000-0000-4000-8000-000000000004",
-      referenceCount: characters.length,
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000031",
-      builtin: false,
-      name: "测试模型",
-      version: "1.0.0",
-      author: "测试作者",
-      license: null,
-      portraitAssetId: "00000000-0000-4000-8000-000000000002",
-      thumbnailAssetId: "00000000-0000-4000-8000-000000000004",
-      referenceCount: 0,
-    },
-  ];
-  let avatarActions = [
-    {
-      id: "00000000-0000-4000-8000-000000000041",
-      builtin: true,
-      key: "greet",
-      name: "问候",
-      description: "问候动作说明",
-      playback: { kind: "oneShot", motion: "actions/greet.vrma" },
-      sourceLabel: "春原心奈",
-      referenceCount: 2,
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000042",
-      builtin: true,
-      key: "idle",
-      name: "基础待机",
-      description: "循环动作说明",
-      playback: { kind: "loop", motion: "actions/idle.vrma" },
-      sourceLabel: "春原心奈",
-      referenceCount: 2,
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000044",
-      builtin: true,
-      key: "idle-variation-01",
-      name: "待机变化 01",
-      description: "自动待机期间随机播放",
-      playback: { kind: "oneShot", motion: "actions/idle-variation-01.vrma" },
-      sourceLabel: "春原心奈",
-      referenceCount: 2,
-    },
-    {
-      id: "00000000-0000-4000-8000-000000000043",
-      builtin: false,
-      key: "dance",
-      name: "测试舞蹈",
-      description: "舞蹈动作说明",
-      playback: { kind: "performance", motion: "actions/dance.vrma" },
-      sourceLabel: "测试舞蹈包",
-      referenceCount: 0,
-    },
-  ];
-  const characterAssetStates = new Map([
-    [
-      characterId,
-      {
-        characterId,
-        modelId: "builtin:default",
-        customPortraitAssetId: null,
-        customThumbnailAssetId: null,
-        idleBaseActionId: "00000000-0000-4000-8000-000000000042",
-        mounts: [
-          { actionId: "00000000-0000-4000-8000-000000000041", role: "active" },
-          { actionId: "00000000-0000-4000-8000-000000000044", role: "idleVariation" },
-        ],
-      },
-    ],
-    [
-      secondCharacter.id,
-      {
-        characterId: secondCharacter.id,
-        modelId: "builtin:default",
-        customPortraitAssetId: null,
-        customThumbnailAssetId: null,
-        idleBaseActionId: "00000000-0000-4000-8000-000000000042",
-        mounts: [
-          { actionId: "00000000-0000-4000-8000-000000000041", role: "active" },
-          { actionId: "00000000-0000-4000-8000-000000000044", role: "idleVariation" },
-        ],
-      },
-    ],
-  ]);
-  const getAssetState = (id) => {
-    if (!characterAssetStates.has(id)) {
-      characterAssetStates.set(id, {
-        characterId: id,
-        modelId: "builtin:default",
-        customPortraitAssetId: null,
-        customThumbnailAssetId: null,
-        idleBaseActionId: "00000000-0000-4000-8000-000000000042",
-        mounts: [
-          { actionId: "00000000-0000-4000-8000-000000000041", role: "active" },
-          { actionId: "00000000-0000-4000-8000-000000000044", role: "idleVariation" },
-        ],
-      });
-    }
-    return characterAssetStates.get(id);
-  };
-  const listModels = () =>
-    avatarModels.map((model) => ({
-      ...model,
-      referenceCount: characters.filter(
-        (c) => getAssetState(c.id).modelId === model.id,
-      ).length,
-    }));
-  const listActions = () =>
-    avatarActions.map((action) => ({
-      ...action,
-      referenceCount: characters.filter((c) => {
-        const state = getAssetState(c.id);
-        return (
-          state.idleBaseActionId === action.id ||
-          state.mounts.some((m) => m.actionId === action.id)
-        );
-      }).length,
-    }));
-  ipcMain.handle("character-assets:list-models", listModels);
-  ipcMain.handle("character-assets:delete-model", (_event, request) => {
-    const target = listModels().find((m) => m.id === request.id);
-    assert.ok(target && !target.builtin && target.referenceCount === 0);
-    avatarModels = avatarModels.filter((m) => m.id !== request.id);
-    return { success: true };
-  });
-  ipcMain.handle("character-assets:set-model", (_event, request) => {
-    const model = avatarModels.find((m) => m.id === request.modelId);
-    assert.ok(model);
-    const state = getAssetState(request.characterId);
-    state.modelId = request.modelId;
-    const target = characters.find((c) => c.id === request.characterId);
-    const updated = {
-      ...target,
-      modelId: request.modelId,
-    };
-    characters = characters.map((c) => (c.id === updated.id ? updated : c));
-    if (character.id === updated.id) character = updated;
-    return updated;
-  });
-  ipcMain.handle("character-assets:import-model", (_event, request) => {
-    const importedModel = {
-      id: "00000000-0000-4000-8000-000000000032",
-      builtin: false,
-      name: "直导 VRM",
-      version: "2.0.0",
-      author: "创作者",
-      license: null,
-      portraitAssetId: null,
-      thumbnailAssetId: null,
-      referenceCount: 1,
-    };
-    avatarModels = [...avatarModels, importedModel];
-    const state = getAssetState(request.characterId);
-    state.modelId = importedModel.id;
-    const target = characters.find((c) => c.id === request.characterId);
-    const updated = { ...target, modelId: importedModel.id };
-    characters = characters.map((c) => (c.id === updated.id ? updated : c));
-    if (character.id === updated.id) character = updated;
-    return { canceled: false, model: importedModel };
-  });
-  ipcMain.handle("character-assets:pick-action-file", (_event, request) => ({
-    canceled: false,
-    token: `00000000-0000-4000-8000-00000000009${request.kind === "motion" ? "1" : "2"}`,
-    fileName: request.kind === "motion" ? "happy-jump.vrma" : "track.mp3",
-  }));
-  ipcMain.handle("character-assets:import-single-action", (_event, request) => {
-    const createdAction = {
-      id: "00000000-0000-4000-8000-000000000046",
-      builtin: false,
-      key: "happy-jump",
-      name: request.name,
-      description: request.description,
-      playback: {
-        kind: request.kind,
-        motion: "actions/motion.vrma",
-        ...(request.layer !== undefined ? { layer: request.layer } : {}),
-        ...(request.blendSeconds !== undefined ? { blendSeconds: request.blendSeconds } : {}),
-      },
-      sourceLabel: "手动导入",
-      referenceCount: request.mountToCharacter ? 1 : 0,
-    };
-    avatarActions = [...avatarActions, createdAction];
-    if (request.mountToCharacter) {
-      const state = getAssetState(request.characterId);
-      state.mounts = [...state.mounts, { actionId: createdAction.id, role: "active" }];
-    }
-    return { action: createdAction };
-  });
-  ipcMain.handle("character-assets:import-action-pack", (_event, request) => {
-    const packAction = {
-      id: "00000000-0000-4000-8000-000000000045",
-      builtin: false,
-      key: "pack-clap",
-      name: "扩展鼓掌",
-      description: "动作包鼓掌",
-      playback: { kind: "oneShot", layer: "upperBody", motion: "actions/clap.vrma" },
-      sourceLabel: "动作包",
-      referenceCount: 1,
-    };
-    avatarActions = [...avatarActions, packAction];
-    const state = getAssetState(request.characterId);
-    state.mounts = [...state.mounts, { actionId: packAction.id, role: "active" }];
-    return { canceled: false, actions: [packAction] };
-  });
-  ipcMain.handle("character-assets:list-actions", listActions);
-  ipcMain.handle("character-assets:update-action", (_event, request) => {
-    avatarActions = avatarActions.map((action) =>
-      action.id === request.id
-        ? {
-            ...action,
-            ...(request.name !== undefined ? { name: request.name } : {}),
-            ...(request.description !== undefined
-              ? { description: request.description }
-              : {}),
-            playback:
-              request.blendSeconds !== undefined
-                ? { ...action.playback, blendSeconds: request.blendSeconds }
-                : action.playback,
-          }
-        : action,
-    );
-    return listActions().find((a) => a.id === request.id);
-  });
-  ipcMain.handle("character-assets:delete-action", (_event, request) => {
-    const target = listActions().find((a) => a.id === request.id);
-    assert.ok(target && !target.builtin && target.referenceCount === 0);
-    avatarActions = avatarActions.filter((a) => a.id !== request.id);
-    return { success: true };
-  });
-  ipcMain.handle("character-assets:get-character-state", (_event, request) =>
-    getAssetState(request.characterId),
-  );
-  ipcMain.handle("character-assets:set-action-mount", (_event, request) => {
-    const state = getAssetState(request.characterId);
-    if (!request.mounted) {
-      state.mounts = state.mounts.filter((m) => m.actionId !== request.actionId);
-    } else {
-      const role = request.role ?? "active";
-      state.mounts = [
-        ...state.mounts.filter((m) => m.actionId !== request.actionId),
-        { actionId: request.actionId, role },
-      ];
-    }
-    return state;
-  });
-  ipcMain.handle("character-assets:set-idle-base", (_event, request) => {
-    const state = getAssetState(request.characterId);
-    state.idleBaseActionId = request.actionId;
-    return state;
-  });
   ipcMain.handle("character-assets:replace-portrait", () => ({
     canceled: true,
     character: null,
@@ -1657,7 +1416,7 @@ async function run() {
         await waitForText(window, dialog, "已转换为 VRM 1.0");
         await capture("import-progress-validating.png");
         success.progress("publishing", 12);
-        await waitForText(window, active, "保存到资产库");
+        await waitForText(window, active, "保存人物包");
         await waitForSelector(window, `${cancel}:disabled`);
         const imported = { ...character, id: "00000000-0000-4000-8000-000000000925", name: "导入角色示例" };
         characters = [...characters, imported];
@@ -1665,6 +1424,9 @@ async function run() {
         await waitUntil("import dialog auto-closed", () => window.webContents.executeJavaScript(`!document.querySelector('${dialog}')`));
         await waitForText(window, '[data-testid="notification-toast"]', "已导入角色「导入角色示例」。");
         await capture("import-progress-success.png", '[data-testid="notification-toast"]');
+        // Close this success toast before the next compact-window journey.
+        await clickSelector(window, '[data-testid="notification-toast"] button[aria-label="关闭通知"]');
+        await waitUntil("import toast dismissed", () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="notification-toast"]')`));
         await clickSelector(window, '[data-testid="character-back"]');
         await waitForSelector(window, '[data-testid="character-launcher"]');
       } finally {
@@ -3302,59 +3064,33 @@ async function run() {
         await clickSelector(window, `${dialog} [data-slot="dialog-close"]`);
         await waitUntil(`${label} preview closed`, () => window.webContents.executeJavaScript(`!document.querySelector(${JSON.stringify(dialog)})`));
       }
-      await waitForSelector(window, '[data-testid="avatar-model-item-00000000-0000-4000-8000-000000000031"]');
-      await clickSelector(window, '[data-testid="avatar-model-item-00000000-0000-4000-8000-000000000031"] button[role="option"]');
-      await waitUntil("model switched to 测试模型", () => character.modelId === "00000000-0000-4000-8000-000000000031");
-      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('[data-testid="avatar-model-delete-00000000-0000-4000-8000-000000000031"]').disabled`), true);
-      await clickSelector(window, '[data-testid="avatar-model-import"]');
-      await waitUntil("imported vrm auto-switched", () => character.modelId === "00000000-0000-4000-8000-000000000032");
-      await waitForText(window, '[data-testid="character-panel-appearance"]', "直导 VRM");
-      await clickSelector(window, '[data-testid="avatar-model-item-builtin:default"] button[role="option"]');
-      await waitUntil("model switched back to builtin", () => character.modelId === "builtin:default");
-      await waitUntil("delete enabled for unused model", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-model-delete-00000000-0000-4000-8000-000000000031"]').disabled`));
-      await clickSelector(window, '[data-testid="avatar-model-delete-00000000-0000-4000-8000-000000000031"]');
-      await waitUntil("unused model removed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-model-item-00000000-0000-4000-8000-000000000031"]')`));
-
-      await clickSelector(window, '[data-testid="character-tab-actions"]');
-      await waitForSelector(window, '[data-testid="character-panel-actions"]');
-      await waitForText(window, '[data-testid="character-panel-actions"]', "问候");
-      await clickSelector(window, '[data-testid="avatar-action-import-single"]');
-      await waitForSelector(window, '[data-testid="avatar-action-import-dialog"]');
-      await clickSelector(window, '[data-testid="avatar-action-import-pick-motion"]');
-      await waitForText(window, '[data-testid="avatar-action-import-dialog"]', "happy-jump.vrma");
-      await window.webContents.executeJavaScript(`(() => {
-        const desc = document.querySelector('[data-testid="avatar-action-import-description"]');
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-        setter.call(desc, '高兴得跳起来');
-        desc.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
-      await clickSelector(window, '[data-testid="avatar-action-import-submit"]');
-      await waitUntil("single action dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-action-import-dialog"]')`));
-      await waitForText(window, '[data-testid="character-panel-actions"]', "happy-jump");
-      await clickSelector(window, '[data-testid="avatar-action-import-pack"]');
-      await waitForText(window, '[data-testid="character-panel-actions"]', "扩展鼓掌");
-      // Import toasts cover the filter tabs; dismiss them rather than waiting for expiry.
-      await window.webContents.executeJavaScript(`for (const btn of document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored]) button[aria-label="关闭通知"]')) btn.click();`);
-      await waitUntil("import toasts dismissed", () => window.webContents.executeJavaScript(`document.querySelectorAll('[data-testid="notification-toast"]:not([data-anchored])').length === 0`));
-      await clickSelector(window, '[data-testid="character-actions-filter-performance"]');
-      await waitForText(window, '[data-testid="character-panel-actions"]', "测试舞蹈");
-      await clickSelector(window, '[data-testid="avatar-action-toggle-00000000-0000-4000-8000-000000000043"]');
-      await waitUntil("dance mounted", async () => window.webContents.executeJavaScript(`document.querySelector('[data-testid="avatar-action-toggle-00000000-0000-4000-8000-000000000043"]')?.getAttribute('aria-checked') === 'true'`));
-      await clickSelector(window, '[data-testid="avatar-action-edit-00000000-0000-4000-8000-000000000043"]');
-      await waitForSelector(window, '[data-testid="avatar-action-edit-dialog"]');
-      await window.webContents.executeJavaScript(`(() => {
-        const input = document.querySelector('[data-testid="avatar-action-edit-name"]');
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        setter.call(input, '新编舞');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
-      await clickSelector(window, '[data-testid="avatar-action-edit-save"]');
-      await waitUntil("edit dialog closed", async () => window.webContents.executeJavaScript(`!document.querySelector('[data-testid="avatar-action-edit-dialog"]')`));
-      await waitForText(window, '[data-testid="character-panel-actions"]', "新编舞");
-      await clickSelector(window, '[data-testid="character-actions-filter-idle"]');
-      await waitForText(window, '[data-testid="character-panel-actions"]', "基础待机");
-      await waitForText(window, '[data-testid="character-panel-actions"]', "待机变化 01");
+      const installedPack = "00000000-0000-4000-8000-000000000032";
+      const installedRow = `[data-testid="body-package-item-${installedPack}"]`;
+      const removePack = `[data-testid="body-package-remove-${installedPack}"]`;
+      const beforeInstall = character;
+      await waitForSelector(window, '[data-testid="body-package-original"][aria-pressed="true"]');
+      await clickSelector(window, '[data-testid="body-package-install"]');
+      await waitForText(window, installedRow, "新安装人物包");
+      assert.equal(character, beforeInstall);
+      await clickSelector(window, installedRow + ' button[aria-pressed]');
+      await waitUntil("installed package bound", () => character.packageId === installedPack);
+      await waitForSelector(window, installedRow + ' button[aria-pressed="true"]');
+      assert.equal(character.id, beforeInstall.id);
+      assert.equal(character.systemPrompt, beforeInstall.systemPrompt);
+      assert.equal(await window.webContents.executeJavaScript(`document.querySelector('${removePack}').disabled`), true);
       await snap(window, 'character-package-tabs.png');
+      await clickSelector(window, '[data-testid="body-package-item-builtin:default"] button[aria-pressed]');
+      await waitUntil("builtin rebound", () => character.packageId === "builtin:default");
+      await waitUntil("unused package can be removed", () => window.webContents.executeJavaScript(`!document.querySelector('${removePack}').disabled`));
+      await clickSelector(window, removePack);
+      await clickSelector(window, '[data-testid="confirm-dialog-confirm"]');
+      await waitUntil("package removed", () => window.webContents.executeJavaScript(`!document.querySelector('${installedRow}')`));
+
+      await clickSelector(window, '[data-testid="body-package-original"]');
+      await waitForSelector(window, '[data-testid="body-package-original"][aria-pressed="true"]');
+      assert.equal(character.usesPackage, false);
+      assert.equal(character.packageId, beforeInstall.packageId);
+      assert.equal(character.id, beforeInstall.id);
 
       await clickSelector(window, '[data-testid="character-import"]');
       await waitUntil("character import invoked", () => characterAssetImportCalls === 1);

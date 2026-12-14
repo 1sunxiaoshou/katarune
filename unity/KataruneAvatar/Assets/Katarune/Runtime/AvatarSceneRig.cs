@@ -40,6 +40,9 @@ namespace Katarune.Avatar
         private bool _hasFramedBounds;
         private Vector2Int _lastScreenSize;
         private Transform _showcaseAvatar;
+        private AvatarRoomMotor _roomMotor;
+        private Vector3 RoomOffset => _roomMotor != null ? _showcaseAvatar.position - _showcaseBasePosition : Vector3.zero;
+        private bool InRoom => _immersive && BackgroundId == "apricot-room";
         private Vector3 _showcaseBasePosition;
         private Quaternion _showcaseBaseRotation;
         private Vector3 _framingTarget;
@@ -84,9 +87,10 @@ namespace Katarune.Avatar
 
         private void UpdateBackgroundStage()
         {
-            if (_hasFramedBounds) _immersiveBackdrop?.SetStage(
-                new Vector3(_showcaseBasePosition.x, _framedBounds.min.y, _showcaseBasePosition.z),
-                _framedBounds.size.y);
+            if (!_hasFramedBounds || _showcaseAvatar == null) return;
+            if (!InRoom && _roomMotor != null) _roomMotor.LeaveRoom(_showcaseBasePosition);
+            _immersiveBackdrop?.SetActorPosition(_showcaseAvatar.position);
+            if (_floor != null) _floor.SetActive(!InRoom);
         }
         internal bool LiveOutputActive;
         internal string CameraView => _cameraView;
@@ -119,6 +123,7 @@ namespace Katarune.Avatar
             if (Application.isPlaying && immersive && _immersiveBackdrop == null)
                 _immersiveBackdrop = gameObject.AddComponent<AvatarImmersiveBackdrop>();
             _immersiveBackdrop?.SetVisible(immersive);
+            UpdateBackgroundStage();
             if (_camera == null || !_hasFramedBounds) return;
             _transitionPosition = _camera.transform.position;
             _transitionRotation = _camera.transform.rotation;
@@ -151,7 +156,7 @@ namespace Katarune.Avatar
             if (_danceCameraTrack == null || _camera == null || !_hasFramedBounds) return;
             var sample = _danceCameraTrack.SampleAt(_danceCameraTime);
             var scale = _danceCameraTrack.ReferenceHeight > 0 ? _framedBounds.size.y / _danceCameraTrack.ReferenceHeight : 1f;
-            var origin = new Vector3(_showcaseBasePosition.x, _framedBounds.min.y, _showcaseBasePosition.z);
+            var origin = new Vector3(_showcaseBasePosition.x, _framedBounds.min.y, _showcaseBasePosition.z) + RoomOffset;
             var yaw = Quaternion.AngleAxis(_showcaseYaw, Vector3.up);
             _camera.transform.SetPositionAndRotation(origin + yaw * (sample.Position * scale), yaw * sample.Rotation);
             _camera.lensShift = Vector2.zero; _camera.fieldOfView = sample.FieldOfView;
@@ -322,6 +327,7 @@ namespace Katarune.Avatar
             _portraitTarget = state.PortraitTarget;
             CharacterShowcaseControlEnabled = state.CharacterShowcaseControlEnabled;
             _showcaseAvatar = state.ShowcaseAvatar;
+            _roomMotor = _showcaseAvatar != null ? _showcaseAvatar.GetComponent<AvatarRoomMotor>() : null;
             _showcaseBasePosition = state.ShowcaseBasePosition;
             _showcaseBaseRotation = state.ShowcaseBaseRotation;
             _framingTarget = state.FramingTarget;
@@ -361,10 +367,11 @@ namespace Katarune.Avatar
         internal void ActivateFraming(Transform avatar, Bounds bounds, Vector3? portraitTarget = null)
         {
             if (avatar == null) throw new ArgumentNullException(nameof(avatar));
-            var worldOffsetToOrigin = -avatar.position;
-            bounds.center += worldOffsetToOrigin;
             _showcaseAvatar = avatar;
-            _showcaseBasePosition = Vector3.zero;
+            _roomMotor = avatar.GetComponent<AvatarRoomMotor>();
+            _showcaseBasePosition = Vector3.up * (_roomMotor != null ? _roomMotor.StandingRootY : 0f);
+            var worldOffsetToOrigin = _showcaseBasePosition - avatar.position;
+            bounds.center += worldOffsetToOrigin;
             _showcaseBaseRotation = avatar.rotation;
             avatar.SetPositionAndRotation(_showcaseBasePosition, _showcaseBaseRotation);
             _framedBounds = bounds;
@@ -374,8 +381,8 @@ namespace Katarune.Avatar
             if (_immersive) SetPresentationModeAfterFraming();
             if (_floor != null)
             {
-                _floor.SetActive(true);
-                _floor.transform.position = new Vector3(0f, bounds.min.y - 0.006f, 0f);
+                _floor.SetActive(!InRoom);
+                _floor.transform.position = new Vector3(0f, _roomMotor != null ? 0f : bounds.min.y - 0.006f, 0f);
                 _floor.transform.localScale = Vector3.one * Mathf.Max(0.8f, bounds.size.y * 0.7f);
             }
         }
@@ -384,6 +391,7 @@ namespace Katarune.Avatar
         {
             _hasFramedBounds = false;
             _showcaseAvatar = null;
+            _roomMotor = null;
             EndShowcaseDrag(preserveInertia: false);
             if (_floor != null) _floor.SetActive(false);
         }
@@ -435,6 +443,9 @@ namespace Katarune.Avatar
                 }
                 _lastScreenSize = screenSize;
             }
+            if (InRoom && _roomMotor != null && _immersiveBackdrop.HasActiveWorld &&
+                !LiveOutputActive && !DancePresentationActive)
+                _roomMotor.Advance(Time.deltaTime);
             AdvancePresentation(Time.unscaledDeltaTime);
         }
 
@@ -478,6 +489,7 @@ namespace Katarune.Avatar
                 var target = preset.PortraitWidth > 0f
                     ? _showcaseBasePosition + Quaternion.AngleAxis(_showcaseYaw, Vector3.up) * (_portraitTarget - _showcaseBasePosition)
                     : new Vector3(_framedBounds.center.x, _framedBounds.min.y + height * preset.TargetHeight, _framedBounds.center.z);
+                target += RoomOffset;
                 var pitch = preset.Pitch;
                 fieldOfView = preset.FieldOfView;
                 var visibleHeight = height * preset.VisibleHeight;
@@ -747,9 +759,7 @@ namespace Katarune.Avatar
         {
             if (_showcaseAvatar == null) return;
             var rotation = Quaternion.AngleAxis(_showcaseYaw, Vector3.up);
-            _showcaseAvatar.SetPositionAndRotation(
-                _showcaseBasePosition,
-                rotation * _showcaseBaseRotation);
+            _showcaseAvatar.rotation = rotation * _showcaseBaseRotation;
         }
 
         private void ApplyShowcaseCameraPose(bool force = false)

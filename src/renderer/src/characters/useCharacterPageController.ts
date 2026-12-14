@@ -10,17 +10,7 @@ import {
   type ProviderConfig,
   type UpdateCharacterRequest,
 } from "../../../shared/ipc";
-import type {
-  ActionImportFileKind,
-  AvatarAction,
-  AvatarModel,
-  CharacterActionRole,
-  CharacterAssetState,
-  ImportSingleActionRequest,
-  PickActionImportFileResult,
-  UpdateAvatarActionRequest,
-} from "../../../shared/characterAssets";
-import type { PackageProgress } from "../../../shared/characterPackages";
+import type { CharacterPackage, PackageProgress } from "../../../shared/characterPackages";
 import { notify } from "../notifications";
 import { ipcErrorMessage } from "@/lib/ipcErrorMessage";
 import {
@@ -50,11 +40,8 @@ export function useCharacterPageController({
   const [availableModelIds, setAvailableModelIds] = useState<
     ReadonlySet<string>
   >(new Set());
-  const [avatarModels, setAvatarModels] = useState<readonly AvatarModel[]>([]);
-  const [avatarActions, setAvatarActions] = useState<readonly AvatarAction[]>([]);
-  const [characterAssetState, setCharacterAssetState] =
-    useState<CharacterAssetState | null>(null);
-  const [importTask, setImportTask] = useState<"character" | "model" | "actionPack" | null>(null);
+  const [packages, setPackages] = useState<readonly CharacterPackage[]>([]);
+  const [importTask, setImportTask] = useState<"character" | "package" | null>(null);
   const [importSteps, setImportSteps] = useState<PackageProgress[]>([]);
   const [importOutcome, setImportOutcome] = useState<
     { kind: "failed"; message: string } | { kind: "cancelled" } | null
@@ -64,7 +51,7 @@ export function useCharacterPageController({
   const [exportingCharacterId, setExportingCharacterId] = useState<string | null>(null);
   const [busyAssetMutation, setBusyAssetMutation] = useState(false);
   const importingCharacter = importTask !== null;
-  const importRequestIdRef = useRef<string | null>(null);
+  const pendingImport = useRef<{ requestId: string; kind: "character" | "package" } | null>(null);
   const mountedRef = useRef(true);
   const [selectedId, setSelectedId] = useState<string>(
     activeCharacter.id,
@@ -74,14 +61,17 @@ export function useCharacterPageController({
     useState<CharacterDeleteCandidate | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const refreshLibraries = useCallback(async (): Promise<void> => {
-    const [loadedModels, loadedActions] = await Promise.all([
-      window.katarune.listAvatarModels(),
-      window.katarune.listAvatarActions(),
-    ]);
-    if (!mountedRef.current) return;
-    setAvatarModels(loadedModels);
-    setAvatarActions(loadedActions);
+  const refreshPackages = useCallback(async (): Promise<void> => {
+    const installed = await window.katarune.listCharacterPackages();
+    if (mountedRef.current) setPackages(installed);
+  }, []);
+
+  const cancelPendingImport = useCallback(async () => {
+    const task = pendingImport.current;
+    if (!task) return;
+    const request = { requestId: task.requestId };
+    if (task.kind === "package") await window.katarune.cancelCharacterPackageImport(request);
+    else await window.katarune.cancelCharacterPackageFileImport(request);
   }, []);
 
   useEffect(() => {
@@ -92,8 +82,7 @@ export function useCharacterPageController({
       window.katarune.listModelConfigs(),
       window.katarune.listProviderConfigs(),
       window.katarune.listAvailableModels(),
-      window.katarune.listAvatarModels(),
-      window.katarune.listAvatarActions(),
+      window.katarune.listCharacterPackages(),
     ])
       .then(
         ([
@@ -101,8 +90,7 @@ export function useCharacterPageController({
           modelResult,
           providerResult,
           speechModels,
-          loadedAvatarModels,
-          loadedAvatarActions,
+          loadedPackages,
         ]) => {
           if (!active) return;
           setCharacters(characterResult.characters);
@@ -111,8 +99,7 @@ export function useCharacterPageController({
           setAvailableModelIds(
             new Set(speechModels.modelConfigIds),
           );
-          setAvatarModels(loadedAvatarModels);
-          setAvatarActions(loadedAvatarActions);
+          setPackages(loadedPackages);
           const activeExists = characterResult.characters.some(
             (character) => character.id === activeCharacter.id,
           );
@@ -133,59 +120,28 @@ export function useCharacterPageController({
           );
         }
       });
-    const unsubscribeProgress = window.katarune.onCharacterAssetProgress((progress) => {
-      if (active && progress.requestId === importRequestIdRef.current) {
+    const onProgress = (progress: PackageProgress) => {
+      if (active && progress.requestId === pendingImport.current?.requestId) {
         hasImportProgressRef.current = true;
         setImportSteps((steps) => steps.at(-1)?.phase === progress.phase
           ? [...steps.slice(0, -1), progress]
           : [...steps, progress]);
       }
-    });
+    };
+    const unsubscribeCharacter = window.katarune.onCharacterAssetProgress(onProgress);
+    const unsubscribePackage = window.katarune.onCharacterPackageProgress(onProgress);
     return () => {
       active = false;
       mountedRef.current = false;
-      unsubscribeProgress();
-      if (importRequestIdRef.current !== null) {
-        void window.katarune.cancelCharacterPackageFileImport({
-          requestId: importRequestIdRef.current,
-        });
-      }
+      unsubscribeCharacter();
+      unsubscribePackage();
+      void cancelPendingImport().catch(() => {});
     };
-  }, [activeCharacter.id]);
+  }, [activeCharacter.id, cancelPendingImport]);
 
   const selectedCharacter =
     characters.find((character) => character.id === selectedId) ??
     characters[0];
-
-  const selectedCharacterId = selectedCharacter?.id;
-  useEffect(() => {
-    if (!selectedCharacterId) {
-      setCharacterAssetState(null);
-      return;
-    }
-    let active = true;
-    void window.katarune
-      .getCharacterAssetState({ characterId: selectedCharacterId })
-      .then((state) => {
-        if (active) setCharacterAssetState(state);
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          notify({
-            channel: "toast",
-            level: "error",
-            message:
-              loadError instanceof Error
-                ? loadError.message
-                : "无法读取角色形象与动作状态。",
-            dedupeKey: `character-asset-state:${selectedCharacterId}`,
-          });
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedCharacterId]);
 
   const createCharacter = useCallback(async (): Promise<void> => {
     if (creating) return;
@@ -203,7 +159,7 @@ export function useCharacterPageController({
       setCharacters((current) => [...current, created]);
       setSelectedId(created.id);
       setFocusNameId(created.id);
-      void refreshLibraries();
+      void refreshPackages();
     } catch (createError) {
       notify({
         channel: "toast",
@@ -217,7 +173,7 @@ export function useCharacterPageController({
     } finally {
       setCreating(false);
     }
-  }, [creating, refreshLibraries]);
+  }, [creating, refreshPackages]);
 
   const selectCharacter = useCallback(
     async (id: string): Promise<boolean> => {
@@ -269,7 +225,7 @@ export function useCharacterPageController({
       setFocusNameId((current) =>
         current === deletedId ? null : current,
       );
-      void refreshLibraries();
+      void refreshPackages();
       notify({
         level: "success",
         message: "角色已删除。",
@@ -278,7 +234,7 @@ export function useCharacterPageController({
     }, [
       deleteCandidate,
       deleteCharacterSession,
-      refreshLibraries,
+      refreshPackages,
     ]);
 
   const updateCharacter = useCallback(
@@ -336,33 +292,22 @@ export function useCharacterPageController({
     [busyAssetMutation],
   );
 
-  const setCharacterModel = useCallback(
-    (characterId: string, modelId: string): Promise<void> =>
-      runAssetMutation(`character-model:${characterId}`, "切换模型失败，请重试。", async () => {
-        const updated = await window.katarune.setCharacterModel({ characterId, modelId });
+  const bindPackage = useCallback(
+    (characterId: string, packageId: string | null) =>
+      runAssetMutation("bind-package", "切换人物包失败，已保留原形象。", async () => {
+        const updated = await window.katarune.bindCharacterPackage({ characterId, packageId });
         await applyUpdatedCharacter(updated);
-        const [, state] = await Promise.all([
-          refreshLibraries(),
-          window.katarune.getCharacterAssetState({ characterId }),
-        ]);
-        if (mountedRef.current) setCharacterAssetState(state);
+        await refreshPackages();
       }),
-    [applyUpdatedCharacter, refreshLibraries, runAssetMutation],
+    [applyUpdatedCharacter, refreshPackages, runAssetMutation],
   );
 
-  const deleteAvatarModel = useCallback(
-    (id: string): Promise<void> =>
-      runAssetMutation(`delete-model:${id}`, "删除模型失败，请重试。", async () => {
-        await window.katarune.deleteAvatarModel({ id });
-        await refreshLibraries();
-        notify({
-          channel: "toast",
-          level: "success",
-          message: "模型已删除。",
-          dedupeKey: `deleted-model:${id}`,
-        });
-      }),
-    [refreshLibraries, runAssetMutation],
+  const removePackage = useCallback(
+    async (id: string) => {
+      await window.katarune.deleteCharacterPackage({ id });
+      await refreshPackages();
+    },
+    [refreshPackages],
   );
 
   const replaceCharacterPortrait = useCallback(
@@ -371,8 +316,6 @@ export function useCharacterPageController({
         const result = await window.katarune.replaceCharacterPortrait({ characterId });
         if (result.canceled || !result.character) return;
         await applyUpdatedCharacter(result.character);
-        const state = await window.katarune.getCharacterAssetState({ characterId });
-        if (mountedRef.current) setCharacterAssetState(state);
       }),
     [applyUpdatedCharacter, runAssetMutation],
   );
@@ -382,8 +325,6 @@ export function useCharacterPageController({
       runAssetMutation(`clear-portrait:${characterId}`, "重置立绘失败，请重试。", async () => {
         const updated = await window.katarune.clearCharacterPortrait({ characterId });
         await applyUpdatedCharacter(updated);
-        const state = await window.katarune.getCharacterAssetState({ characterId });
-        if (mountedRef.current) setCharacterAssetState(state);
       }),
     [applyUpdatedCharacter, runAssetMutation],
   );
@@ -394,8 +335,6 @@ export function useCharacterPageController({
         const result = await window.katarune.replaceCharacterThumbnail({ characterId });
         if (result.canceled || !result.character) return;
         await applyUpdatedCharacter(result.character);
-        const state = await window.katarune.getCharacterAssetState({ characterId });
-        if (mountedRef.current) setCharacterAssetState(state);
       }),
     [applyUpdatedCharacter, runAssetMutation],
   );
@@ -405,86 +344,8 @@ export function useCharacterPageController({
       runAssetMutation(`clear-thumbnail:${characterId}`, "重置头像失败，请重试。", async () => {
         const updated = await window.katarune.clearCharacterThumbnail({ characterId });
         await applyUpdatedCharacter(updated);
-        const state = await window.katarune.getCharacterAssetState({ characterId });
-        if (mountedRef.current) setCharacterAssetState(state);
       }),
     [applyUpdatedCharacter, runAssetMutation],
-  );
-
-  const setCharacterActionMount = useCallback(
-    (
-      characterId: string,
-      actionId: string,
-      mounted: boolean,
-      role?: CharacterActionRole,
-    ): Promise<void> =>
-      runAssetMutation(`mount-action:${characterId}:${actionId}`, "更新动作挂载失败，请重试。", async () => {
-        const state = await window.katarune.setCharacterActionMount({
-          characterId,
-          actionId,
-          mounted,
-          ...(role !== undefined ? { role } : {}),
-        });
-        if (mountedRef.current) setCharacterAssetState(state);
-        await refreshLibraries();
-      }),
-    [refreshLibraries, runAssetMutation],
-  );
-
-  const setCharacterIdleBase = useCallback(
-    (characterId: string, actionId: string | null): Promise<void> =>
-      runAssetMutation(`idle-base:${characterId}`, "设置待机动作失败，请重试。", async () => {
-        const state = await window.katarune.setCharacterIdleBase({
-          characterId,
-          actionId,
-        });
-        if (mountedRef.current) {
-          setCharacterAssetState(state);
-          setCharacters((current) =>
-            current.map((character) =>
-              character.id === characterId
-                ? { ...character, idleBaseActionId: state.idleBaseActionId }
-                : character,
-            ),
-          );
-        }
-        await refreshLibraries();
-      }),
-    [refreshLibraries, runAssetMutation],
-  );
-
-  const updateAvatarAction = useCallback(
-    async (request: UpdateAvatarActionRequest): Promise<AvatarAction> => {
-      const updated = await window.katarune.updateAvatarAction(request);
-      if (mountedRef.current) {
-        setAvatarActions((current) =>
-          current.map((action) => (action.id === updated.id ? updated : action)),
-        );
-      }
-      notify({
-        channel: "toast",
-        level: "success",
-        message: "动作信息已更新。",
-        dedupeKey: `update-action:${updated.id}`,
-      });
-      return updated;
-    },
-    [],
-  );
-
-  const deleteAvatarAction = useCallback(
-    (id: string): Promise<void> =>
-      runAssetMutation(`delete-action:${id}`, "删除动作失败，请重试。", async () => {
-        await window.katarune.deleteAvatarAction({ id });
-        await refreshLibraries();
-        notify({
-          channel: "toast",
-          level: "success",
-          message: "动作已删除。",
-          dedupeKey: `deleted-action:${id}`,
-        });
-      }),
-    [refreshLibraries, runAssetMutation],
   );
 
   const dismissImport = useCallback(() => {
@@ -495,7 +356,7 @@ export function useCharacterPageController({
   }, []);
 
   const finishImport = useCallback((outcome: typeof importOutcome) => {
-    importRequestIdRef.current = null;
+    pendingImport.current = null;
     if (!mountedRef.current) return;
     setImportCancelling(false);
     if (outcome?.kind === "failed" || (outcome && hasImportProgressRef.current)) {
@@ -508,7 +369,7 @@ export function useCharacterPageController({
   const importCharacter = useCallback(async (): Promise<void> => {
     if (importTask !== null || busyAssetMutation) return;
     const requestId = crypto.randomUUID();
-    importRequestIdRef.current = requestId;
+    pendingImport.current = { requestId, kind: "character" };
     setImportTask("character");
     hasImportProgressRef.current = false;
     let outcome: typeof importOutcome = null;
@@ -522,11 +383,7 @@ export function useCharacterPageController({
       const created = result.character;
       setCharacters((current) => [...current, created]);
       setSelectedId(created.id);
-      await refreshLibraries();
-      const state = await window.katarune.getCharacterAssetState({
-        characterId: created.id,
-      });
-      if (mountedRef.current) setCharacterAssetState(state);
+      await refreshPackages();
       notify({
         channel: "toast",
         level: "success",
@@ -538,127 +395,46 @@ export function useCharacterPageController({
     } finally {
       finishImport(outcome);
     }
-  }, [busyAssetMutation, finishImport, importTask, refreshLibraries]);
+  }, [busyAssetMutation, finishImport, importTask, refreshPackages]);
 
-  const importAvatarModel = useCallback(
-    async (characterId: string): Promise<void> => {
-      if (importTask !== null || busyAssetMutation) return;
-      const requestId = crypto.randomUUID();
-      importRequestIdRef.current = requestId;
-      setImportTask("model");
-      hasImportProgressRef.current = false;
-      let outcome: typeof importOutcome = null;
-      try {
-        const result = await window.katarune.importAvatarModel({
-          requestId,
-          characterId,
-        });
-        if (!mountedRef.current) return;
-        if (result.canceled || !result.model) {
-          outcome = { kind: "cancelled" };
-          return;
-        }
-        const [characterResult, state] = await Promise.all([
-          window.katarune.listCharacters(),
-          window.katarune.getCharacterAssetState({ characterId }),
-          refreshLibraries(),
-        ]);
-        if (!mountedRef.current) return;
-        setCharacters(characterResult.characters);
-        setCharacterAssetState(state);
-        notify({
-          channel: "toast",
-          level: "success",
-          message: `已导入模型「${result.model.name}」并切换使用。`,
-          dedupeKey: `model-import:${result.model.id}`,
-        });
-      } catch (importError) {
-        outcome = { kind: "failed", message: ipcErrorMessage(importError, "导入模型失败，请重试。") };
-      } finally {
-        finishImport(outcome);
+  const installPackage = useCallback(async () => {
+    if (importTask !== null || busyAssetMutation) return;
+    const requestId = crypto.randomUUID();
+    pendingImport.current = { requestId, kind: "package" };
+    setImportTask("package");
+    hasImportProgressRef.current = false;
+    let outcome: typeof importOutcome = null;
+    try {
+      const result = await window.katarune.importCharacterPackage({ requestId });
+      if (!mountedRef.current) return;
+      if (result.canceled || !result.package) {
+        outcome = { kind: "cancelled" };
+        return;
       }
-    },
-    [busyAssetMutation, finishImport, importTask, refreshLibraries],
-  );
-
-  const importActionPack = useCallback(
-    async (characterId: string): Promise<void> => {
-      if (importTask !== null || busyAssetMutation) return;
-      const requestId = crypto.randomUUID();
-      importRequestIdRef.current = requestId;
-      setImportTask("actionPack");
-      hasImportProgressRef.current = false;
-      let outcome: typeof importOutcome = null;
-      try {
-        const result = await window.katarune.importAvatarActionPack({
-          requestId,
-          characterId,
-        });
-        if (!mountedRef.current) return;
-        if (result.canceled) {
-          outcome = { kind: "cancelled" };
-          return;
-        }
-        const [state] = await Promise.all([
-          window.katarune.getCharacterAssetState({ characterId }),
-          refreshLibraries(),
-        ]);
-        if (!mountedRef.current) return;
-        setCharacterAssetState(state);
-        notify({
-          channel: "toast",
-          level: "success",
-          message: `已导入 ${result.actions.length} 个动作并挂载到当前角色。`,
-          dedupeKey: `action-pack-import:${characterId}`,
-        });
-      } catch (importError) {
-        outcome = { kind: "failed", message: ipcErrorMessage(importError, "导入动作包失败，请重试。") };
-      } finally {
-        finishImport(outcome);
-      }
-    },
-    [busyAssetMutation, finishImport, importTask, refreshLibraries],
-  );
-
-  const pickActionImportFile = useCallback(
-    (kind: ActionImportFileKind): Promise<PickActionImportFileResult> =>
-      window.katarune.pickActionImportFile({ kind }),
-    [],
-  );
-
-  const importSingleAction = useCallback(
-    async (request: ImportSingleActionRequest): Promise<AvatarAction> => {
-      const result = await window.katarune.importSingleAvatarAction(request);
-      if (mountedRef.current) {
-        const [state] = await Promise.all([
-          window.katarune.getCharacterAssetState({
-            characterId: request.characterId,
-          }),
-          refreshLibraries(),
-        ]);
-        if (mountedRef.current) setCharacterAssetState(state);
-      }
+      await refreshPackages();
       notify({
         channel: "toast",
         level: "success",
-        message: `已添加动作「${result.action.name}」。`,
-        dedupeKey: `single-action-import:${result.action.id}`,
+        message: "人物包「" + result.package.manifest.name + "」已安装，选择即可使用。",
+        dedupeKey: "package-install:" + result.package.id,
       });
-      return result.action;
-    },
-    [refreshLibraries],
-  );
+    } catch (error) {
+      outcome = { kind: "failed", message: ipcErrorMessage(error, "安装人物包失败，请重试。") };
+    } finally {
+      finishImport(outcome);
+    }
+  }, [busyAssetMutation, finishImport, importTask, refreshPackages]);
 
   const cancelImportCharacter = useCallback((): void => {
-    const requestId = importRequestIdRef.current;
-    if (requestId === null || importCancelling) return;
+    const task = pendingImport.current;
+    if (!task || importCancelling) return;
     setImportCancelling(true);
-    void window.katarune.cancelCharacterPackageFileImport({ requestId }).catch(() => {
-      if (importRequestIdRef.current !== requestId) return;
+    void cancelPendingImport().catch(() => {
+      if (pendingImport.current !== task) return;
       setImportCancelling(false);
       notify({ channel: "toast", level: "error", message: "无法取消导入，请重试。" });
     });
-  }, [importCancelling]);
+  }, [cancelPendingImport, importCancelling]);
 
   const exportCharacter = useCallback(
     async (characterId: string): Promise<void> => {
@@ -721,28 +497,24 @@ export function useCharacterPageController({
 
   return {
     availableModelIds,
-    avatarActions,
-    avatarModels,
+    packages,
+    bindPackage,
+    installPackage,
+    removePackage,
     busyAssetMutation,
     cancelImportCharacter,
-    characterAssetState,
     characters,
     clearCharacterPortrait,
     clearCharacterThumbnail,
     confirmCharacterDelete,
     createCharacter,
     creating,
-    deleteAvatarAction,
-    deleteAvatarModel,
     deleteCandidate,
     error,
     exportCharacter,
     exportingCharacterId,
     focusNameId,
-    importActionPack,
-    importAvatarModel,
     importCharacter,
-    importSingleAction,
     importTask,
     importingCharacter,
     importSteps,
@@ -751,17 +523,12 @@ export function useCharacterPageController({
     dismissImport,
     leave,
     models,
-    pickActionImportFile,
     providers,
     replaceCharacterPortrait,
     replaceCharacterThumbnail,
     requestCharacterDelete,
     selectedCharacter,
     selectCharacter,
-    setCharacterActionMount,
-    setCharacterIdleBase,
-    setCharacterModel,
-    updateAvatarAction,
     updateCharacter,
     clearDeleteCandidate: (): void => setDeleteCandidate(null),
     clearFocusName: (): void => setFocusNameId(null),

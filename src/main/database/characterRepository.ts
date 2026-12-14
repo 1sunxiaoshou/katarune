@@ -10,7 +10,7 @@ import {
 import { DEFAULT_MODEL_ID } from "../../shared/characterAssets";
 import { VALIDATION_THREAD_ID } from "./constants";
 import { deleteUnreferencedAssets } from "./characterAssetRepository";
-import { appState, assets, avatarActions, characterActions, characters, characterPackages, modelConfigs, threads } from "./schema";
+import { appState, assets, characters, characterPackages, modelConfigs, threads } from "./schema";
 import type {
   CharacterRepository,
   KataruneDatabase,
@@ -94,6 +94,7 @@ export function createCharacterRepository(
         systemPrompt,
       },
       portraitAsset,
+      packageId,
     ) => {
       validateSpeechSelection(speechModelConfigId, speechVoice, useDefaultSpeechVoice);
       const id = randomUUID();
@@ -120,12 +121,6 @@ export function createCharacterRepository(
             })
             .run();
         }
-        const builtins = transaction
-          .select()
-          .from(avatarActions)
-          .where(eq(avatarActions.builtin, true))
-          .all();
-        const idleBase = builtins.find((action) => action.defaultRole === "idleBase");
         transaction
           .insert(characters)
           .values({
@@ -133,8 +128,8 @@ export function createCharacterRepository(
             name,
             portraitAssetId: portraitAsset?.id ?? null,
             modelId: DEFAULT_MODEL_ID,
-            idleBaseActionId: idleBase?.id ?? null,
-            actionsInitialized: builtins.length > 0,
+            packageId,
+            usesPackage: true,
             modelConfigId,
             speechModelConfigId,
             speechVoice,
@@ -145,18 +140,6 @@ export function createCharacterRepository(
             updatedAt: now,
           })
           .run();
-        for (const action of builtins) {
-          if (action.defaultRole === "idleBase") continue;
-          transaction
-            .insert(characterActions)
-            .values({
-              characterId: id,
-              actionId: action.id,
-              role: action.defaultRole === "idleVariation" ? "idleVariation" : "active",
-            })
-            .onConflictDoNothing()
-            .run();
-        }
       });
       return fetchCharacter(id);
     },

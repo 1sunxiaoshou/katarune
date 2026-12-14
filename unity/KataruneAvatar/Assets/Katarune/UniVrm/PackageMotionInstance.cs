@@ -350,6 +350,8 @@ namespace Katarune.Avatar
         private long _danceRevision;
         private Quaternion[] _danceBaseRotations;
         private Vector3[] _danceBasePositions;
+        internal AvatarPackageBody Body { get; private set; }
+        internal string WalkId { get; private set; }
         public bool DanceActive => _danceId != null;
         public string DanceError { get; private set; }
         internal AvatarVrmAnimationTracks AnimationTracks { get; } = new();
@@ -523,6 +525,30 @@ namespace Katarune.Avatar
                     var variation = IdleAction(id, "oneShot");
                     if (instance._variations.Contains(variation.id)) throw new InvalidDataException("待机变化重复。");
                     instance._variations.Add(variation.id);
+                }
+                // JsonUtility may construct an all-default nested object for an omitted field.
+                var body = package.body;
+                if (body != null && (body.height != 0 || body.radius != 0 || body.standingRootY != 0 ||
+                    !string.IsNullOrEmpty(body.walk?.action) || (body.walk?.metersPerSecond ?? 0f) != 0f))
+                {
+                    if (!(body.standingRootY >= -2 && body.standingRootY <= 2 &&
+                          body.height >= .4f && body.height <= 2.5f && body.radius >= .08f &&
+                          body.radius <= .5f && body.radius * 2 < body.height))
+                        throw new InvalidDataException("人物包的站姿或碰撞体尺寸无效。");
+                    instance.Body = body;
+                    var walk = body.walk;
+                    if (walk != null && (!string.IsNullOrEmpty(walk.action) || walk.metersPerSecond != 0f))
+                    {
+                        var action = package.actions?.FirstOrDefault(a => a.key == walk.action);
+                        if (action == null || action.id == package.idle?.@base ||
+                            !(walk.metersPerSecond >= .1f && walk.metersPerSecond <= 3f) ||
+                            action.playback.kind != "loop" || !string.IsNullOrEmpty(action.playback.enter) ||
+                            !string.IsNullOrEmpty(action.playback.exit) ||
+                            (!string.IsNullOrEmpty(action.playback.layer) && action.playback.layer != "body") ||
+                            action.playback.blending == "additive")
+                            throw new InvalidDataException("人物包的行走动作或速度无效。");
+                        instance.WalkId = action.id;
+                    }
                 }
                 var roles = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var binding in package.bindings ?? Array.Empty<AvatarActionBinding>())

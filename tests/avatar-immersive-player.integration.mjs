@@ -80,6 +80,15 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
     const entered = await layout("immersive");
     assert.equal(entered.mode, "immersive");
     assert.equal(entered.cameraView, cameraView);
+    if (backgroundOverride === "apricot-room" && cameraView === "fullbody") {
+      const walk = pack.actions.find(action => action.key === pack.body?.walk?.action);
+      assert.ok(walk, "The default body must expose its calibrated walk");
+      const id = randomUUID();
+      socket.write(JSON.stringify({ id, operation: "desktop-action", value: walk.id }) + "\n");
+      await until(() => messages.some(m => m.type === "result" && m.id === id), "Walk command timed out");
+      const result = messages.find(m => m.type === "result" && m.id === id);
+      assert.equal(result.ok, true, result.error);
+    }
     await delay(1200);
     const immersiveWindow = await native(child.pid);
     assert.equal(immersiveWindow.topmost, false);

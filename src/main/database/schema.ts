@@ -202,6 +202,8 @@ export const characters = sqliteTable(
     customPortraitAssetId: text("custom_portrait_asset_id").references(() => assets.id, { onDelete: "restrict" }),
     customThumbnailAssetId: text("custom_thumbnail_asset_id").references(() => assets.id, { onDelete: "restrict" }),
     idleBaseActionId: text("idle_base_action_id").references(() => avatarActions.id, { onDelete: "set null" }),
+    usesPackage: integer("uses_package", { mode: "boolean" }).notNull().default(false),
+    previousPackageId: text("previous_package_id").references(() => characterPackages.id, { onDelete: "restrict" }),
     actionsInitialized: integer("actions_initialized", { mode: "boolean" }).notNull().default(false),
     portraitAssetId: text("portrait_asset_id").references(() => assets.id, {
       onDelete: "restrict",

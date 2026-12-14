@@ -51,6 +51,32 @@ describe("character package import boundary", () => {
     expect(packageAnimationFiles(pack)).toEqual(["idle.vrma", "shift.vrma", "wave.vrma", "think.vrma", "enter.vrma", "exit.vrma"]);
     expect(() => parsePackageManifest(JSON.stringify({ ...pack, actions: pack.actions.map(a => ({ ...a, name: "同名显示名称" })) }))).not.toThrow();
   });
+  it("only opts into room movement through a calibrated independent body loop", () => {
+    const walk = { action: "walk", metersPerSecond: 1.1 };
+    const calibration = { height: 1.4, radius: 0.21, standingRootY: 0.027 };
+    const body = { ...calibration, walk };
+    const parse = (value: unknown, movement = action("walk", "loop")) => parsePackageManifest(JSON.stringify({
+      ...manifest, body: value, idle: { base: "idle" },
+      actions: [action("idle", "loop"), movement],
+    }));
+    expect(parse(undefined).body).toBeUndefined();
+    expect(parse(calibration).body).toEqual(calibration);
+    expect(parse(body).body).toEqual(body);
+    for (const invalid of [
+      { ...body, radius: 0.25, height: 0.5 },
+      { ...body, standingRootY: 2.01 },
+      { ...body, radius: -0.1 },
+      { ...body, walk: { ...walk, action: "missing" } },
+      { ...body, walk: { ...walk, action: "idle" } },
+      { ...body, walk: { ...walk, metersPerSecond: 0 } },
+      { ...body, walk: { ...walk, metersPerSecond: 3.1 } },
+      { ...body, script: "unknown" },
+    ]) expect(() => parse(invalid)).toThrow();
+    for (const movement of [
+      action("walk"), action("walk", "performance"), action("walk", "loop", { layer: "upperBody" }),
+      action("walk", "loop", { enter: "start.vrma" }), action("walk", "loop", { exit: "stop.vrma" }),
+    ]) expect(() => parse(body, movement)).toThrow();
+  });
   it("rejects dangling, duplicate and incompatible references", () => {
     const actions = [action("idle", "loop"), action("wave"), action("show", "performance")];
     for (const extra of [

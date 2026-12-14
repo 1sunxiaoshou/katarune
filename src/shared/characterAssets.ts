@@ -76,31 +76,6 @@ export const characterAssetStateSchema = z.strictObject({
 });
 export type CharacterAssetState = z.infer<typeof characterAssetStateSchema>;
 
-export const avatarModelIdRequestSchema = z.strictObject({
-  id: avatarModelIdSchema,
-});
-
-export const avatarActionIdRequestSchema = z.strictObject({
-  id: z.uuid(),
-});
-
-export const setCharacterModelRequestSchema = z.strictObject({
-  characterId: z.uuid(),
-  modelId: avatarModelIdSchema,
-});
-
-export const setCharacterActionMountRequestSchema = z.strictObject({
-  characterId: z.uuid(),
-  actionId: z.uuid(),
-  mounted: z.boolean(),
-  role: characterActionRoleSchema.optional(),
-});
-
-export const setCharacterIdleBaseRequestSchema = z.strictObject({
-  characterId: z.uuid(),
-  actionId: z.uuid().nullable(),
-});
-
 export const updateAvatarActionRequestSchema = z
   .strictObject({
     id: z.uuid(),
@@ -128,92 +103,12 @@ export const characterExportRequestSchema = z.strictObject({
   characterId: z.uuid(),
 });
 
-export const actionImportFileKindSchema = z.enum(["motion", "audio", "subtitles", "camera"]);
-export type ActionImportFileKind = z.infer<typeof actionImportFileKindSchema>;
-
-export const pickActionImportFileRequestSchema = z.strictObject({
-  kind: actionImportFileKindSchema,
-});
-
-export const pickActionImportFileResultSchema = z.strictObject({
-  canceled: z.boolean(),
-  token: z.uuid().nullable(),
-  fileName: z.string().nullable(),
-});
-
-export const importModelRequestSchema = z.strictObject({
-  requestId: z.uuid(),
-  characterId: z.uuid(),
-});
-
-export const importAvatarModelResultSchema = z.strictObject({
-  canceled: z.boolean(),
-  model: avatarModelSchema.nullable(),
-});
-
-export const importActionPackRequestSchema = z.strictObject({
-  requestId: z.uuid(),
-  characterId: z.uuid(),
-});
-
-export const importActionPackResultSchema = z.strictObject({
-  canceled: z.boolean(),
-  actions: z.array(avatarActionSchema),
-});
-
-export const importSingleActionRequestSchema = z.strictObject({
-  requestId: z.uuid(),
-  characterId: z.uuid(),
-  mountToCharacter: z.boolean().default(true),
-  name: trimmedText(80),
-  description: trimmedText(1000, true),
-  kind: z.enum(["oneShot", "loop", "performance"]),
-  layer: z.enum(["body", "upperBody", "head"]).optional(),
-  blendSeconds: z.number().min(0).max(2).optional(),
-  motionToken: z.uuid(),
-  enterToken: z.uuid().nullable().optional(),
-  exitToken: z.uuid().nullable().optional(),
-  audioToken: z.uuid().nullable().optional(),
-  subtitlesToken: z.uuid().nullable().optional(),
-  cameraToken: z.uuid().nullable().optional(),
-});
-
-export const importSingleActionResultSchema = z.strictObject({
-  action: avatarActionSchema,
-});
-
-export type AvatarModelIdRequest = z.infer<typeof avatarModelIdRequestSchema>;
-export type AvatarActionIdRequest = z.infer<typeof avatarActionIdRequestSchema>;
-export type SetCharacterModelRequest = z.infer<typeof setCharacterModelRequestSchema>;
-export type SetCharacterActionMountRequest = z.infer<typeof setCharacterActionMountRequestSchema>;
-export type SetCharacterIdleBaseRequest = z.infer<typeof setCharacterIdleBaseRequestSchema>;
 export type UpdateAvatarActionRequest = z.infer<typeof updateAvatarActionRequestSchema>;
 export type CharacterAssetCharacterRequest = z.infer<typeof characterAssetCharacterRequestSchema>;
 export type CharacterImportRequest = z.infer<typeof characterImportRequestSchema>;
 export type CharacterExportRequest = z.infer<typeof characterExportRequestSchema>;
-export type PickActionImportFileRequest = z.infer<typeof pickActionImportFileRequestSchema>;
-export type PickActionImportFileResult = z.infer<typeof pickActionImportFileResultSchema>;
-export type ImportModelRequest = z.infer<typeof importModelRequestSchema>;
-export type ImportAvatarModelResult = z.infer<typeof importAvatarModelResultSchema>;
-export type ImportActionPackRequest = z.infer<typeof importActionPackRequestSchema>;
-export type ImportActionPackResult = z.infer<typeof importActionPackResultSchema>;
-export type ImportSingleActionRequest = z.infer<typeof importSingleActionRequestSchema>;
-export type ImportSingleActionResult = z.infer<typeof importSingleActionResultSchema>;
 
 export const CHARACTER_ASSET_CHANNELS = {
-  listModels: "character-assets:list-models",
-  deleteModel: "character-assets:delete-model",
-  setCharacterModel: "character-assets:set-model",
-  importModel: "character-assets:import-model",
-  listActions: "character-assets:list-actions",
-  updateAction: "character-assets:update-action",
-  deleteAction: "character-assets:delete-action",
-  pickActionFile: "character-assets:pick-action-file",
-  importSingleAction: "character-assets:import-single-action",
-  importActionPack: "character-assets:import-action-pack",
-  getCharacterState: "character-assets:get-character-state",
-  setCharacterActionMount: "character-assets:set-action-mount",
-  setCharacterIdleBase: "character-assets:set-idle-base",
   replacePortrait: "character-assets:replace-portrait",
   clearPortrait: "character-assets:clear-portrait",
   replaceThumbnail: "character-assets:replace-thumbnail",
@@ -225,19 +120,6 @@ export const CHARACTER_ASSET_CHANNELS = {
 } as const;
 
 export interface CharacterAssetsApi {
-  listAvatarModels(): Promise<AvatarModel[]>;
-  deleteAvatarModel(request: AvatarModelIdRequest): Promise<{ success: true }>;
-  setCharacterModel(request: SetCharacterModelRequest): Promise<Character>;
-  importAvatarModel(request: ImportModelRequest): Promise<ImportAvatarModelResult>;
-  listAvatarActions(): Promise<AvatarAction[]>;
-  updateAvatarAction(request: UpdateAvatarActionRequest): Promise<AvatarAction>;
-  deleteAvatarAction(request: AvatarActionIdRequest): Promise<{ success: true }>;
-  pickActionImportFile(request: PickActionImportFileRequest): Promise<PickActionImportFileResult>;
-  importSingleAvatarAction(request: ImportSingleActionRequest): Promise<ImportSingleActionResult>;
-  importAvatarActionPack(request: ImportActionPackRequest): Promise<ImportActionPackResult>;
-  getCharacterAssetState(request: CharacterAssetCharacterRequest): Promise<CharacterAssetState>;
-  setCharacterActionMount(request: SetCharacterActionMountRequest): Promise<CharacterAssetState>;
-  setCharacterIdleBase(request: SetCharacterIdleBaseRequest): Promise<CharacterAssetState>;
   replaceCharacterPortrait(request: CharacterAssetCharacterRequest): Promise<ReplaceCharacterImageResult>;
   clearCharacterPortrait(request: CharacterAssetCharacterRequest): Promise<Character>;
   replaceCharacterThumbnail(request: CharacterAssetCharacterRequest): Promise<ReplaceCharacterImageResult>;

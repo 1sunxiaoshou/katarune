@@ -11,9 +11,20 @@ namespace Katarune.Avatar
         public string id;
         public string version;
         public string model;
+        public AvatarPackageBody body;
         public AvatarPackageIdle idle;
         public AvatarPackageAction[] actions;
         public AvatarActionBinding[] bindings;
+    }
+    [Serializable] public sealed class AvatarPackageBody
+    {
+        public float standingRootY, height, radius;
+        public AvatarPackageWalk walk;
+    }
+    [Serializable] public sealed class AvatarPackageWalk
+    {
+        public string action;
+        public float metersPerSecond;
     }
     [Serializable] public sealed class AvatarPackageAction
     {

@@ -175,6 +175,8 @@ namespace Katarune.Avatar
             var previousHidden = false;
             try
             {
+                if (next.Motion is PackageMotionInstance package)
+                    next.RootTransform.gameObject.AddComponent<AvatarRoomMotor>().Configure(package, next.Bounds);
                 next.Show();
                 _sceneRig.ActivateFraming(next.RootTransform, next.Bounds, next.PortraitTarget);
                 if (previous != null)

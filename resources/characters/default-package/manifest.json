@@ -1,7 +1,13 @@
 {
   "formatVersion": 3,
   "name": "春原心奈",
-  "version": "2.4.0",
+  "version": "2.5.0",
+  "body": {
+    "standingRootY": 0.027,
+    "height": 1.4,
+    "radius": 0.21,
+    "walk": { "action": "walk", "metersPerSecond": 1.1 }
+  },
   "portrait": "avatar/portrait.png",
   "thumbnail": "avatar/thumbnail.png",
   "model": "avatar/model.vrm",
@@ -310,7 +316,7 @@
     {
       "key": "walk",
       "name": "行走",
-      "description": "原地循环动作；场景位移由移动控制器驱动。",
+      "description": "在沉浸卧室中向前走，遇到障碍停止，其他场景原地演示。",
       "playback": {
         "kind": "loop",
         "layer": "body",
