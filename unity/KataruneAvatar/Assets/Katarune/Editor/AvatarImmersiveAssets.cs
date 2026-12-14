@@ -9,6 +9,22 @@ namespace Katarune.Avatar.Editor
     {
         private void OnPreprocessTexture()
         {
+            if (assetPath.StartsWith("Assets/Katarune/ApricotRoom/Room/", StringComparison.Ordinal))
+            {
+                var atlas = (TextureImporter)assetImporter;
+                // UV3 indexes unlit paint swatches. Alpha marks emitters, not opacity:
+                // transparency dilation would replace the non-emissive RGB colours.
+                atlas.sRGBTexture = true;
+                atlas.alphaSource = TextureImporterAlphaSource.FromInput;
+                atlas.alphaIsTransparency = false;
+                atlas.npotScale = TextureImporterNPOTScale.None;
+                atlas.maxTextureSize = 64;
+                atlas.textureCompression = TextureImporterCompression.Uncompressed;
+                atlas.wrapMode = TextureWrapMode.Clamp;
+                atlas.filterMode = FilterMode.Point;
+                atlas.mipmapEnabled = false;
+                return;
+            }
             if (!assetPath.StartsWith("Assets/Katarune/Resources/Backgrounds/", StringComparison.Ordinal)) return;
             var importer = (TextureImporter)assetImporter;
             importer.npotScale = TextureImporterNPOTScale.None;

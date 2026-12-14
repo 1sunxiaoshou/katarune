@@ -130,6 +130,62 @@ namespace Katarune.Avatar.Tests
         }
 
         [Test]
+        public void ApricotRoomLoadsWithoutAnotherCameraOrAvatar()
+        {
+            var room = Resources.Load<GameObject>(AvatarBackgroundCatalog.Find("apricot-room").Path);
+            Assert.That(room, Is.Not.Null);
+            Assert.That(room.GetComponentsInChildren<Camera>(true), Is.Empty);
+            Assert.That(room.GetComponentsInChildren<Animator>(true), Is.Empty);
+            var meshes = room.GetComponentsInChildren<MeshRenderer>(true);
+            Assert.That(meshes, Is.Not.Empty);
+            foreach (var mesh in meshes)
+            {
+                Assert.That(mesh.GetComponent<MeshFilter>().sharedMesh, Is.Not.Null, mesh.name);
+                Assert.That(mesh.sharedMaterial, Is.Not.Null, mesh.name);
+                Assert.That(ShaderUtil.ShaderHasError(mesh.sharedMaterial.shader), Is.False, mesh.name);
+            }
+        }
+
+        // Windows composites the Player using its framebuffer alpha. A translucent
+        // layer over an opaque room must change RGB without punching through to Windows.
+        [TestCase("Voile")]
+        [TestCase("Shadow34")]
+        public void RoomLayerKeepsOpaqueDestinationAlpha(string name)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires a graphics device for RGBA readback.");
+            var material = AssetDatabase.LoadAssetAtPath<Material>($"Assets/Katarune/ApricotRoom/Room/{name}.mat");
+            Assert.That(material, Is.Not.Null);
+            var target = RenderTexture.GetTemporary(32, 32, 0, RenderTextureFormat.ARGB32);
+            var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            var previous = RenderTexture.active;
+            var stage = Shader.GetGlobalVector("_KataruneStage");
+            try
+            {
+                Shader.SetGlobalVector("_KataruneStage", new Vector4(0, 0, 0, 1));
+                using var draw = new UnityEngine.Rendering.CommandBuffer();
+                draw.SetRenderTarget(target);
+                draw.ClearRenderTarget(true, true, Color.blue);
+                draw.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
+                draw.DrawMesh(Resources.GetBuiltinResource<Mesh>("Quad.fbx"),
+                    Matrix4x4.Translate(Vector3.forward * .5f), material, 0, 0);
+                Graphics.ExecuteCommandBuffer(draw);
+                RenderTexture.active = target;
+                pixel.ReadPixels(new Rect(16, 16, 1, 1), 0, 0);
+                Color32 sample = pixel.GetPixel(0, 0);
+                Assert.That(sample.r, Is.InRange(1, 254), "Expected a blended layer.");
+                Assert.That(sample.a, Is.EqualTo(255), name);
+            }
+            finally
+            {
+                Shader.SetGlobalVector("_KataruneStage", stage);
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(target);
+                Object.DestroyImmediate(pixel);
+            }
+        }
+
+        [Test]
         public void ImmersiveInputKeepsControlsExcludedFromFullScreenHitArea()
         {
             var screen = new AvatarWindow.Rectangle { x = -1920, y = 0, width = 1920, height = 1080 };

@@ -17,6 +17,7 @@ namespace Katarune.Avatar
         private float _opacity;
         private float _motionTime;
         private bool _visible;
+        private static readonly int StageId = Shader.PropertyToID("_KataruneStage");
         private GameObject _world;
         private MeshRenderer _renderer;
         private Vector3 _stageOrigin;
@@ -84,6 +85,8 @@ namespace Katarune.Avatar
             if (_world == null) return;
             _world.transform.position = _stageOrigin;
             _world.transform.localScale = Vector3.one * _stageScale;
+            Shader.SetGlobalVector(StageId, new Vector4(
+                _stageOrigin.x, _stageOrigin.y, _stageOrigin.z, _stageScale));
             _world.SetActive(_opacity > 0f);
         }
 

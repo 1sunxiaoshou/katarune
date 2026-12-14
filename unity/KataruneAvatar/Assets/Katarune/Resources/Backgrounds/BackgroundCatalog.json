@@ -9,6 +9,11 @@
       "key": "cloud-observatory",
       "displayName": "背景1",
       "content": "Bedroom/背景1"
+    },
+    {
+      "key": "apricot-room",
+      "displayName": "卧室",
+      "content": "ApricotRoom"
     }
   ]
 }
