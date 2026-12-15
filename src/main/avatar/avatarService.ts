@@ -2,7 +2,7 @@ import { diagnostic } from "../diagnostics/logger";
 import { validateCharacterPackage } from "./validateCharacterPackage";
 import type { RuntimeCharacterPackage } from "../../shared/characterPackages";
 import { writeFileSync } from "node:fs";
-import type { AvatarPresentation, AvatarWindowReport, DesktopRect } from "../../shared/avatarDesktop";
+import type { AvatarPresentation, AvatarWindowReport, DesktopMoveInput, DesktopRect } from "../../shared/avatarDesktop";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -116,6 +116,10 @@ export class AvatarService {
   }
   sendWindowInputZones(rects: DesktopRect[]): void {
     this.socket?.write(`${JSON.stringify({ type: "window-input-zones", value: JSON.stringify({ rects }) })}\n`);
+  }
+  sendMoveInput(input: DesktopMoveInput): void {
+    if (this.liveActive) return;
+    this.socket?.write(`${JSON.stringify({ type: "window-move-input", value: JSON.stringify(input) })}\n`);
   }
   failDesktop(message: string): void { this.fail(message); }
   private speechService?: SpeechService;

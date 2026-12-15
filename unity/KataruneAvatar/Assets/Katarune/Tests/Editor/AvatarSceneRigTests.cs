@@ -324,5 +324,74 @@ namespace Katarune.Avatar.Tests
                 AvatarSceneRig.GetFieldOfViewForMagnification(baseFieldOfView, magnification),
                 Is.EqualTo(expected).Within(0.01f));
         }
+
+        [Test]
+        public void CameraRelativeMoveDirectionFollowsOrbitYawAndHandlesSteepOverheadPitch()
+        {
+            var lookBack = Quaternion.LookRotation(Vector3.back, Vector3.up);
+            Assert.That(Vector3.Distance(
+                AvatarSceneRig.ResolveCameraRelativeDirection(lookBack, Vector2.up),
+                Vector3.back), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(
+                AvatarSceneRig.ResolveCameraRelativeDirection(lookBack, Vector2.down),
+                Vector3.forward), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(
+                AvatarSceneRig.ResolveCameraRelativeDirection(lookBack, Vector2.right),
+                Vector3.left), Is.LessThan(1e-4f));
+
+            var steepDown = Quaternion.Euler(89.9f, 90f, 0f);
+            var resolved = AvatarSceneRig.ResolveCameraRelativeDirection(steepDown, Vector2.up);
+            Assert.That(resolved.y, Is.EqualTo(0f).Within(1e-5f));
+            Assert.That(Vector3.Distance(resolved, Vector3.right), Is.LessThan(1e-3f));
+        }
+
+        [Test]
+        public void ImmersiveControllerOrbitsCameraIndependentlyOfAvatarAndTracksRemoteWalkToggle()
+        {
+            var cameraObject = new GameObject("Immersive Orbit Camera") { tag = "MainCamera" };
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.fieldOfView = 30f;
+            var rig = cameraObject.AddComponent<AvatarSceneRig>();
+            var avatar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            avatar.transform.localScale = new Vector3(0.5f, 1.5f, 0.4f);
+            try
+            {
+                rig.Configure(true);
+                rig.Frame(avatar);
+                rig.SetPresentationMode(true, "center");
+                rig.AdvancePresentation(1f);
+                var initialAvatarRotation = avatar.transform.rotation;
+
+                rig.SetImmersiveControlEnabled(true);
+                rig.AdvancePresentation(1f);
+                var beforeOrbitDir = Vector3.ProjectOnPlane(camera.transform.position, Vector3.up).normalized;
+                var beforeDistance = Vector3.Distance(camera.transform.position, new Vector3(0f, 1.5f * .52f, 0f));
+
+                rig.ApplyOrbitDelta(90f, 20f, -3f);
+                for (var i = 0; i < 60; i++) rig.AdvancePresentation(1f / 60f);
+
+                var afterOrbitDir = Vector3.ProjectOnPlane(camera.transform.position, Vector3.up).normalized;
+                var afterDistance = Vector3.Distance(camera.transform.position, new Vector3(0f, 1.5f * .52f, 0f));
+                Assert.That(Vector3.Angle(beforeOrbitDir, afterOrbitDir), Is.EqualTo(90f).Within(1f));
+                Assert.That(afterDistance, Is.GreaterThan(beforeDistance * 1.3f));
+                Assert.That(avatar.transform.rotation, Is.EqualTo(initialAvatarRotation), "Orbiting camera must not spin the character body");
+
+                Assert.That(rig.WalkToggled, Is.False);
+                rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":1,""jumpSeq"":0}");
+                Assert.That(rig.WalkToggled, Is.True);
+                rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":1,""jumpSeq"":0}");
+                Assert.That(rig.WalkToggled, Is.True, "Repeated sequence number must not double-toggle");
+                rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":2,""jumpSeq"":0}");
+                Assert.That(rig.WalkToggled, Is.False);
+
+                rig.SetPresentationMode(false, "center");
+                Assert.That(rig.ImmersiveControlEnabled, Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(cameraObject);
+            }
+        }
     }
 }

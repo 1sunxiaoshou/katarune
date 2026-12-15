@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync, copyFileSync, existsSync } from "node:fs";
 import { join, extname, basename } from "node:path";
@@ -82,7 +83,30 @@ export class CharacterPackageService {
       convertedVrmPath?: string,
       onConverted?: () => void,
     ) => Promise<void>,
+    private readonly calibrationRoot?: string,
   ) {}
+
+  // Development overlays may add local performances to an older copy of the default
+  // package. Only inherit calibration when the model and calibrated clips still match.
+  private async restoreBuiltinBody(manifest: CharacterPackageManifest): Promise<void> {
+    const root = this.calibrationRoot;
+    if (!root || manifest.body) return;
+    const stock = characterPackageManifestSchema.parse(JSON.parse(await readFile(join(root, "manifest.json"), "utf8")));
+    const body = stock.body;
+    if (!body || stock.model !== manifest.model || stock.idle?.base !== manifest.idle?.base) return;
+    const keys = new Set([stock.idle?.base, body.walk?.action,
+      ...(body.gaits ?? []).map(g => g.action), ...(body.grounding?.poses ?? []).map(p => p.action)]);
+    const actions = stock.actions.filter(a => keys.has(a.key));
+    if (actions.some(a => !isDeepStrictEqual(a.playback, manifest.actions.find(m => m.key === a.key)?.playback))) return;
+    const signal = new AbortController().signal;
+    for (const path of [stock.model, ...packageAnimationFiles({ actions })]) {
+      const [original, local] = await Promise.all([
+        hashFile(join(root, path), signal), hashFile(join(this.builtinResources, path), signal),
+      ]);
+      if (original !== local) return;
+    }
+    manifest.body = body;
+  }
 
   async initialize(): Promise<void> {
     const manifest = characterPackageManifestSchema.parse(
@@ -90,6 +114,7 @@ export class CharacterPackageService {
         readFileSync(join(this.builtinResources, "manifest.json"), "utf8"),
       ),
     );
+    await this.restoreBuiltinBody(manifest);
     const ids = z.record(z.string(), z.uuid()).parse(JSON.parse(
       readFileSync(join(this.builtinResources, "action-ids.json"), "utf8"),
     ));
@@ -341,12 +366,23 @@ export class CharacterPackageService {
     const body = stock.manifest.body;
     const base = stock.actions.find(action => action.key === stock.manifest.idle?.base);
     if (!body || base?.id !== runtime.idle.base) return runtime;
-    const { walk, ...standing } = body;
-    const stockWalk = stock.actions.find(action => action.key === walk?.action);
-    const mounted = runtime.actions.find(action => action.id === stockWalk?.id);
+    const mountedKeys = new Map(runtime.actions.map(action => [action.id, action.key]));
+    const stockIds = new Map(stock.actions.map(action => [action.key, action.id]));
+    const retained = <T extends { action: string }>(profile: T): T[] => {
+      const id = stockIds.get(profile.action);
+      const key = id && mountedKeys.get(id);
+      return key ? [{ ...profile, action: key }] : [];
+    };
+    const { walk, gaits, grounding, ...standing } = body;
+    const main = walk && retained(walk)[0];
     return {
       ...runtime,
-      body: walk && mounted ? { ...standing, walk: { ...walk, action: mounted.key } } : standing,
+      body: {
+        ...standing,
+        ...(main && { walk: main }),
+        ...(gaits && { gaits: gaits.flatMap(retained) }),
+        ...(grounding && { grounding: { ...grounding, poses: grounding.poses?.flatMap(retained) } }),
+      },
     };
   }
 

@@ -67,6 +67,7 @@ RoomVaryings vert(RoomVertex v)
 // it is between the orbiting camera and the performer.
 void CutRoomProps(float3 positionWS)
 {
+    if (_KataruneThirdPerson > .5) return;
 #ifdef APRICOT_ENTRY
     clip(RoomPoint(_WorldSpaceCameraPos).z + 1.52);
 #endif

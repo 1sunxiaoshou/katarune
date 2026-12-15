@@ -51,6 +51,15 @@ export const avatarWindowReportSchema = z.object({
 });
 export type AvatarPresentation = z.infer<typeof avatarPresentationSchema>;
 export type AvatarWindowReport = z.infer<typeof avatarWindowReportSchema>;
+export const desktopMoveInputSchema = z.object({
+  x: z.number().check(z.gte(-1), z.lte(1)),
+  z: z.number().check(z.gte(-1), z.lte(1)),
+  sprint: z.boolean(),
+  walkHeld: z.boolean(),
+  walkToggleSeq: z.number().check(z.int(), z.gte(0), z.lte(1_000_000)),
+  jumpSeq: z.number().check(z.int(), z.gte(0), z.lte(1_000_000)),
+});
+export type DesktopMoveInput = z.infer<typeof desktopMoveInputSchema>;
 export const desktopCommandSchema = z.object({
   operation: z.enum([
     "chat",
@@ -62,6 +71,7 @@ export const desktopCommandSchema = z.object({
     "panel-ready",
     "close-panel",
     "adjust",
+    "move-input",
     "reset-layout",
     "display",
     "reload-model",
@@ -78,6 +88,7 @@ export const desktopCommandSchema = z.object({
   ]),
   value: z.optional(z.string().check(z.maxLength(256))),
   width: z.optional(z.number().check(z.gte(100), z.lte(520))),
+  moveInput: z.optional(desktopMoveInputSchema),
 });
 export const desktopTextSchema = z.object({
   sessionId: z.uuid(),

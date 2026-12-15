@@ -16,9 +16,13 @@ namespace Katarune.Avatar
         private UniWindowController _controller;
         private AvatarSceneRig _rig;
         private IntPtr _handle;
+        private uint _processId;
+        private IntPtr _savedImeContext;
+        private bool _imeDetached;
         private bool _adjusting, _dragging, _rotating, _policyRestored;
         private bool _immersive;
         internal bool LiveOutput { get; private set; }
+        internal bool IsClickThrough => _controller != null && _controller.isClickThrough;
         internal void SetLiveOutput(bool enabled) {
             LiveOutput = enabled;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -83,8 +87,13 @@ namespace Katarune.Avatar
             if (LiveOutput) return;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             if (_handle == IntPtr.Zero) return;
+            const long ToolWindow = 0x80L;
+            const long AppWindow = 0x40000L;
+            const long NoActivate = 0x08000000L;
             var style = GetWindowLongPtr(_handle, -20).ToInt64();
-            var expected = _immersive ? (style | 0x40000) & ~0x80 : (style | 0x80) & ~0x40000;
+            var expected = _immersive
+                ? (style | AppWindow) & ~(ToolWindow | NoActivate)
+                : (style | ToolWindow) & ~AppWindow;
             if (style != expected) {
                 SetWindowLongPtr(_handle, -20, new IntPtr(expected));
                 _policyRestored = true;
@@ -92,6 +101,25 @@ namespace Katarune.Avatar
             if (((style & 8) != 0) == _immersive) {
                 SetWindowPos(_handle, new IntPtr(_immersive ? -2 : -1), 0, 0, 0, 0, 1 | 2 | 16 | 32);
                 _policyRestored = true;
+            }
+#endif
+        }
+        private void UpdateImeState()
+        {
+            var disableIme = _immersive && _adjusting && !LiveOutput;
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (_handle == IntPtr.Zero) return;
+            if (disableIme && !_imeDetached)
+            {
+                _savedImeContext = ImmAssociateContext(_handle, IntPtr.Zero);
+                _imeDetached = true;
+            }
+            else if (!disableIme && _imeDetached)
+            {
+                ImmAssociateContext(_handle, _savedImeContext);
+                _savedImeContext = IntPtr.Zero;
+                _imeDetached = false;
             }
 #endif
         }
@@ -106,17 +134,19 @@ namespace Katarune.Avatar
             _layoutId = layout.requestId;
             _dragging = _rotating = _userChanged = false;
             var enterImmersive = !_immersive && layout.mode == "immersive";
+            var enableImmersiveControl = layout.mode == "immersive" && layout.adjusting && !(_immersive && _adjusting);
             _immersive = layout.mode == "immersive";
-            _adjusting = layout.adjusting && !_immersive;
+            _adjusting = layout.adjusting;
             _controller.isClickThrough = true;
             _controller.isTopmost = !_immersive;
-            _rig?.SetCharacterShowcaseControlEnabled(_adjusting);
+            _rig?.SetCharacterShowcaseControlEnabled(_adjusting && !_immersive);
             // A mode-only request leaves the native rectangle and live pose intact.
             if (layout.applyGeometry) {
                 _rig?.SetDesktopPose(layout.yaw, layout.pitch);
                 _rig?.SetDesktopPlacement(layout.x, layout.y, layout.height);
             }
             _rig?.SetPresentationMode(_immersive, layout.cameraView ?? "center");
+            _rig?.SetImmersiveControlEnabled(_adjusting && _immersive);
             _reportedYaw = _rig?.DesktopYaw ?? 0;
             _reportedPitch = _rig?.DesktopPitch ?? 4;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -128,9 +158,12 @@ namespace Katarune.Avatar
                     SetWindowPos(_handle, new IntPtr(_immersive ? -2 : -1), r.x, r.y, r.width, r.height, 16 | 32);
             }
             RestoreTopmost();
-            if (enterImmersive) { ShowWindow(_handle, 9); SetForegroundWindow(_handle); }
 #endif
+            UpdateImeState();
             RefreshClickThrough();
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (enterImmersive || enableImmersiveControl) { ShowWindow(_handle, 9); SetForegroundWindow(_handle); SetFocus(_handle); }
+#endif
             Emit(layout.requestId, false);
         }
         public void ApplyInputZones(string json)
@@ -163,11 +196,11 @@ namespace Katarune.Avatar
         {
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             if (_controller == null || _handle == IntPtr.Zero) return;
-            var capturing = _dragging || _rotating;
+            var capturing = _dragging || _rotating || (_immersive && _adjusting && _rig?.CursorCaptured == true);
             var interactive = false;
             if (_immersive && GetCursorPos(out var fullCursor))
                 interactive = IsInControlArea(fullCursor.x, fullCursor.y, ReadRect(), _inputZones);
-            if (_adjusting && !capturing && GetCursorPos(out var cursor))
+            if (!_immersive && _adjusting && !capturing && GetCursorPos(out var cursor))
                 interactive = IsInControlArea(cursor.x, cursor.y, ControlRect(), _inputZones);
             var clickThrough = !capturing && !interactive;
             if (_controller.isClickThrough != clickThrough) _controller.isClickThrough = clickThrough;
@@ -179,29 +212,53 @@ namespace Katarune.Avatar
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             if (_handle == IntPtr.Zero) return;
             if (Time.unscaledTime >= _nextPolicyCheck) { _nextPolicyCheck = Time.unscaledTime + 1f; RestoreTopmost(); }
-            if (_rotating && (GetAsyncKeyState(1) & 0x8000) == 0) _rotating = false;
-            if (_dragging && (GetAsyncKeyState(4) & 0x8000) == 0) _dragging = false;
+            if (_rig == null) return;
+            var input = _rig.Controls;
+            if (_rotating && !input.Primary.IsPressed()) _rotating = false;
+            if (_dragging && !input.Middle.IsPressed()) _dragging = false;
             RefreshClickThrough();
-            if (_immersive && Input.GetKeyDown(KeyCode.Escape))
+            var isForeground = IsForegroundWindowActive();
+            if (_immersive && !_controller.isClickThrough && !isForeground &&
+                (input.Primary.WasPressedThisFrame() || input.Middle.WasPressedThisFrame()))
             {
-                _immersive = false;
-                _controller.isTopmost = true;
-                _rig?.SetPresentationMode(false, _rig.CameraView);
-                RestoreTopmost();
-                RefreshClickThrough();
-                Emit("", false);
+                SetForegroundWindow(_handle);
+                SetFocus(_handle);
+                isForeground = IsForegroundWindowActive();
             }
-            if (_adjusting) {
-                if (Input.GetKeyDown(KeyCode.Escape)) { _adjusting = false; _dragging = _rotating = false; _controller.isClickThrough = true; _rig?.SetCharacterShowcaseControlEnabled(false); }
-                if (Input.GetMouseButtonDown(0) && !_controller.isClickThrough) _rotating = true;
-                if (Input.GetMouseButtonDown(2) && !_controller.isClickThrough) { _dragging = true; GetCursorPos(out _grab); }
+            var escPressed = isForeground && input.Escape.WasPressedThisFrame();
+            if (_immersive && escPressed)
+            {
+                if (_adjusting)
+                {
+                    _adjusting = false;
+                    _rig?.SetImmersiveControlEnabled(false);
+                    UpdateImeState();
+                    RefreshClickThrough();
+                    Emit("", false);
+                }
+                else
+                {
+                    _immersive = false;
+                    _controller.isTopmost = true;
+                    _rig?.SetImmersiveControlEnabled(false);
+                    _rig?.SetPresentationMode(false, _rig.CameraView);
+                    UpdateImeState();
+                    RestoreTopmost();
+                    RefreshClickThrough();
+                    Emit("", false);
+                }
+            }
+            if (!_immersive && _adjusting) {
+                if (escPressed) { _adjusting = false; _dragging = _rotating = false; _controller.isClickThrough = true; _rig?.SetCharacterShowcaseControlEnabled(false); }
+                if (input.Primary.WasPressedThisFrame() && !_controller.isClickThrough) _rotating = true;
+                if (input.Middle.WasPressedThisFrame() && !_controller.isClickThrough) { _dragging = true; GetCursorPos(out _grab); }
                 if (_dragging) {
                     _userChanged = true;
                     GetCursorPos(out var cursor);
                     _rig?.MoveDesktopByPixels(cursor.x - _grab.x, cursor.y - _grab.y);
                     _grab = cursor;
                 }
-                var scroll = Input.mouseScrollDelta.y;
+                var scroll = input.Scroll.ReadValue<float>();
                 if (scroll != 0 && !_controller.isClickThrough) {
                     _userChanged = true;
                     _rig?.ZoomDesktop(scroll);
@@ -219,7 +276,7 @@ namespace Katarune.Avatar
                 return new Vector2((point.x-r.x)*(float)Screen.width/r.width, Screen.height-(point.y-r.y)*(float)Screen.height/r.height);
             }
 #endif
-            return Input.mousePosition;
+            return UnityEngine.InputSystem.Mouse.current?.position.ReadValue() ?? Vector2.zero;
         }
         private Rectangle ReadRect()
         {
@@ -236,15 +293,41 @@ namespace Katarune.Avatar
             var pitch = _rig?.DesktopPitch ?? 4;
             // Programmatic placement never becomes a new user preference. Manual
             // rotation includes its inertial tail, which changes the target pose.
-            var changed = _userChanged || (_adjusting && (yaw != _reportedYaw || pitch != _reportedPitch));
+            var changed = !_immersive && (_userChanged || (_adjusting && (yaw != _reportedYaw || pitch != _reportedPitch)));
             var center = _rig?.DesktopCenter ?? new Vector2(.78f, .5f);
             var json = JsonUtility.ToJson(new Report { requestId=requestId ?? "", layoutId=_layoutId, mode=_immersive ? "immersive" : "desktop", cameraView=_rig?.CameraView ?? "center", userChanged=changed, rect=ReadRect(), yaw=yaw, pitch=pitch, x=center.x, y=center.y, height=_rig?.DesktopHeight ?? .65f, adjusting=_adjusting, moving=moving, restored=_policyRestored });
             _reportedYaw=yaw; _reportedPitch=pitch;
             _policyRestored=_userChanged=false;
             if (json == _lastReport) return; _lastReport=json; StateChanged?.Invoke(json);
         }
+        internal bool IsForegroundWindowActive()
+        {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            EnsureWindowHandle();
+            if (_handle == IntPtr.Zero) return false;
+            var foreground = GetForegroundWindow();
+            if (foreground == IntPtr.Zero) return false;
+            if (foreground == _handle) return true;
+            GetWindowThreadProcessId(foreground, out var pid);
+            return pid != 0 && pid == _processId;
+#else
+            return Application.isFocused;
+#endif
+        }
+
         private void OnApplicationFocus(bool focused) { if (focused) _policyRestored = true; }
-        private void OnDestroy() { if (_controller != null) _controller.OnStateChanged -= OnWindowChanged; }
+        private void OnDestroy()
+        {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+            if (_imeDetached && _handle != IntPtr.Zero)
+            {
+                ImmAssociateContext(_handle, _savedImeContext);
+                _imeDetached = false;
+            }
+#endif
+
+            if (_controller != null) _controller.OnStateChanged -= OnWindowChanged;
+        }
         [StructLayout(LayoutKind.Sequential)] private struct Point { public int x,y; }
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int left,top,right,bottom; }
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
@@ -252,6 +335,7 @@ namespace Katarune.Avatar
         {
             if (_handle != IntPtr.Zero) return;
             using var process = System.Diagnostics.Process.GetCurrentProcess();
+            _processId = (uint)process.Id;
             EnumWindows((candidate, _) => {
                 GetWindowThreadProcessId(candidate, out var id);
                 var name = new System.Text.StringBuilder(64); GetClassName(candidate, name, 64);
@@ -267,11 +351,13 @@ namespace Katarune.Avatar
         [DllImport("user32.dll", EntryPoint="GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr window);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+        [DllImport("imm32.dll")] private static extern IntPtr ImmAssociateContext(IntPtr window, IntPtr context);
 #endif
     }
 }

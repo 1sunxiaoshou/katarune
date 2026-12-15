@@ -234,6 +234,11 @@ namespace Katarune.Avatar
         public string ActionFor(string instanceId) { foreach (var id in _layers.Keys) if (InstanceFor(id) == instanceId) return id; return null; }
         public PerformanceInstanceState? GetState(string instanceId) => _lanes[0].GetState(instanceId);
         public void Cancel(bool notify = true) { foreach (var lane in _lanes) lane.Cancel(notify); }
-        public void Tick(float deltaTime) { foreach (var lane in _lanes) lane.Tick(deltaTime); }
+        public void Tick(float deltaTime, float? bodyDeltaTime = null)
+        {
+            _lanes[0].Tick(bodyDeltaTime ?? deltaTime);
+            _lanes[1].Tick(deltaTime);
+            _lanes[2].Tick(deltaTime);
+        }
     }
 }

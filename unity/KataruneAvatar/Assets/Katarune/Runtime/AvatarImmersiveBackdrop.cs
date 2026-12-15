@@ -18,6 +18,9 @@ namespace Katarune.Avatar
         private float _motionTime;
         private bool _visible;
         private static readonly int StageId = Shader.PropertyToID("_KataruneStage");
+        private static readonly int ThirdPersonId = Shader.PropertyToID("_KataruneThirdPerson");
+        private bool _thirdPerson;
+        internal const int FootSurfaceLayer = 8;
         private GameObject _world;
         private MeshRenderer _renderer;
         private Vector3 _actorPosition;
@@ -49,6 +52,10 @@ namespace Katarune.Avatar
                 {
                     world = Instantiate(prefab);
                     world.SetActive(false);
+                    // Keep fine rug relief for shoe probes. The capsule travels on the flat floor.
+                    foreach (var surface in world.GetComponentsInChildren<MeshCollider>(true))
+                        if (surface.sharedMesh != null && surface.sharedMesh.name == "Rug")
+                            surface.gameObject.layer = FootSurfaceLayer;
                 }
                 EnsureSurface();
             }
@@ -72,6 +79,13 @@ namespace Katarune.Avatar
         private static Material CreateScreenMaterial() => new Material(
             Resources.Load<Shader>(AvatarBackgroundCatalog.ShaderPath)
                 ?? throw new InvalidOperationException("背景合成 Shader 缺失。"));
+
+        internal void SetThirdPerson(bool enabled)
+        {
+            if (_thirdPerson == enabled) return;
+            _thirdPerson = enabled;
+            Shader.SetGlobalFloat(ThirdPersonId, enabled ? 1f : 0f);
+        }
 
         internal void SetActorPosition(Vector3 position)
         {
@@ -127,6 +141,7 @@ namespace Katarune.Avatar
 
         private void OnDestroy()
         {
+            SetThirdPerson(false);
             Release(_world);
             Release(_surface);
             Release(_mesh);

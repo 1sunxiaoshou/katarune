@@ -8,6 +8,7 @@
     "Katarune.Avatar.Motion",
     "Katarune.Avatar.Runtime",
     "Katarune.Avatar.UniVrm",
+    "Unity.Animation.Rigging",
     "VRM10.MToon10"
   ],
   "includePlatforms": ["Editor"],

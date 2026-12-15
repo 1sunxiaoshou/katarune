@@ -4,6 +4,7 @@ import { EventEmitter, once } from "node:events";
 import { connect, type Socket } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { desktopCommandSchema } from "../src/shared/avatarDesktop";
 import { AvatarService } from "../src/main/avatar/avatarService";
 import { SpeechServiceError } from "../src/main/speech/ttsService";
 import { avatarReplySchema, type AvatarCapabilities } from "../src/shared/avatar";
@@ -772,4 +773,30 @@ it("keeps the microphone choice on the active connection and reports actual play
 it("prepares the microphone at startup when the saved preference is enabled", async () => {
   const { service } = await launch(undefined, () => true);
   expect(service.status.voice).toEqual({ desired: true, phase: "preparing", error: null });
+});
+
+it("validates capsule move-input commands and forwards window-move-input payloads", async () => {
+  const { service, requests } = await launch();
+  const parsed = desktopCommandSchema.parse({
+    operation: "move-input",
+    moveInput: { x: -1, z: 1, sprint: true, walkHeld: false, walkToggleSeq: 2, jumpSeq: 1 },
+  });
+  expect(() =>
+    desktopCommandSchema.parse({
+      operation: "move-input",
+      moveInput: { x: 2, z: 0, sprint: false, walkHeld: false, walkToggleSeq: 0, jumpSeq: 0 },
+    }),
+  ).toThrow();
+  expect(() =>
+    desktopCommandSchema.parse({
+      operation: "move-input",
+      moveInput: { x: 0, z: 0, sprint: false, walkHeld: false, walkToggleSeq: -1, jumpSeq: 0 },
+    }),
+  ).toThrow();
+  service.sendMoveInput(parsed.moveInput!);
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toEqual({
+    type: "window-move-input",
+    value: JSON.stringify(parsed.moveInput),
+  });
 });

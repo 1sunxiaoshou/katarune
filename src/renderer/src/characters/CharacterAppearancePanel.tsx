@@ -200,7 +200,8 @@ export function CharacterAppearancePanel({
                     </span>
                     <small>
                       v{version} · {pack.actions.length} 个动作
-                      {body?.walk ? " · 可行走" : ""}
+                      {body?.walk || body?.gaits?.length ? " · 可行走" : ""}
+                      {body?.grounding ? " · 足部贴地" : ""}
                       {author ? ` · ${author}` : ""}
                     </small>
                   </span>

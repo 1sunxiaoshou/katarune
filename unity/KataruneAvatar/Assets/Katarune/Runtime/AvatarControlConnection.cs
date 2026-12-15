@@ -328,6 +328,9 @@ namespace Katarune.Avatar
                 case "window-input-zones":
                     _window?.ApplyInputZones(request.value);
                     return;
+                case "window-move-input":
+                    _rig?.ApplyRemoteMoveInput(request.value);
+                    return;
                 case "run-start":
                     if (_danceRequest != null && _danceRequest.runId != request.runId)
                         _chatOnlyRuns.Add(request.runId);

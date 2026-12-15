@@ -8,6 +8,8 @@
     "Katarune.Avatar.UniVrm",
     "VRM10",
     "UniGLTF",
+    "Unity.InputSystem",
+    "Unity.InputSystem.TestFramework",
     "UniHumanoid",
     "Unity.RenderPipelines.Universal.Runtime",
     "Unity.RenderPipelines.Core.Runtime"

@@ -20,11 +20,29 @@ namespace Katarune.Avatar
     {
         public float standingRootY, height, radius;
         public AvatarPackageWalk walk;
+        public AvatarPackageWalk[] gaits;
+        public AvatarPackageGrounding grounding;
     }
     [Serializable] public sealed class AvatarPackageWalk
     {
         public string action;
         public float metersPerSecond;
+        public AvatarPackageStride stride;
+    }
+    [Serializable] public sealed class AvatarPackageStride
+    {
+        public float cycleMeters;
+        public float[] left, right;
+    }
+    [Serializable] public sealed class AvatarPackageGrounding
+    {
+        public float ankleHeight, heel, toe, halfWidth, toeLift, maxPelvisOffset;
+        public AvatarPackageStance[] poses;
+    }
+    [Serializable] public sealed class AvatarPackageStance
+    {
+        public string action;
+        public float left, right;
     }
     [Serializable] public sealed class AvatarPackageAction
     {

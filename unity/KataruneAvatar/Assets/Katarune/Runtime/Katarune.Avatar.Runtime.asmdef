@@ -7,6 +7,9 @@
     "Katarune.Avatar.Motion",
     "Katarune.Avatar.UniVrm",
     "Kirurobo.UniWindowController",
+    "Unity.Cinemachine",
+    "Unity.InputSystem",
+    "Unity.Animation.Rigging",
     "Unity.RenderPipelines.Universal.Runtime",
     "Unity.RenderPipelines.Core.Runtime"
   ]

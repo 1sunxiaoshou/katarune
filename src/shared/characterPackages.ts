@@ -140,6 +140,30 @@ export const packageActionSchema = z.strictObject({
   key: actionKey, name: text(80), description: text(1000, true), playback: actionPlaybackSchema,
 });
 export type PackageAction = z.infer<typeof packageActionSchema>;
+const unitWeight = z.number().min(0).max(1);
+const contactInterval = z.tuple([unitWeight, unitWeight]).refine(
+  ([start, end]) => start !== end && Math.abs(start - end) < 1,
+  "支撑区间必须包含落地和抬脚两个不同的时刻。",
+);
+const strideSchema = z.strictObject({
+  cycleMeters: z.number().min(0.1).max(8),
+  left: contactInterval,
+  right: contactInterval,
+});
+const gaitSchema = z.strictObject({
+  action: actionKey,
+  metersPerSecond: z.number().min(0.1).max(8),
+  stride: strideSchema.optional(),
+});
+const groundingSchema = z.strictObject({
+  ankleHeight: z.number().min(0.01).max(0.35),
+  heel: z.number().min(0).max(0.18),
+  toe: z.number().min(0.02).max(0.4),
+  halfWidth: z.number().min(0.01).max(0.14),
+  toeLift: z.number().min(0).max(0.12),
+  maxPelvisOffset: z.number().min(0.01).max(0.25),
+  poses: z.array(z.strictObject({ action: actionKey, left: unitWeight, right: unitWeight })).max(256).optional(),
+});
 export const characterPackageManifestSchema = z.strictObject({
   ...manifestFields,
   formatVersion: z.literal(3),
@@ -147,10 +171,9 @@ export const characterPackageManifestSchema = z.strictObject({
     standingRootY: z.number().min(-2).max(2),
     height: z.number().min(0.4).max(2.5),
     radius: z.number().min(0.08).max(0.5),
-    walk: z.strictObject({
-      action: actionKey,
-      metersPerSecond: z.number().min(0.1).max(3),
-    }).optional(),
+    walk: gaitSchema.extend({ metersPerSecond: z.number().min(0.1).max(3) }).optional(),
+    gaits: z.array(gaitSchema).max(16).optional(),
+    grounding: groundingSchema.optional(),
   }).optional(),
   actions: z.array(packageActionSchema).max(256),
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
@@ -172,13 +195,23 @@ export const characterPackageManifestSchema = z.strictObject({
   if (manifest.body) {
     if (manifest.body.radius * 2 >= manifest.body.height)
       context.addIssue({ code: "custom", path: ["body", "radius"], message: "碰撞体直径必须小于高度。" });
-    const walk = manifest.body.walk;
-    if (walk) {
-      const clip = actions.get(walk.action)?.playback;
-      if (walk.action === manifest.idle?.base || clip?.kind !== "loop" ||
-          (clip.layer ?? "body") !== "body" || clip.blending === "additive" || clip.enter || clip.exit)
-        context.addIssue({ code: "custom", path: ["body", "walk", "action"], message: "行走必须引用包内独立的全身循环动作，不含进退段。" });
-    }
+    const { walk, gaits, grounding } = manifest.body;
+    if (grounding && grounding.toeLift >= grounding.ankleHeight)
+      context.addIssue({ code: "custom", path: ["body", "grounding", "toeLift"], message: "鞋尖上翘量须小于脚踝高度。" });
+    const configured = new Set<string>();
+    const checkBody = (key: string, path: (string | number)[], moving: boolean) => {
+      const clip = actions.get(key)?.playback;
+      if (configured.has(key) || key === manifest.idle?.base || !clip || clip.kind === "performance" ||
+          (clip.layer ?? "body") !== "body" || clip.blending === "additive" ||
+          (moving && (clip.kind !== "loop" || clip.enter || clip.exit)))
+        context.addIssue({ code: "custom", path: ["body", ...path, "action"], message: moving
+          ? "每种步态须引用独立的全身循环动作，不含进退段。"
+          : "站姿须引用独立的全身普通动作。" });
+      configured.add(key);
+    };
+    if (walk) checkBody(walk.action, ["walk"], true);
+    gaits?.forEach((gait, i) => checkBody(gait.action, ["gaits", i], true));
+    grounding?.poses?.forEach((pose, i) => checkBody(pose.action, ["grounding", "poses", i], false));
   }
   if (manifest.idle?.base) check(manifest.idle.base, ["idle", "base"], "loop");
   const variations = manifest.idle?.variations ?? [];

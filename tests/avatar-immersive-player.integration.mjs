@@ -61,10 +61,10 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
     child.on("error", error => { failure = error; });
     child.on("exit", code => { failure = new Error(`Player exited early: ${code}`); });
     await until(() => messages.some(m => m.type === "ready"), "Player did not become ready");
-    const layout = async (mode, view = cameraView, applyGeometry = false) => {
+    const layout = async (mode, view = cameraView, applyGeometry = false, adjusting = false) => {
       const requestId = randomUUID();
       socket.write(JSON.stringify({ type: "window-layout", value: JSON.stringify({
-        requestId, mode, cameraView: view, applyGeometry, rect, adjusting: false,
+        requestId, mode, cameraView: view, applyGeometry, rect, adjusting,
         x: .78, y: .5, height: .65, yaw: 18, pitch: 4,
       }) }) + "\n");
       await until(() => messages.some(m => m.type === "window-state" && m.requestId === requestId), "Layout acknowledgement missing");
@@ -80,6 +80,27 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
     const entered = await layout("immersive");
     assert.equal(entered.mode, "immersive");
     assert.equal(entered.cameraView, cameraView);
+    if (backgroundOverride === "apricot-room" && cameraView === "center") {
+      const controlling = await layout("immersive", cameraView, false, true);
+      assert.equal(controlling.adjusting, true);
+      const move = async (key, input) => {
+        const action = pack.actions.find(a => a.key === key);
+        assert.ok(action, `Default package is missing ${key}`);
+        const first = messages.length;
+        socket.write(JSON.stringify({ type: "window-move-input", value: JSON.stringify({
+          x: 0, z: 0, sprint: false, walkHeld: false, walkToggleSeq: 0, jumpSeq: 0, ...input,
+        }) }) + "\n");
+        await until(() => messages.slice(first).some(m => m.type === "presentation" && m.action === action.id),
+          `Controller did not enter ${key}`);
+      };
+      await move("run", { z: 1 });
+      await move("sprint", { x: 1, sprint: true });
+      await move("walk", { x: -1, walkHeld: true });
+      await move("jump", { jumpSeq: 1 });
+      const exitedControl = await layout("immersive", cameraView, false, false);
+      assert.equal(exitedControl.mode, "immersive");
+      assert.equal(exitedControl.adjusting, false);
+    }
     if (backgroundOverride === "apricot-room" && cameraView === "fullbody") {
       const walk = pack.actions.find(action => action.key === pack.body?.walk?.action);
       assert.ok(walk, "The default body must expose its calibrated walk");

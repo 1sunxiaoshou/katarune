@@ -1,12 +1,62 @@
 {
   "formatVersion": 3,
   "name": "春原心奈",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "body": {
     "standingRootY": 0.027,
     "height": 1.4,
     "radius": 0.21,
-    "walk": { "action": "walk", "metersPerSecond": 1.1 }
+    "grounding": {
+      "ankleHeight": 0.1085,
+      "heel": 0.028,
+      "toe": 0.161,
+      "halfWidth": 0.036,
+      "toeLift": 0.0095,
+      "maxPelvisOffset": 0.085,
+      "poses": [
+        { "action": "idle-variation-01", "left": 1, "right": 1 },
+        { "action": "idle-variation-02", "left": 1, "right": 1 },
+        { "action": "talk", "left": 1, "right": 1 },
+        { "action": "think", "left": 1, "right": 1 },
+        { "action": "cheer", "left": 1, "right": 1 },
+        { "action": "encourage", "left": 1, "right": 1 },
+        { "action": "confused", "left": 1, "right": 1 },
+        { "action": "shrug", "left": 1, "right": 1 },
+        { "action": "point", "left": 1, "right": 1 },
+        { "action": "akimbo", "left": 1, "right": 1 },
+        { "action": "hold-arms", "left": 1, "right": 1 },
+        { "action": "afraid", "left": 1, "right": 1 },
+        { "action": "downcast", "left": 1, "right": 1 },
+        { "action": "alert", "left": 1, "right": 1 },
+        { "action": "read", "left": 1, "right": 1 },
+        { "action": "whisper", "left": 1, "right": 1 },
+        { "action": "point-left", "left": 1, "right": 1 },
+        { "action": "point-right", "left": 1, "right": 1 },
+        { "action": "crouch-idle", "left": 1, "right": 1 }
+      ]
+    },
+    "walk": {
+      "action": "walk",
+      "metersPerSecond": 1.11,
+      "stride": { "cycleMeters": 1.26, "left": [0.46, 0.94], "right": [0.96, 0.44] }
+    },
+    "gaits": [
+      {
+        "action": "run",
+        "metersPerSecond": 4.09,
+        "stride": { "cycleMeters": 2.96, "left": [0.74, 0.99], "right": [0.24, 0.49] }
+      },
+      {
+        "action": "sprint",
+        "metersPerSecond": 5.47,
+        "stride": { "cycleMeters": 2.94, "left": [0.44, 0.71], "right": [0.94, 0.22] }
+      },
+      {
+        "action": "crouch-walk",
+        "metersPerSecond": 0.8,
+        "stride": { "cycleMeters": 0.99, "left": [0.49, 0.93], "right": [0.99, 0.43] }
+      }
+    ]
   },
   "portrait": "avatar/portrait.png",
   "thumbnail": "avatar/thumbnail.png",
@@ -326,7 +376,7 @@
     {
       "key": "run",
       "name": "跑步",
-      "description": "原地循环动作；场景位移由移动控制器驱动。",
+      "description": "在沉浸卧室中向前跑步，遇到障碍停止，其他场景原地演示。",
       "playback": {
         "kind": "loop",
         "layer": "body",
@@ -336,7 +386,7 @@
     {
       "key": "sprint",
       "name": "冲刺",
-      "description": "原地循环动作；场景位移由移动控制器驱动。",
+      "description": "在沉浸卧室中向前冲刺，遇到障碍停止，其他场景原地演示。",
       "playback": {
         "kind": "loop",
         "layer": "body",
@@ -596,7 +646,7 @@
     {
       "key": "crouch-walk",
       "name": "蹲伏行走",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
+      "description": "在沉浸卧室中向前蹲伏行走，遇到障碍停止，其他场景原地演示。",
       "playback": {
         "kind": "loop",
         "layer": "body",

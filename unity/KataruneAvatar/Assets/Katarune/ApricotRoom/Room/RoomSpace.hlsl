@@ -2,6 +2,7 @@
 #define KATARUNE_ROOM_INCLUDED
 // The cutaway follows the avatar. Paint coordinates stay in the fixed room.
 float4 _KataruneStage;
+float _KataruneThirdPerson;
 float3 RoomPoint(float3 positionWS)
 {
     float3 p = positionWS / 1.16;
@@ -12,6 +13,7 @@ float3 RoomPoint(float3 positionWS)
 // continuous even in the wide full-body view and preserve the walls behind it.
 void RoomCutaway(float3 positionWS)
 {
+    if (_KataruneThirdPerson > .5) return;
     float2 front = _WorldSpaceCameraPos.xz - _KataruneStage.xz;
     float2 delta = positionWS.xz - _KataruneStage.xz;
     float depth = dot(delta,front) / max(.001,length(front));

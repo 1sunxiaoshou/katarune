@@ -350,8 +350,29 @@ namespace Katarune.Avatar
         private long _danceRevision;
         private Quaternion[] _danceBaseRotations;
         private Vector3[] _danceBasePositions;
-        internal AvatarPackageBody Body { get; private set; }
-        internal string WalkId { get; private set; }
+        private AvatarBodyProfile _profile;
+        private AvatarPackageWalk _measuredGait;
+        private float _measuredDistance;
+        internal AvatarBodyProfile BodyProfile => _profile;
+        internal AvatarPackageBody Body => _profile?.Body;
+        internal AvatarPackageGrounding Grounding => _profile?.Grounding;
+        internal bool CanMove => _profile?.CanMove == true;
+        internal AvatarPackageWalk Gait => DanceActive ? null : _profile?.Gait(_controller.CurrentActionId);
+        internal AvatarPackageStance Stance => DanceActive ? null : _profile?.Stance(_controller.CurrentActionId);
+        internal float GaitPhase => Gait == null ? 0f : _controller.Time / _clips[_controller.CurrentActionId].Main.Duration;
+        internal float BodyBlend => _layers[0].Seconds > 0f ? Mathf.Clamp01(_layers[0].Time / _layers[0].Seconds) : 1f;
+
+        internal Transform ControlBone(HumanBodyBones bone) => _target.GetBoneTransform(bone);
+        internal Vector3 RestOffset(HumanBodyBones parent, HumanBodyBones child) =>
+            _target.Bones[child].InitialTargetGlobalPosition - _target.Bones[parent].InitialTargetGlobalPosition;
+
+        // One sample per simulation frame, consumed only by the matching body loop.
+        internal void SetTravel(AvatarPackageWalk gait, float distance)
+        {
+            _measuredGait = gait;
+            _measuredDistance = distance;
+        }
+
         public bool DanceActive => _danceId != null;
         public string DanceError { get; private set; }
         internal AvatarVrmAnimationTracks AnimationTracks { get; } = new();
@@ -526,30 +547,7 @@ namespace Katarune.Avatar
                     if (instance._variations.Contains(variation.id)) throw new InvalidDataException("待机变化重复。");
                     instance._variations.Add(variation.id);
                 }
-                // JsonUtility may construct an all-default nested object for an omitted field.
-                var body = package.body;
-                if (body != null && (body.height != 0 || body.radius != 0 || body.standingRootY != 0 ||
-                    !string.IsNullOrEmpty(body.walk?.action) || (body.walk?.metersPerSecond ?? 0f) != 0f))
-                {
-                    if (!(body.standingRootY >= -2 && body.standingRootY <= 2 &&
-                          body.height >= .4f && body.height <= 2.5f && body.radius >= .08f &&
-                          body.radius <= .5f && body.radius * 2 < body.height))
-                        throw new InvalidDataException("人物包的站姿或碰撞体尺寸无效。");
-                    instance.Body = body;
-                    var walk = body.walk;
-                    if (walk != null && (!string.IsNullOrEmpty(walk.action) || walk.metersPerSecond != 0f))
-                    {
-                        var action = package.actions?.FirstOrDefault(a => a.key == walk.action);
-                        if (action == null || action.id == package.idle?.@base ||
-                            !(walk.metersPerSecond >= .1f && walk.metersPerSecond <= 3f) ||
-                            action.playback.kind != "loop" || !string.IsNullOrEmpty(action.playback.enter) ||
-                            !string.IsNullOrEmpty(action.playback.exit) ||
-                            (!string.IsNullOrEmpty(action.playback.layer) && action.playback.layer != "body") ||
-                            action.playback.blending == "additive")
-                            throw new InvalidDataException("人物包的行走动作或速度无效。");
-                        instance.WalkId = action.id;
-                    }
-                }
+                instance._profile = new AvatarBodyProfile(package);
                 var roles = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var binding in package.bindings ?? Array.Empty<AvatarActionBinding>())
                     if (binding == null || string.IsNullOrWhiteSpace(binding.role) || !roles.Add(binding.role) || !instance._clips.ContainsKey(binding.actionId) || instance._dances.ContainsKey(binding.actionId)) throw new InvalidDataException("用途绑定无效。");
@@ -605,7 +603,11 @@ namespace Katarune.Avatar
             if (_disposed) return;
             AnimationTracks.Clear();
             deltaTime = Mathf.Max(0f, deltaTime); _idleTime += deltaTime;
-            if (!DanceActive) _controller.Tick(deltaTime);
+            float? bodyDelta = null;
+            if (_measuredGait?.stride?.cycleMeters > 0 && _measuredGait == Gait)
+                bodyDelta = _measuredDistance / _measuredGait.stride.cycleMeters * _clips[_controller.CurrentActionId].Main.Duration;
+            _measuredGait = null;
+            if (!DanceActive) _controller.Tick(deltaTime, bodyDelta);
             if (!DanceActive && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
                 _controller.Request(_variations[UnityEngine.Random.Range(0, _variations.Count)]);
             if (_controller.CurrentActionId != null)

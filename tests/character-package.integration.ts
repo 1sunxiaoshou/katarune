@@ -1,7 +1,7 @@
 import { cameraGlb, packGlb } from "./cameraGlbFixture.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, writeFile, rm, readdir } from "node:fs/promises";
+import { cp, mkdtemp, readFile, writeFile, rm, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,6 +85,23 @@ void app
       );
       assert.equal(builtin.manifest.formatVersion, 3);
       const builtinRuntime = service.runtime(DEFAULT_PACKAGE_ID);
+      // A development copy can predate body profiles. Reuse only byte-identical assets.
+      const stockRoot = join(images, "default-package");
+      const overlayRoot = join(directory, "local-package");
+      await cp(stockRoot, overlayRoot, {
+        recursive: true,
+        filter: path => !/\.(?:mp3|vrma|glb|srt)$/i.test(path),
+      });
+      const overlayManifest = { ...builtin.manifest, body: undefined };
+      await writeFile(join(overlayRoot, "manifest.json"), JSON.stringify(overlayManifest));
+      const overlay = new CharacterPackageService(db, assets, directory, overlayRoot, async () => {}, stockRoot);
+      await overlay.initialize();
+      assert.ok(builtinRuntime.body?.gaits?.length);
+      assert.deepEqual(overlay.runtime(DEFAULT_PACKAGE_ID).body, builtinRuntime.body);
+      await writeFile(join(overlayRoot, "actions/run/motion.bundle"), "different running animation");
+      await overlay.initialize();
+      assert.equal(overlay.runtime(DEFAULT_PACKAGE_ID).body, undefined);
+      await service.initialize();
       assert.equal(builtinRuntime.model, join(images, "default-package/avatar/model.vrm"));
       assert.equal(builtinRuntime.actions.find(a => a.id === builtinRuntime.idle.base)?.playback.motion, join(images, "default-package/actions/idle/motion.bundle"));
       assert.deepEqual(builtinRuntime.idle.variations.map(id => builtinRuntime.actions.find(a => a.id === id)?.key), ["idle-variation-01", "idle-variation-02"]);
@@ -555,6 +572,18 @@ void app
       assert.equal(db.fetchCharacter(original.id).usesPackage, false);
       assert.equal(db.fetchCharacter(original.id).previousPackageId, null);
       assert.deepEqual(reopenedService.runtimeForCharacter(original.id), originalBody);
+
+      const unmounted = originalBody.actions.filter(a => ["walk", "run", "think"].includes(a.key));
+      assert.equal(unmounted.length, 3);
+      for (const action of unmounted) reopenedService.setCharacterActionMount(original.id, action.id, false);
+      const reduced = reopenedService.runtimeForCharacter(original.id).body;
+      assert.ok(reduced?.grounding);
+      assert.equal(reduced.walk, undefined);
+      assert.deepEqual(reduced.gaits, originalBody.body?.gaits?.filter(g => g.action !== "run"));
+      assert.deepEqual(reduced.grounding.poses, originalBody.body?.grounding?.poses?.filter(p => p.action !== "think"));
+      for (const action of unmounted) reopenedService.setCharacterActionMount(original.id, action.id, true);
+      assert.deepEqual(reopenedService.runtimeForCharacter(original.id).body, originalBody.body);
+      assert.deepEqual(reopenedService.runtimeForCharacter(role.id).body, builtinRuntime.body);
 
       // Phase 3: standalone .vrm import (preserves character portrait), single action, and action pack.
       const requiredVrmBones = [

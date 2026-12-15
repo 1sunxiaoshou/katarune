@@ -12,12 +12,14 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   desktopCommandSchema,
+  desktopMoveInputSchema,
   desktopTextSchema,
   avatarDisplayModeSchema,
   avatarCameraViewSchema,
   avatarGazeTrackingModeSchema,
   type AvatarGazeTrackingMode,
   type DesktopCommand,
+  type DesktopMoveInput,
   type DesktopSnapshot,
   type DesktopSurface,
   type DesktopTextResult,
@@ -123,7 +125,8 @@ export class AvatarDesktopWindows {
         const command = desktopCommandSchema.parse(value);
         if (
           command.operation === "capsule-size" ||
-          command.operation === "panel-ready"
+          command.operation === "panel-ready" ||
+          command.operation === "move-input"
         ) {
           await this.command(surface, command);
           return;
@@ -470,6 +473,7 @@ export class AvatarDesktopWindows {
       this.initialized = false;
       this.adjusting = false;
       this.mode = "desktop";
+      this.clearMoveInput();
       this.updateEscapeShortcut();
       this.lastInputZones = "";
       this.cancelLayout();
@@ -597,7 +601,12 @@ export class AvatarDesktopWindows {
       this.prefs.role.height = state.height;
       this.saveSoon();
     }
-    if (this.adjusting && !state.adjusting) this.closePanel();
+    if (this.adjusting && !state.adjusting) {
+      this.adjusting = false;
+      this.clearMoveInput();
+      this.updateEscapeShortcut();
+      if (this.mode === "desktop") this.hidePanel();
+    }
     this.publish();
   }
   private remember(
@@ -630,9 +639,20 @@ export class AvatarDesktopWindows {
     ];
     panel.setBounds(nearestPanelBounds(c, visibleWidth, areas));
   }
+  private clearMoveInput(): void {
+    const empty: DesktopMoveInput = {
+      x: 0,
+      z: 0,
+      sprint: false,
+      walkHeld: false,
+      walkToggleSeq: 0,
+      jumpSeq: 0,
+    };
+    this.avatar.sendMoveInput(empty);
+  }
   private updateEscapeShortcut(): void {
     globalShortcut.unregister("Escape");
-    if (this.adjusting && !this.inputOpen)
+    if (this.mode === "desktop" && this.adjusting && !this.inputOpen)
       globalShortcut.register("Escape", () => this.closePanel());
   }
   private hidePanel(): void {
@@ -644,13 +664,14 @@ export class AvatarDesktopWindows {
   private setAdjusting(adjusting: boolean): void {
     if (this.adjusting === adjusting) return;
     this.adjusting = adjusting;
+    if (!adjusting) this.clearMoveInput();
     this.updateEscapeShortcut();
     // Input mode changes must not round-trip the native position through DIP.
     this.sendLayout(false);
   }
   private closePanel(): void {
     this.hidePanel();
-    this.setAdjusting(false);
+    if (this.mode === "desktop") this.setAdjusting(false);
     this.publish();
   }
   private async command(
@@ -672,6 +693,7 @@ export class AvatarDesktopWindows {
         "panel",
         "close-panel",
         "adjust",
+        "move-input",
         "compact",
         "capsule-size",
       ],
@@ -701,6 +723,7 @@ export class AvatarDesktopWindows {
         if (!this.initialized) throw new Error("请等待角色加载完成。");
         this.mode = avatarDisplayModeSchema.parse(value);
         this.adjusting = false;
+        this.clearMoveInput();
         this.updateEscapeShortcut();
         this.sendLayout(false);
         break;
@@ -716,6 +739,7 @@ export class AvatarDesktopWindows {
       case "input": {
         this.hidePanel();
         this.inputOpen = value === "close" ? false : !this.inputOpen;
+        if (this.inputOpen) this.clearMoveInput();
         this.updateEscapeShortcut();
         break;
       }
@@ -738,6 +762,7 @@ export class AvatarDesktopWindows {
         break;
       case "compact":
         this.compact = !this.compact;
+        this.setAdjusting(false);
         this.closePanel();
         break;
       case "capsule-size":
@@ -750,9 +775,15 @@ export class AvatarDesktopWindows {
         this.closePanel();
         break;
       case "adjust":
-        if (this.mode === "immersive") break;
         this.hidePanel();
         this.setAdjusting(!this.adjusting);
+        break;
+      case "move-input":
+        if (!this.initialized || this.mode !== "immersive" || !this.adjusting || this.inputOpen) {
+          this.clearMoveInput();
+          break;
+        }
+        if (c.moveInput) this.avatar.sendMoveInput(desktopMoveInputSchema.parse(c.moveInput));
         break;
       case "panel-ready": {
         const panel = this.windows.get("panel");

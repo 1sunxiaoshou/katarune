@@ -238,9 +238,11 @@ void app.whenReady().then(async () => {
     ? join(process.resourcesPath, "characters", "default-package")
     : join(app.getAppPath(), "resources", "characters", "default-package");
   const localPackageRoot = join(app.getAppPath(), ".cache", "default-character-package");
+  const useLocalPackage = !app.isPackaged && existsSync(join(localPackageRoot, "manifest.json"));
   characterPackageService = new CharacterPackageService(databaseRuntime, assetService, app.getPath("userData"),
-    !app.isPackaged && existsSync(join(localPackageRoot, "manifest.json")) ? localPackageRoot : builtinPackageRoot,
-    (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted));
+    useLocalPackage ? localPackageRoot : builtinPackageRoot,
+    (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted),
+    useLocalPackage ? builtinPackageRoot : undefined);
   await characterPackageService.initialize();
   avatarService.configurePackages(characterId => characterPackageService!.runtimeForCharacter(characterId));
   registerCharacterPackageHandlers(characterPackageService, databaseRuntime, avatarService);
