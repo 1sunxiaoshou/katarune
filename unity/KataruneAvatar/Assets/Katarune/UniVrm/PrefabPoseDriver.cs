@@ -26,6 +26,7 @@ namespace Katarune.Avatar
         internal Vrm10RuntimeControlRig Rig { get; private set; }
         private Binding[] _bindings;
         private PrefabSprings _springs;
+        private PrefabFace _face;
         internal PackageMotionInstance Motion { private get; set; }
         private Transform _hips, _head;
         private Quaternion _headBind, _look, _neck;
@@ -55,12 +56,14 @@ namespace Katarune.Avatar
             }).ToArray();
             if (TryGetComponent<PrefabSpringProfile>(out var profile))
                 _springs = new PrefabSprings(profile);
+            if (TryGetComponent<KataruneCharacter>(out var config) && config.bindings.Length > 0)
+                _face = new PrefabFace(config);
             ResetPose();
             ApplySoftOutline(outline);
         }
 
         public void ApplySoftOutline(bool enabled) => _outline = enabled ? .35f : .24f;
-        public bool SupportsAffect(AvatarAffectPreset preset) => false;
+        public bool SupportsAffect(AvatarAffectPreset preset) => _face?.SupportsAffect(preset) ?? false;
         public bool TryGetGazeGeometry(out AvatarGazeGeometry geometry)
         {
             geometry = new AvatarGazeGeometry(_head.position,transform.rotation);
@@ -71,8 +74,13 @@ namespace Katarune.Avatar
         {
             _look = Quaternion.Euler(frame.HeadEuler);
             _neck = Quaternion.Euler(frame.NeckEuler);
+            _face?.Apply(frame, Motion?.AnimationTracks, Motion?.DanceActive == true);
         }
-        public void ResetPose() => _look = _neck = Quaternion.identity;
+        public void ResetPose()
+        {
+            _look = _neck = Quaternion.identity;
+            _face?.Reset();
+        }
 
         private void LateUpdate()
         {
@@ -95,11 +103,17 @@ namespace Katarune.Avatar
             foreach (var renderer in _renderers) renderer.SetPropertyBlock(_properties);
         }
 
-        private void OnDisable() => _springs?.Reset();
+        private void OnDisable()
+        {
+            _springs?.Reset();
+            _face?.Reset();
+        }
         private void OnDestroy() => Dispose();
 
         public void Dispose()
         {
+            _face?.Reset();
+            _face = null;
             _springs?.Dispose();
             _springs = null;
             Motion = null;

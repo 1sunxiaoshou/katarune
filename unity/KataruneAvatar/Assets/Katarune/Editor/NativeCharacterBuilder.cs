@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using UniHumanoid;
 using SpringKind = Katarune.Avatar.PrefabSpringProfile.Kind;
+using Channel = Katarune.Avatar.KataruneCharacter.Channel;
 
 namespace Katarune.Avatar.Editor
 {
@@ -18,6 +19,35 @@ namespace Katarune.Avatar.Editor
             ("klee", "Avatar_Loli_Catalyst_Klee", "Loli")
         };
         internal static bool HasModel(string id) => Models.Any(m => m.id == id);
+
+        // Only the local sample set uses these mutually exclusive default poses.
+        // Never guess by substring or change an artist's saved bindings.
+        internal static void BindSampleFace(KataruneCharacter config)
+        {
+            var meshes = config.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var bindings = new List<KataruneCharacter.Binding>();
+            void Pose(Channel channel, string rest, params string[] shapes)
+            {
+                var candidates = meshes.Where(r => r.sharedMesh && r.sharedMesh.GetBlendShapeIndex(rest) >= 0 &&
+                    shapes.All(s => r.sharedMesh.GetBlendShapeIndex(s) >= 0)).ToArray();
+                if (candidates.Length != 1) return;
+                var mesh = candidates[0];
+                float Weight(string name) => mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex(name));
+                if (!Mathf.Approximately(Weight(rest), 100f) || shapes.Any(s => !Mathf.Approximately(Weight(s), 0f))) return;
+                bindings.Add(new KataruneCharacter.Binding { channel = channel, renderer = mesh, shape = rest, weight = 0 });
+                foreach (var shape in shapes)
+                    bindings.Add(new KataruneCharacter.Binding { channel = channel, renderer = mesh, shape = shape, weight = 100 });
+            }
+            Pose(Channel.Blink, "Eye_Default", "Eye_WinkA_L", "Eye_WinkA_R");
+            Pose(Channel.Happy, "Brow_Default", "Brow_Smily_L", "Brow_Smily_R");
+            Pose(Channel.Happy, "Mouth_Default", "Mouth_Smile01");
+            Pose(Channel.Angry, "Brow_Default", "Brow_Angry_L", "Brow_Angry_R");
+            Pose(Channel.Sad, "Brow_Default", "Brow_Trouble_L", "Brow_Trouble_R");
+            Pose(Channel.Surprised, "Brow_Default", "Brow_Up_L", "Brow_Up_R");
+            Pose(Channel.Aa, "Mouth_Default", "Mouth_A01");
+            config.bindings = bindings.ToArray();
+        }
+
         private static readonly Dictionary<string,string> Motions = new()
         {
             ["idle"]="Standby", ["walk"]="WalkCycle", ["run"]="RunCycle", ["sprint"]="SprintCycle",

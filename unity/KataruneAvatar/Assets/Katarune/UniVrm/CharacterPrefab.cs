@@ -19,13 +19,14 @@ namespace Katarune.Avatar
                 throw new InvalidDataException("人物骨架缺少必要节点。");
 
             var vrm = root.GetComponent<Vrm10Instance>();
+            if (root.TryGetComponent<KataruneCharacter>(out var config)) config.ValidateBindings(vrm);
             if (vrm && (!vrm.enabled || !vrm.Vrm || !root.GetComponent<Animator>()))
                 throw new InvalidDataException("VRM Prefab 缺少有效的 VRM 绑定或 Animator。");
             var components = root.GetComponentsInChildren<Component>(true);
             foreach (var component in components)
             {
                 if (!component) throw new InvalidDataException("人物 Prefab 包含丢失的组件。");
-                if (component is Transform or SkinnedMeshRenderer or MeshFilter or MeshRenderer || component == human)
+                if (component is Transform or SkinnedMeshRenderer or MeshFilter or MeshRenderer || component == human || component == config)
                     continue;
                 if (component.gameObject == root && component is PrefabLocomotion movement)
                 {
@@ -39,7 +40,15 @@ namespace Katarune.Avatar
                     if (component is Animator animator && animator.gameObject == root && !animator.runtimeAnimatorController)
                         continue;
                 }
-                else if (component is PrefabSpringProfile && component.gameObject == root) continue;
+                else if (component is PrefabSpringProfile profile && component.gameObject == root)
+                {
+                    if (profile.chains == null || profile.chains.Length == 0 || profile.volumes == null ||
+                        profile.volumes.Any(v => !v.bone || !v.bone.IsChildOf(root.transform)) ||
+                        profile.chains.Any(c => c.joints == null || c.joints.Length < 2 ||
+                            c.joints.Any(j => !j || !j.IsChildOf(root.transform))))
+                        throw new InvalidDataException("请检查人物物理链的关节与碰撞体引用。");
+                    continue;
+                }
                 throw new InvalidDataException($"人物 Prefab 不支持组件 {component.GetType().Name} ({component.name})。");
             }
 

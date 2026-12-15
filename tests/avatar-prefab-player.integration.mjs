@@ -16,7 +16,8 @@ const output = resolve(".test-dist/prefab-player");
 const startup = join(output, "startup.json");
 const log = join(output, "player.log");
 const compiled = await loadPrefabCharacter("default");
-const native = await loadPrefabCharacter(process.argv[2] ?? "klee");
+const nativeId = process.argv[2] ?? "klee";
+const native = await loadPrefabCharacter(nativeId);
 assert.notEqual(native.model, compiled.model);
 const { runtime: legacy } = await loadDefaultRuntimePackage(resolve("resources/characters/default-package"));
 await Promise.all([player, compiled.model, native.model].map(file => access(file)));
@@ -60,7 +61,7 @@ async function ready(pkg, from) {
   const { capabilities } = await wait(m => m.type === "ready" &&
     m.capabilities.actions.some(a => a.id === pkg.actions[0].id), from);
   assert.deepEqual(capabilities.actions.map(a => a.id).sort(), pkg.actions.map(a => a.id).sort());
-  if (pkg !== native) assert.ok(capabilities.expressions.includes("happy"));
+  if (pkg !== native || nativeId === "klee") assert.ok(capabilities.expressions.includes("happy"));
 }
 async function load(pkg) {
   const start = messages.length;
@@ -109,6 +110,13 @@ try {
   await walk(compiled);
   await request("validate-package", JSON.stringify(compiled));
   await load(native);
+  if (nativeId === "klee") {
+    await request("expression", "happy");
+    await delay(1400);
+    assert.ok((await frames()).some(f => f.modelPath === native.model && f.happy > 0.1 &&
+      ["Mouth_Smile01", "Brow_Smily_L"].every(name => f.morphs.some(m => m.name === name && m.weight > 0.1))),
+      "expected the native sample smile on both mouth and brow meshes");
+  }
   await request("load-package", JSON.stringify({ ...native, body: { ...native.body, height: 0 } }), false);
   await walk(native);
   await Promise.all([request("load-package", JSON.stringify(compiled), false), load(native)]);

@@ -29,17 +29,8 @@ namespace Katarune.Avatar
             _rig = _runtime.ControlRig ?? prefabRig
                 ?? throw new InvalidOperationException("The VRM was loaded without a normalized control rig.");
 
-            _supportedExpressions = new HashSet<ExpressionKey>(ExpressionKey.Comparer);
-            foreach (var (_, clip) in _instance.Vrm.Expression.Clips)
-            {
-                if (!HasBindings(clip)) continue;
-                _supportedExpressions.Add(_instance.Vrm.Expression.CreateKey(clip));
-            }
-            _customExpressions = _supportedExpressions
-                .Where(key => key.Preset == ExpressionPreset.custom)
-                .GroupBy(key => key.Name, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-            _affectFallbacks = BuildAffectFallbacks();
+            _supportedExpressions = ReadExpressions(instance, out _customExpressions);
+            _affectFallbacks = BuildAffectFallbacks(_customExpressions);
             var affectCapabilities = string.Join(",", Enum.GetValues(typeof(AvatarAffectPreset))
                 .Cast<AvatarAffectPreset>()
                 .Select(preset => $"{preset}:{(SupportsAffect(preset) ? "yes" : "no")}"));
@@ -274,8 +265,29 @@ namespace Katarune.Avatar
             }
         }
 
-        private Dictionary<AvatarAffectPreset, CustomExpressionBinding[]> BuildAffectFallbacks()
+        // Also used by the Inspector. Reading the asset must not create a VRM runtime.
+        internal static HashSet<ExpressionKey> ReadExpressions(Vrm10Instance instance, out Dictionary<string, ExpressionKey> custom)
         {
+            var keys = new HashSet<ExpressionKey>(ExpressionKey.Comparer);
+            foreach (var (_, clip) in instance.Vrm.Expression.Clips)
+                if (HasBindings(clip)) keys.Add(instance.Vrm.Expression.CreateKey(clip));
+            custom = keys.Where(key => key.Preset == ExpressionPreset.custom)
+                .GroupBy(key => key.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            return keys;
+        }
+
+        internal static Dictionary<AvatarAffectPreset, CustomExpressionBinding[]> BuildAffectFallbacks(Dictionary<string, ExpressionKey> custom)
+        {
+            CustomExpressionBinding[] BuildBindings(params (string Name, float Multiplier)[] candidates)
+            {
+                var bindings = new List<CustomExpressionBinding>();
+                foreach (var candidate in candidates)
+                    if (custom.TryGetValue(candidate.Name, out var key))
+                        bindings.Add(new CustomExpressionBinding(key, candidate.Multiplier));
+                return bindings.ToArray();
+            }
+
             return new Dictionary<AvatarAffectPreset, CustomExpressionBinding[]>
             {
                 [AvatarAffectPreset.Happy] = BuildBindings(
@@ -298,19 +310,6 @@ namespace Katarune.Avatar
             };
         }
 
-        private CustomExpressionBinding[] BuildBindings(params (string Name, float Multiplier)[] candidates)
-        {
-            var bindings = new List<CustomExpressionBinding>();
-            foreach (var candidate in candidates)
-            {
-                if (_customExpressions.TryGetValue(candidate.Name, out var key))
-                {
-                    bindings.Add(new CustomExpressionBinding(key, candidate.Multiplier));
-                }
-            }
-            return bindings.ToArray();
-        }
-
         private void SetCustomWeight(string name, float value)
         {
             if (_customExpressions.TryGetValue(name, out var key)) SetWeight(key, value);
@@ -324,7 +323,7 @@ namespace Katarune.Avatar
                     || (expression.MaterialUVBindings?.Length ?? 0) > 0);
         }
 
-        private static ExpressionKey GetAffectKey(AvatarAffectPreset preset)
+        internal static ExpressionKey GetAffectKey(AvatarAffectPreset preset)
         {
             switch (preset)
             {
@@ -351,7 +350,7 @@ namespace Katarune.Avatar
             public Quaternion LocalRotation { get; }
         }
 
-        private readonly struct CustomExpressionBinding
+        internal readonly struct CustomExpressionBinding
         {
             public CustomExpressionBinding(ExpressionKey key, float multiplier)
             {

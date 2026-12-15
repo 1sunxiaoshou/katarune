@@ -5,6 +5,7 @@ using System.Linq;
 using UniGLTF;
 using UniVRM10;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -13,6 +14,26 @@ namespace Katarune.Avatar.Editor
     public static class CharacterPrefabBuilder
     {
         private const string Staging = "Assets/KataruneLocal/CharacterPrefabs";
+        private const string CreateMenu = "Assets/Katarune/创建可编辑人物";
+
+        [MenuItem(CreateMenu, true)]
+        private static bool CanCreate()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || Selection.activeObject is not GameObject asset)
+                return false;
+            var path = AssetDatabase.GetAssetPath(asset);
+            return path.StartsWith("Assets/", StringComparison.Ordinal) && AssetDatabase.IsMainAsset(asset) &&
+                (path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [MenuItem(CreateMenu)]
+        private static void Create()
+        {
+            var source = AssetDatabase.GetAssetPath(Selection.activeObject);
+            var destination = AssetDatabase.GenerateUniqueAssetPath(source[..source.LastIndexOf('.')] + ".character.prefab");
+            Selection.activeObject = PrepareVariant(source, destination);
+            EditorGUIUtility.PingObject(Selection.activeObject);
+        }
 
         // Only the import step depends on the source format. Keep the original VRM outside Assets.
         private static string ImportDefault()
@@ -45,11 +66,49 @@ namespace Katarune.Avatar.Editor
             finally { Object.DestroyImmediate(root); }
         }
 
-        internal static AssetBundleBuild Model(string id, string path)
+        // Keep authored overrides out of the generated import. Rebuilding the
+        // base must never recreate or silently replace a damaged variant.
+        internal static GameObject PrepareVariant(string source, string destination, Action<KataruneCharacter> initialize = null)
         {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var template = AssetDatabase.LoadAssetAtPath<GameObject>(source);
+            if (!template) throw new InvalidDataException($"找不到人物底模 {source}。");
+            if (!File.Exists(destination))
+            {
+                var scene = EditorSceneManager.NewPreviewScene();
+                try
+                {
+                    var root = (GameObject)PrefabUtility.InstantiatePrefab(template, scene);
+                    root.SetActive(false);
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(root);
+                    if (!root.GetComponent<KataruneCharacter>())
+                    {
+                        var config = root.AddComponent<KataruneCharacter>();
+                        initialize?.Invoke(config);
+                    }
+                    if (!PrefabUtility.SaveAsPrefabAsset(root, destination)) throw new InvalidDataException(destination);
+                }
+                finally { EditorSceneManager.ClosePreviewScene(scene); }
+            }
+            var variant = AssetDatabase.LoadAssetAtPath<GameObject>(destination);
+            if (!variant || PrefabUtility.GetCorrespondingObjectFromSource(variant) != template ||
+                !variant.GetComponent<KataruneCharacter>())
+                throw new InvalidDataException($"请检查 {destination} 的底模引用和根节点人物配置。");
+            return variant;
+        }
+
+        internal static AssetBundleBuild Model(string id, string source)
+        {
+            const string folder = Staging + "/Authoring";
+            if (!AssetDatabase.IsValidFolder(Staging)) AssetDatabase.CreateFolder("Assets/KataruneLocal", "CharacterPrefabs");
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(Staging, "Authoring");
+            var path = $"{folder}/{id}.prefab";
+            var prefab = PrepareVariant(source, path, config =>
+            {
+                if (NativeCharacterBuilder.HasModel(id)) NativeCharacterBuilder.BindSampleFace(config);
+            });
             CharacterPrefab.Validate(prefab);
-            Debug.Log($"KATARUNE_PREFAB {id} renderers={prefab.GetComponentsInChildren<Renderer>(true).Length} vrm={prefab.GetComponent<Vrm10Instance>() != null}");
+            var shapes = prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true).Sum(r => r.sharedMesh ? r.sharedMesh.blendShapeCount : 0);
+            Debug.Log($"KATARUNE_PREFAB {id} renderers={prefab.GetComponentsInChildren<Renderer>(true).Length} vrm={prefab.GetComponent<Vrm10Instance>() != null} shapes={shapes} bindings={prefab.GetComponent<KataruneCharacter>().bindings.Length}");
             return new AssetBundleBuild
             {
                 assetBundleName = id + ".prefab.bundle",
