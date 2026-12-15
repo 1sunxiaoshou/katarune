@@ -29,7 +29,7 @@ namespace Katarune.Avatar
 
         public Task<AvatarLoadCandidate> LoadPackageAsync(AvatarCharacterPackage package, AvatarPresentationSettings presentation, CancellationToken token)
             => package.model?.EndsWith(".prefab.bundle", StringComparison.OrdinalIgnoreCase) == true
-                ? NativePrefabModel.LoadAsync(package, presentation, token)
+                ? NativePrefabModel.LoadAsync(package, _visuals, presentation, token)
                 : PrepareAsync(package.model, presentation, token, package);
         public Task<AvatarLoadCandidate> LoadAsync(string path, AvatarPresentationSettings presentation, CancellationToken token)
             => PrepareAsync(path, presentation, token, null);
@@ -151,7 +151,7 @@ namespace Katarune.Avatar
             return new Vector3(bounds.center.x, bounds.min.y + height * .68f, bounds.center.z);
         }
 
-        private static Bounds MeasureBounds(GameObject avatar)
+        internal static Bounds MeasureBounds(GameObject avatar)
         {
             var renderers = avatar.GetComponentsInChildren<Renderer>(true);
             if (renderers.Length == 0) throw new InvalidOperationException("The avatar contains no renderers.");

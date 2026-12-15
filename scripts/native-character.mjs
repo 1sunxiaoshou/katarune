@@ -1,9 +1,19 @@
 import { readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { z } from "zod";
+import { loadDefaultRuntimePackage } from "../tests/runtimePackage.mjs";
 
 // Developer fixtures built by NativeCharacterBuilder. No renderer-provided paths.
 const ids = z.enum(["marionette", "columbina", "klee"]);
+export const prefabId = z.union([ids, z.literal("default")]);
+
+export async function loadPrefabCharacter(id) {
+  prefabId.parse(id);
+  const runtime = id === "default"
+    ? (await loadDefaultRuntimePackage(resolve("resources/characters/default-package"))).runtime
+    : await loadNativeCharacter(id);
+  return { ...runtime, model: resolve(".test-dist/character-prefabs", id + ".prefab.bundle") };
+}
 const clip = z.object({
   id: z.string().uuid(),
   name: z.string(),

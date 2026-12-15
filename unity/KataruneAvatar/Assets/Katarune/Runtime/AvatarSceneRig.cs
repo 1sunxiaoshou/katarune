@@ -644,6 +644,7 @@ namespace Katarune.Avatar
             PrefabPoseDriver next = null;
             if (requested && _immersive && !LiveOutputActive && _hasFramedBounds && _showcaseAvatar)
                 _showcaseAvatar.TryGetComponent(out next);
+            if (next && !next.SupportsKaze) next = null;
             if (ReferenceEquals(next, _kazeDriver))
             {
                 // Live output restores its saved camera state on close.

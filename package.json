@@ -35,6 +35,7 @@
     "test:sqlite-gc": "node tests/run-sqlite-gc.mjs",
     "test:character-packages": "node tests/run-character-package-integration.mjs",
     "test:avatar-packages": "node tests/avatar-package-player.integration.mjs",
+    "test:avatar-prefabs": "node tests/avatar-prefab-player.integration.mjs",
     "test:ui": "npm run build && npm run test:ui:run",
     "test:ui:run": "node tests/run-ui-smoke.mjs",
     "test:electron-shutdown": "node tests/run-electron-shutdown.mjs",

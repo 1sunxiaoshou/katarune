@@ -17,6 +17,7 @@ namespace Katarune.Avatar.Editor
             ("columbina", "Avatar_Girl_Catalyst_Columbina", "Girl"),
             ("klee", "Avatar_Loli_Catalyst_Klee", "Loli")
         };
+        internal static bool HasModel(string id) => Models.Any(m => m.id == id);
         private static readonly Dictionary<string,string> Motions = new()
         {
             ["idle"]="Standby", ["walk"]="WalkCycle", ["run"]="RunCycle", ["sprint"]="SprintCycle",
@@ -621,7 +622,7 @@ namespace Katarune.Avatar.Editor
                 var path = dir + "character.prefab";
                 root.SetActive(false);
                 if (!PrefabUtility.SaveAsPrefabAsset(root, path)) throw new InvalidDataException(path);
-                builds.Add(Bundle(id + ".prefab.bundle",path,"character"));
+                builds.Add(CharacterPrefabBuilder.Model(id, path));
                 var scale = humanoid.Hips.position.y / .82f;
                 AvatarPackageWalk Gait(string key, float speed)
                 {
@@ -683,10 +684,7 @@ namespace Katarune.Avatar.Editor
             var builds = new List<AssetBundleBuild>();
             var bodies = Models.ToDictionary(m => m.id,m => Prefab(m.id, m.type, selections[m.id], builds));
             BuildClips(selections,builds);
-            AssetDatabase.SaveAssets();
-            if (!BuildPipeline.BuildAssetBundles(output, builds.ToArray(), BuildAssetBundleOptions.ChunkBasedCompression |
-                BuildAssetBundleOptions.StrictMode, BuildTarget.StandaloneWindows64))
-                throw new InvalidDataException("Native character build failed");
+            CharacterPrefabBuilder.BuildBundles(output, builds);
             foreach (var (id, _, _) in Models)
             {
                 var actions = selections[id].Keys.Select(key => new AvatarPackageAction {

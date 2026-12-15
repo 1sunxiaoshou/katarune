@@ -6,14 +6,16 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { loadNativeCharacter } from "./native-character.mjs";
+import { loadNativeCharacter, loadPrefabCharacter } from "./native-character.mjs";
 import { loadDefaultRuntimePackage } from "../tests/runtimePackage.mjs";
 
 const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
 const output = resolve(".test-dist/dev-movement");
 await mkdir(output, { recursive: true });
 const file = join(output, "package.json");
-const runtime = process.argv[2]
+const runtime = process.argv[2]?.startsWith("prefab:")
+  ? await loadPrefabCharacter(process.argv[2].slice(7))
+  : process.argv[2]
   ? await loadNativeCharacter(process.argv[2])
   : (await loadDefaultRuntimePackage(resolve("resources/characters/default-package"))).runtime;
 const options = process.argv.slice(3);

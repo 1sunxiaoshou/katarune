@@ -24,6 +24,7 @@ namespace Katarune.Avatar
         private AvatarMotionController _motions;
         private double _frameInterval, _nextFrame;
         private bool _closeup;
+        private bool _captureCamera;
         private AvatarControlConnection _connection;
         private AvatarSceneRig _rig;
         private AvatarDancePlayer _dance;
@@ -60,6 +61,7 @@ namespace Katarune.Avatar
             _motions = FindFirstObjectByType<AvatarMotionController>();
             if (int.TryParse(Environment.GetEnvironmentVariable("KATARUNE_CAPTURE_FPS"), out var fps) && fps >= 1 && fps <= 60) _frameInterval = 1d / fps;
             _closeup = Environment.GetEnvironmentVariable("KATARUNE_SPEECH_CLOSEUP") == "1";
+            _captureCamera = Environment.GetEnvironmentVariable("KATARUNE_CAPTURE_CAMERA") == "1";
             _frames = new StreamWriter(Path.Combine(_directory, "frames.jsonl")) { AutoFlush = true };
             _blocks = new StreamWriter(Path.Combine(_directory, "audio.jsonl")) { AutoFlush = true };
             _pcm = new BinaryWriter(File.Create(Path.Combine(_directory, "audio.f32")));
@@ -144,10 +146,34 @@ namespace Katarune.Avatar
                     Enumerable.Range(0, mesh.sharedMesh.blendShapeCount).Select(index => new MorphWeight {
                         mesh = mesh.name, name = mesh.sharedMesh.GetBlendShapeName(index), weight = mesh.GetBlendShapeWeight(index) / 100f
                     })).ToArray();
-                var texture = ScreenCapture.CaptureScreenshotAsTexture();
+                var texture = _captureCamera ? RenderCamera(Camera.main) : ScreenCapture.CaptureScreenshotAsTexture();
                 File.WriteAllBytes(Path.Combine(_directory, frame.file), texture.EncodeToJPG(85));
                 Destroy(texture);
                 _frames.WriteLine(JsonUtility.ToJson(frame));
+            }
+        }
+
+        // Hidden Windows Players can have a black swap chain. This opt-in path
+        // samples the model camera only, without the desktop compositor or UI.
+        private static Texture2D RenderCamera(Camera camera)
+        {
+            var previousTarget = camera.targetTexture;
+            var previousActive = RenderTexture.active;
+            var target = RenderTexture.GetTemporary(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+            try
+            {
+                camera.targetTexture = target;
+                camera.Render();
+                RenderTexture.active = target;
+                var texture = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+                texture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+                return texture;
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                RenderTexture.active = previousActive;
+                RenderTexture.ReleaseTemporary(target);
             }
         }
         private Quaternion BoneRotation(HumanBodyBones bone) => _animator != null && _animator.GetBoneTransform(bone) != null ? _animator.GetBoneTransform(bone).localRotation : Quaternion.identity;

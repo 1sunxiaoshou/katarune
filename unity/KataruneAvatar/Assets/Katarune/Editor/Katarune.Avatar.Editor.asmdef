@@ -8,6 +8,8 @@
     "Katarune.Avatar.Runtime",
     "Katarune.Avatar.UniVrm",
     "UniGLTF",
+    "UniGLTF.Editor",
+    "VRM10.Editor",
     "UniHumanoid",
     "VRM10",
     "Unity.RenderPipelines.Universal.Runtime",

@@ -11,6 +11,7 @@ namespace Katarune.Avatar
     {
         private readonly Vrm10Instance _instance;
         private readonly Vrm10Runtime _runtime;
+        private readonly Vrm10RuntimeControlRig _rig;
         private readonly HashSet<ExpressionKey> _supportedExpressions;
         private readonly Dictionary<string, ExpressionKey> _customExpressions;
         private readonly Dictionary<AvatarAffectPreset, CustomExpressionBinding[]> _affectFallbacks;
@@ -21,14 +22,12 @@ namespace Katarune.Avatar
 
         internal void AttachMotion(PackageMotionInstance motion) => _motion = motion;
 
-        public UniVrmAvatarDriver(Vrm10Instance instance)
+        public UniVrmAvatarDriver(Vrm10Instance instance, Vrm10RuntimeControlRig prefabRig = null)
         {
             _instance = instance != null ? instance : throw new ArgumentNullException(nameof(instance));
             _runtime = instance.Runtime ?? throw new InvalidOperationException("The VRM runtime was not initialized.");
-            if (_runtime.ControlRig == null)
-            {
-                throw new InvalidOperationException("The VRM was loaded without a normalized control rig.");
-            }
+            _rig = _runtime.ControlRig ?? prefabRig
+                ?? throw new InvalidOperationException("The VRM was loaded without a normalized control rig.");
 
             _supportedExpressions = new HashSet<ExpressionKey>(ExpressionKey.Comparer);
             foreach (var (_, clip) in _instance.Vrm.Expression.Clips)
@@ -186,7 +185,7 @@ namespace Katarune.Avatar
 
         private void CaptureBone(HumanBodyBones bone)
         {
-            var transform = _runtime.ControlRig.GetBoneTransform(bone);
+            var transform = _rig.GetBoneTransform(bone);
             if (transform == null) return;
             _bones[bone] = new BoneBaseline(transform, transform.localPosition, transform.localRotation);
         }

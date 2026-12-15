@@ -30,6 +30,7 @@ namespace Katarune.Avatar
         private Transform _hips, _head;
         private Quaternion _headBind, _look, _neck;
         private Renderer[] _renderers;
+        internal bool SupportsKaze => _renderers is { Length: > 0 };
         private MaterialPropertyBlock _properties;
         private float _outline;
         internal bool KazeBaseline { get; set; }
@@ -45,7 +46,13 @@ namespace Katarune.Avatar
             _headBind = Quaternion.Inverse(_head.rotation);
             Rig = new Vrm10RuntimeControlRig(human, transform);
             _bindings = Rig.Bones.Values.Select(b => new Binding(b)).ToArray();
-            _renderers = GetComponentsInChildren<Renderer>(true);
+            // _OutlineWidth has different units in MToon. Only the sample shader
+            // accepts these overrides, and a renderer block affects every slot.
+            _renderers = GetComponentsInChildren<Renderer>(true).Where(renderer =>
+            {
+                var slots = renderer.sharedMaterials;
+                return slots.Length > 0 && slots.All(m => m && m.shader && m.shader.name == "URPGenshinToon");
+            }).ToArray();
             if (TryGetComponent<PrefabSpringProfile>(out var profile))
                 _springs = new PrefabSprings(profile);
             ResetPose();
@@ -81,6 +88,7 @@ namespace Katarune.Avatar
             head.localRotation = initialHead;
             if (neck) neck.localRotation = initialNeck;
             _springs?.Step(Time.deltaTime, Motion?.Gait != null, Motion?.Body?.standingRootY ?? 0f);
+            if (!SupportsKaze) return;
             _properties.SetVector(Face, _head.rotation * _headBind * Vector3.forward);
             _properties.SetFloat(Baseline, KazeBaseline ? 1f : 0f);
             _properties.SetFloat(Outline, KazeBaseline ? 1.6f : _outline);

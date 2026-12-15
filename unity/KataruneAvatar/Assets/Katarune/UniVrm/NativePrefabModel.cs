@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UniHumanoid;
+using UniVRM10;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -25,14 +25,10 @@ namespace Katarune.Avatar
                 Bundle = request.assetBundle;
                 if (!Bundle || Bundle.isStreamedSceneAssetBundle)
                     throw new InvalidDataException("无法加载 Prefab 人物包。");
-                var loading = Bundle.LoadAssetAsync<GameObject>("character");
+                var loading = Bundle.LoadAssetAsync<GameObject>(CharacterPrefab.Address);
                 await Awaitable.FromAsyncOperation(loading);
-                if (loading.asset is not GameObject prefab || prefab.activeSelf ||
-                    !prefab.TryGetComponent<Humanoid>(out _) ||
-                    prefab.GetComponentsInChildren<Component>(true).Any(component =>
-                        component is not (Transform or SkinnedMeshRenderer or MeshFilter or MeshRenderer or Humanoid or PrefabSpringProfile or PrefabLocomotion)))
-                    throw new InvalidDataException("人物 Prefab 必须停用且只包含骨骼、网格、Humanoid 映射、移动和摆动配置。");
-                if (prefab.TryGetComponent<PrefabLocomotion>(out var movement)) PrefabLocomotion.For(movement.form);
+                var prefab = loading.asset as GameObject;
+                CharacterPrefab.Validate(prefab);
                 return prefab;
             }
         }
@@ -40,10 +36,11 @@ namespace Katarune.Avatar
         private static readonly Dictionary<string,Entry> Entries = new(StringComparer.OrdinalIgnoreCase);
         private GameObject _root;
         private Entry _entry;
-        private PrefabPoseDriver _driver;
+        private PrefabPoseDriver _pose;
+        private Vrm10Instance _vrm;
         public Transform RootTransform => _root.transform;
-        public IAvatarDriver Driver => _driver;
-        public IAvatarVisualInstance Visual => _driver;
+        public IAvatarDriver Driver { get; private set; }
+        public IAvatarVisualInstance Visual { get; private set; }
         public IAvatarMotionInstance Motion { get; private set; }
         public Bounds Bounds { get; private set; }
         public Vector3 PortraitTarget { get; private set; }
@@ -52,7 +49,7 @@ namespace Katarune.Avatar
         public AvatarCapabilitySet Capabilities { get; private set; }
 
         internal static async Task<AvatarLoadCandidate> LoadAsync(AvatarCharacterPackage package,
-            AvatarPresentationSettings settings, CancellationToken token)
+            AvatarVisualController visuals, AvatarPresentationSettings settings, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             var path = System.IO.Path.GetFullPath(package.model);
@@ -72,18 +69,35 @@ namespace Katarune.Avatar
                 root.name = prefab.name;
                 UniVrmAvatarLoader.SetLayerRecursively(root, LayerMask.NameToLayer("Ignore Raycast"));
                 var human = root.GetComponent<Humanoid>();
-                if (human.Hips == null || human.Head == null || human.LeftFoot == null || human.RightFoot == null)
-                    throw new InvalidDataException("人物骨架缺少必要节点。");
                 var height = package.body?.height ?? 0f;
                 if (height < .4f || height > 2.5f || !float.IsFinite(height))
                     throw new InvalidDataException("原生人物包需要有效的身高。");
                 model.Bounds = new Bounds(Vector3.up * (height * .5f - package.body.standingRootY),
                     new Vector3(.55f * height,height,.4f * height));
                 model.PortraitTarget = human.Head.position;
-                root.AddComponent<Animator>();
-                model._driver = root.AddComponent<PrefabPoseDriver>();
-                model._driver.Initialize(human, settings.SoftOutlineEnabled);
-                model.Motion = model._driver.Motion = await PackageMotionInstance.PrepareRigAsync(model._driver.Rig, package, token);
+                model._vrm = root.GetComponent<Vrm10Instance>();
+                if (!model._vrm) root.AddComponent<Animator>();
+                // Editor-imported VRMs do not create a normalized rig. All Prefabs
+                // use the same pose writeback, before UniVRM processes expressions and springs.
+                model._pose = root.AddComponent<PrefabPoseDriver>();
+                model._pose.Initialize(human, settings.SoftOutlineEnabled);
+                model.Driver = model._pose;
+                model.Visual = model._pose;
+                if (model._vrm)
+                {
+                    model.Bounds = UniVrmAvatarLoader.MeasureBounds(root);
+                    model.PortraitTarget = UniVrmAvatarLoader.MeasurePortraitTarget(root.transform, model.Bounds);
+                    model._vrm.UpdateType = Vrm10Instance.UpdateTypes.LateUpdate;
+                    // UniVRM resolves active renderers and clones instance materials.
+                    // Do this synchronously, before yielding or showing the candidate.
+                    root.SetActive(true);
+                    model.Driver = new UniVrmAvatarDriver(model._vrm, model._pose.Rig);
+                    model.Visual = visuals.Prepare(root, settings);
+                    root.SetActive(false);
+                }
+                var motion = await PackageMotionInstance.PrepareRigAsync(model._pose.Rig, package, token);
+                model.Motion = model._pose.Motion = motion;
+                if (model.Driver is UniVrmAvatarDriver vrmDriver) vrmDriver.AttachMotion(motion);
                 token.ThrowIfCancellationRequested();
                 model.Capabilities = UniVrmAvatarLoader.ReadCapabilities(model.Driver, model.Motion);
                 return new AvatarLoadCandidate(model);
@@ -97,8 +111,11 @@ namespace Katarune.Avatar
         {
             if (_entry == null) return;
             if (_root) Hide();
+            if (!ReferenceEquals(Driver, _pose)) Driver?.Dispose();
+            if (!ReferenceEquals(Visual, _pose)) Visual?.Dispose();
             Motion?.Dispose();
-            if (_driver) _driver.Dispose();
+            if (_pose) _pose.Dispose();
+            if (_vrm) _vrm.DisposeRuntime();
             if (_root) Object.Destroy(_root);
             if (--_entry.References == 0)
             {
