@@ -48,6 +48,12 @@ namespace Katarune.Avatar
         public string ParentActionId => _parent?.Definition.Id;
         public PackageActionPhase Phase => _current?.Phase ?? PackageActionPhase.Loop;
         public float Time => _current?.Time ?? 0f;
+
+        internal void MatchLoopPhase(float phase)
+        {
+            if (_current?.Phase == PackageActionPhase.Loop && phase >= 0f && phase < 1f)
+                _current.Time = _current.Definition.Duration * phase;
+        }
         public float BlendSeconds => _current?.Definition.BlendSeconds ?? .2f;
         public ulong ActionSequence { get; private set; }
         public long Revision => _revision;

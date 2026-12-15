@@ -38,10 +38,7 @@ namespace Katarune.Avatar
 
         // JsonUtility can materialize omitted nested classes with all fields at their defaults.
         private static bool HasStride(AvatarPackageStride stride) =>
-            stride != null && (stride.cycleMeters != 0 || stride.left?.Length > 0 || stride.right?.Length > 0);
-        private static bool ValidContact(float[] times) =>
-            times?.Length == 2 && times[0] >= 0 && times[0] <= 1 && times[1] >= 0 && times[1] <= 1 &&
-            times[0] != times[1] && Math.Abs(times[1] - times[0]) < 1;
+            stride != null && stride.cycleMeters != 0;
 
         internal AvatarBodyProfile(AvatarCharacterPackage package)
         {
@@ -59,8 +56,7 @@ namespace Katarune.Avatar
             var walk = body.walk;
             var hasWalk = walk != null && (!string.IsNullOrEmpty(walk.action) || walk.metersPerSecond != 0 || HasStride(walk.stride));
             var feet = body.grounding;
-            var hasFeet = feet != null && (feet.ankleHeight != 0 || feet.heel != 0 || feet.toe != 0 ||
-                feet.halfWidth != 0 || feet.toeLift != 0 || feet.maxPelvisOffset != 0 || feet.poses?.Length > 0);
+            var hasFeet = feet != null && (feet.ankleHeight != 0 || feet.maxPelvisOffset != 0 || feet.poses?.Length > 0);
             if (body.height == 0 && body.radius == 0 && body.standingRootY == 0 && !hasWalk &&
                 !hasFeet && !(body.gaits?.Length > 0)) return;
             if (!(body.standingRootY >= -2 && body.standingRootY <= 2 &&
@@ -84,9 +80,7 @@ namespace Katarune.Avatar
             }
 
             if (!hasFeet) return;
-            if (!(feet.ankleHeight >= .01f && feet.ankleHeight <= .35f && feet.heel >= 0 && feet.heel <= .18f &&
-                  feet.toe >= .02f && feet.toe <= .4f && feet.halfWidth >= .01f && feet.halfWidth <= .14f &&
-                  feet.toeLift >= 0 && feet.toeLift <= .12f && feet.toeLift < feet.ankleHeight &&
+            if (!(feet.ankleHeight >= .01f && feet.ankleHeight <= .35f &&
                   feet.maxPelvisOffset >= .01f && feet.maxPelvisOffset <= .25f) || feet.poses?.Length > 256)
                 throw new InvalidDataException("人物包的鞋底或骨盆校准无效。");
             Grounding = feet;
@@ -117,9 +111,8 @@ namespace Katarune.Avatar
                     !string.IsNullOrEmpty(action.playback.exit))
                     throw new InvalidDataException("人物包的行走动作或速度无效。");
                 var stride = gait.stride;
-                if (HasStride(stride) && (!(stride.cycleMeters >= .1f && stride.cycleMeters <= 8f) ||
-                    !ValidContact(stride.left) || !ValidContact(stride.right)))
-                    throw new InvalidDataException("人物包的步幅或支撑区间无效。");
+                if (HasStride(stride) && !(stride.cycleMeters >= .1f && stride.cycleMeters <= 8f))
+                    throw new InvalidDataException("人物包的步幅无效。");
                 _gaits.Add(action.id, gait);
                 return action.id;
             }

@@ -8,54 +8,39 @@ namespace Katarune.Avatar
     internal sealed class AvatarFootPlacement
     {
         private readonly PackageMotionInstance _motion;
-        private readonly Transform _hips;
+        private readonly Transform _hips, _spine;
         private readonly Leg _left, _right;
         private readonly float _pelvisLimit;
-        private float _pelvisOffset;
-        private Quaternion _lastRotation;
-        private object _profile;
+        private float _pelvisOffset, _grade;
         private RigBuilder _builder;
 
         internal AvatarFootPlacement(PackageMotionInstance motion)
         {
             _motion = motion;
             _hips = motion.ControlBone(HumanBodyBones.Hips);
+            _spine = motion.ControlBone(HumanBodyBones.Spine);
             _left = new Leg(motion, HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg,
-                HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes);
+                HumanBodyBones.LeftFoot);
             _right = new Leg(motion, HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg,
-                HumanBodyBones.RightFoot, HumanBodyBones.RightToes);
+                HumanBodyBones.RightFoot);
             _pelvisLimit = motion.Grounding.maxPelvisOffset;
         }
 
         internal void Reset()
         {
+            _pelvisOffset = _grade = 0f;
             _left.Reset();
             _right.Reset();
-            _pelvisOffset = 0f;
-            _profile = null;
         }
 
-        internal static bool Probe(Vector3 point, float range, out RaycastHit hit)
-        {
-            // The avatar uses Ignore Raycast. Triggers and wall faces are not support surfaces.
-            return Physics.Raycast(point + Vector3.up * range, Vector3.down, out hit, 2f * range,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.normal.y >= .707f;
-        }
+        // The animation lifts the ankle relative to its calibrated standing height.
+        internal static float Contact(float lift) => 1f - Mathf.SmoothStep(0f, 1f, lift);
 
-        internal static float Contact(float phase, float[] interval)
-        {
-            var span = Mathf.Repeat(interval[1] - interval[0], 1f);
-            var elapsed = Mathf.Repeat(phase - interval[0], 1f);
-            var edge = Mathf.Min(elapsed, span - elapsed);
-            return Mathf.SmoothStep(0f, 1f, edge / Mathf.Min(.04f, span * .25f));
-        }
-
-        internal void Apply(Transform root, float dt)
+        internal void Apply(Transform root, float dt, float grade)
         {
             var gait = _motion.Gait;
             var stance = _motion.Stance;
-            var stride = gait?.stride;
-            if (stance == null && !(stride?.cycleMeters > 0))
+            if (stance == null && gait == null)
             {
                 Reset();
                 return;
@@ -69,174 +54,93 @@ namespace Katarune.Avatar
                 _right.Bind(rig);
                 _builder = Build(rig);
             }
-            var profile = (object)stance ?? stride;
-            if (profile != _profile)
-            {
-                _left.Release();
-                _right.Release();
-                _profile = profile;
-            }
-            else if (!_lastRotation.Equals(root.rotation))
-            {
-                // Showcase dragging explicitly turns the whole body about the capsule.
-                // Carry both planted points through the turn instead of twisting the knees.
-                var turn = root.rotation * Quaternion.Inverse(_lastRotation);
-                _left.Turn(root.position, turn);
-                _right.Turn(root.position, turn);
-            }
-            _lastRotation = root.rotation;
-            var phase = _motion.GaitPhase;
-            var left = stance != null ? stance.left : Contact(phase, stride.left);
-            var right = stance != null ? stance.right : Contact(phase, stride.right);
+            // A synchronized correction over this frame's sampled pose. Keep the
+            // controller and the camera on the support surface, independent of IK.
+            _grade = Mathf.MoveTowards(_grade, gait == null ? 0f : Mathf.Clamp(grade, -.6f, .6f), dt * 4f);
+            if (!_motion.HasInclinePose && _spine != null && Mathf.Abs(_grade) > .001f)
+                _spine.rotation = Quaternion.AngleAxis(_grade * 14f, root.right) * _spine.rotation;
             var plane = root.position.y - _motion.Body.standingRootY;
-            var blend = _motion.BodyBlend;
-            var response = 1f - Mathf.Exp(-24f * dt);
-            _left.Prepare(plane, left, blend, gait != null, response);
-            _right.Prepare(plane, right, blend, gait != null, response);
-
-            // Lower the hips just enough for the supporting leg to reach the goal.
-            var target = Mathf.Min(_left.PelvisLimit, _right.PelvisLimit);
-            target = Mathf.Max(-_pelvisLimit, target);
-            // A late descent leaves a stretched leg above its foothold. Ease the recovery instead.
-            _pelvisOffset = target < _pelvisOffset ? target : Mathf.Lerp(_pelvisOffset, target, response);
+            var left = _left.Prepare(plane, stance?.left ?? 1f, root.forward, _grade, dt);
+            var right = _right.Prepare(plane, stance?.right ?? 1f, root.forward, _grade, dt);
+            var drop = Mathf.Clamp(Mathf.Min(left, right), -_pelvisLimit, 0f);
+            _pelvisOffset = Mathf.Lerp(_pelvisOffset, drop, 1f - Mathf.Exp(-24f * dt));
             _hips.position += Vector3.up * _pelvisOffset;
-            _left.SetGoal(root.forward, _pelvisOffset);
-            _right.SetGoal(root.forward, _pelvisOffset);
             _builder.Evaluate(dt);
         }
 
+#if UNITY_EDITOR
+        internal Transform LeftTarget => _left.Target;
+        internal Transform RightTarget => _right.Target;
+#endif
         private sealed class Leg
         {
-            private readonly Transform _upper, _lower, _foot, _toes;
-            private readonly Vector3 _thigh, _shin, _toeJoint;
-            private readonly float _length, _width, _range;
-            private readonly Vector3 _heel, _ball, _tip;
-            private Vector3 _normal = Vector3.up;
-            private Vector3 _target, _anchor;
-            private Quaternion _rotation;
-            private Transform _surface;
-            private float _weight, _minimumY;
-            private bool _active;
+            private readonly Transform _upper, _lower, _foot;
+            private readonly Vector3 _thigh, _shin;
+            private readonly float _ankleHeight, _range;
             private TwoBoneIKConstraint _constraint;
-            internal void Bind(Rig rig) => _constraint = BindLeg(rig, _upper, _lower, _foot);
-            internal float PelvisLimit { get; private set; }
+#if UNITY_EDITOR
+            internal Transform Target => _constraint && _constraint.weight > 0f ? _constraint.data.target : null;
+#endif
+            private float _surfaceOffset;
 
-            internal Leg(PackageMotionInstance motion, HumanBodyBones thigh, HumanBodyBones shin,
-                HumanBodyBones ankle, HumanBodyBones toes)
+            internal void Reset()
+            {
+                _surfaceOffset = 0f;
+                if (_constraint) _constraint.weight = 0f;
+            }
+
+            internal Leg(PackageMotionInstance motion, HumanBodyBones thigh, HumanBodyBones shin, HumanBodyBones ankle)
             {
                 _upper = motion.ControlBone(thigh);
                 _lower = motion.ControlBone(shin);
                 _foot = motion.ControlBone(ankle);
-                _toes = motion.ControlBone(toes);
                 _thigh = motion.RestOffset(thigh, shin);
                 _shin = motion.RestOffset(shin, ankle);
-                _toeJoint = _toes ? motion.RestOffset(ankle, toes) : Vector3.zero;
-                _length = _thigh.magnitude + _shin.magnitude;
-                var shoe = motion.Grounding;
-                _width = shoe.halfWidth;
-                _range = shoe.maxPelvisOffset + .07f;
-                _heel = new Vector3(0, -shoe.ankleHeight, -shoe.heel);
-                _ball = new Vector3(0, -shoe.ankleHeight + .5f * shoe.toeLift, shoe.toe * .5f);
-                _tip = new Vector3(0, -shoe.ankleHeight + shoe.toeLift, shoe.toe);
+                _ankleHeight = motion.Grounding.ankleHeight;
+                _range = motion.Grounding.maxPelvisOffset + .07f;
             }
 
-            internal void Release() => _surface = null;
+            internal void Bind(Rig rig) => _constraint = BindLeg(rig, _upper, _lower, _foot);
 
-            internal void Turn(Vector3 pivot, Quaternion turn)
+            internal float Prepare(float plane, float blend, Vector3 forward, float grade, float dt)
             {
-                if (!_surface) return;
-                var point = pivot + turn * (_surface.TransformPoint(_anchor) - pivot);
-                _anchor = _surface.InverseTransformPoint(point);
-            }
-
-            internal void Reset()
-            {
-                Release();
-                _normal = Vector3.up;
-                _active = false;
-            }
-
-            internal void Prepare(float plane, float contact, float blend, bool moving, float response)
-            {
-                PelvisLimit = 0;
-                _active = false;
-                if (!moving && contact <= 0f) { Release(); return; }
-
-                // Humanoid retargeting may stretch its sampler, but VRM only copies limb
-                // rotations. Compute reach and foot positions with the model's real lengths.
+                _constraint.weight = 0f;
+                if (blend <= 0f)
+                {
+                    Reset();
+                    return 0f;
+                }
+                // UniVRM copies limb rotations, so sample with the model's own bone lengths.
                 _lower.localPosition = _thigh;
                 _foot.localPosition = _shin;
                 var ankle = _foot.position;
-                var toeRotation = _toes ? _toes.localRotation : Quaternion.identity;
-                var ball = _toeJoint + toeRotation * (_ball - _toeJoint);
-                var tip = _toeJoint + toeRotation * (_tip - _toeJoint);
-                var pivot = ankle + _foot.rotation * ball;
-                var probe = new Vector3(pivot.x, plane, pivot.z);
-                if (!Probe(probe, _range, out var ground)) { Reset(); return; }
-
-                // A step down is a valid target. Fade only when the pose itself lifts the foot.
-                var height = pivot.y - plane;
-                if (!moving) contact *= 1f - Mathf.SmoothStep(0f, 1f, (height - .04f) / .05f);
-                _weight = contact * blend;
-                _normal = Vector3.Slerp(_normal, ground.normal, response);
-                var tilt = Quaternion.Slerp(Quaternion.identity, Quaternion.RotateTowards(Quaternion.identity,
-                    Quaternion.FromToRotation(Vector3.up, _normal), 35f), _weight);
-                _rotation = tilt * _foot.rotation;
-
-                // Store the contact in support-local space so moving floors carry the foot.
-                var offset = Vector3.zero;
-                if (_weight <= .001f || blend < .9f) Release();
-                else
+                var lift = Mathf.Max(0f, ankle.y - plane - _ankleHeight);
+                var contact = Contact(lift / (_ankleHeight * 2f));
+                var incline = Mathf.Clamp01(Mathf.Abs(grade) * 3f);
+                var reach = _range + incline * .24f;
+                var origin = new Vector3(ankle.x, plane + reach, ankle.z);
+                if (!Physics.Raycast(origin, Vector3.down, out var hit, 2f * reach,
+                    AvatarImmersiveBackdrop.VisibleSurfaceMask, QueryTriggerInteraction.Ignore) || hit.normal.y < .5f)
                 {
-                    if (_surface != ground.transform)
-                    {
-                        _surface = ground.transform;
-                        _anchor = _surface.InverseTransformPoint(pivot);
-                    }
-                    offset = Vector3.ProjectOnPlane(_surface.TransformPoint(_anchor) - pivot, Vector3.up);
-                    // Let an overstretched contact slide instead of snapping to the source pose.
-                    offset = Vector3.ClampMagnitude(offset, _length * .2f) * _weight;
+                    Reset();
+                    return 0f;
                 }
-
-                var origin = ankle + offset;
-                var heelPoint = origin + _rotation * _heel;
-                var ballPoint = origin + _rotation * ball;
-                var tipPoint = origin + _rotation * tip;
-                var side = _rotation * Vector3.right * _width;
-                // Check the actual heights under the shoe, including a toe rolling off a ledge.
-                var lift = float.NegativeInfinity;
-                Check(heelPoint, side * .55f, .001f, plane, ref lift);
-                Check(ballPoint, side, .0005f, plane, ref lift);
-                Check(tipPoint, side * .4f, .001f, plane, ref lift);
-                if (!float.IsFinite(lift)) { Release(); return; }
-                lift = Mathf.Clamp(lift, -_range, _range);
-                _target = origin + Vector3.up * (lift * _weight);
-                // Preserve clearance through starts, abrupt stops and transitions back to idle.
-                // Only the pull toward a lower surface should fade with the pose.
-                _minimumY = origin.y + lift;
-                _active = true;
-                var delta = _target - _upper.position;
-                var horizontal = delta.x * delta.x + delta.z * delta.z;
-                var reach = Mathf.Sqrt(Mathf.Max(0f, _length * _length - horizontal));
-                PelvisLimit = Mathf.Min(0f, delta.y + reach - .0005f) * _weight;
-            }
-
-            private void Check(Vector3 center, Vector3 halfWidth, float rounding, float plane, ref float lift)
-            {
-                if (!Probe(new Vector3(center.x, plane, center.z), _range, out var hit)) return;
-                var normal = hit.normal;
-                var edge = Mathf.Max(0f, Mathf.Abs(Vector3.Dot(halfWidth, normal)) - rounding);
-                lift = Mathf.Max(lift, (Vector3.Dot(hit.point - center, normal) + edge) / normal.y);
-            }
-
-            internal void SetGoal(Vector3 forward, float pelvisOffset)
-            {
-                _constraint.weight = _active ? 1f : 0f;
-                if (!_active) return;
-                var goal = _target + Vector3.up * (pelvisOffset * (1f - _weight));
-                // A swinging leg follows the pelvis until its sole would clip the ground.
-                goal.y = Mathf.Max(goal.y, _minimumY);
-                SetTarget(_constraint, goal, _rotation, forward);
+                // Maintain swing clearance on a rise. Smooth the tread discontinuity
+                // per foot, without using the ankle height as a new root position.
+                var offset = hit.point.y - plane;
+                _surfaceOffset = Mathf.MoveTowards(_surfaceOffset, offset, dt * (2f + incline * 2f));
+                // The incline pose already lifts the swing foot. Only resolve the
+                // remaining tread penetration, without adding the rise a second time.
+                var floor = plane + _surfaceOffset + _ankleHeight;
+                var clearance = Mathf.SmoothStep(0f, 1f, (_surfaceOffset - lift) / .04f);
+                var weight = blend * Mathf.Max(contact, clearance);
+                if (weight <= 0f) return 0f;
+                var goal = ankle;
+                goal.y = floor + Mathf.Max(0f, lift - Mathf.Max(0f, _surfaceOffset));
+                var tilt = Quaternion.FromToRotation(_foot.up, hit.normal);
+                SetTarget(_constraint, goal, Quaternion.Slerp(_foot.rotation, tilt * _foot.rotation, contact), forward);
+                _constraint.weight = weight;
+                return _surfaceOffset * contact * blend;
             }
         }
 

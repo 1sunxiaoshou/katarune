@@ -28,7 +28,9 @@ namespace Katarune.Avatar
         }
 
         public Task<AvatarLoadCandidate> LoadPackageAsync(AvatarCharacterPackage package, AvatarPresentationSettings presentation, CancellationToken token)
-            => PrepareAsync(package.model, presentation, token, package);
+            => package.model?.EndsWith(".prefab.bundle", StringComparison.OrdinalIgnoreCase) == true
+                ? NativePrefabModel.LoadAsync(package, presentation, token)
+                : PrepareAsync(package.model, presentation, token, package);
         public Task<AvatarLoadCandidate> LoadAsync(string path, AvatarPresentationSettings presentation, CancellationToken token)
             => PrepareAsync(path, presentation, token, null);
 
@@ -178,14 +180,14 @@ namespace Katarune.Avatar
             return world;
         }
 
-        private static void SetLayerRecursively(GameObject root, int layer)
+        internal static void SetLayerRecursively(GameObject root, int layer)
         {
             if (root == null || layer < 0) return;
             root.layer = layer;
             foreach (Transform child in root.transform) SetLayerRecursively(child.gameObject, layer);
         }
 
-        private static AvatarCapabilitySet ReadCapabilities(
+        internal static AvatarCapabilitySet ReadCapabilities(
             IAvatarDriver driver,
             IAvatarMotionInstance motion)
         {

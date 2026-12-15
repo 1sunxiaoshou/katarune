@@ -40,7 +40,8 @@ MonoBehaviour:
   m_RendererFeatures:
   - {fileID: 7833122117494664109}
   - {fileID: -6803064255102272364}
-  m_RendererFeatureMap: ad6b866f10d7b46c
+  - {fileID: 7683021503726626945}
+  m_RendererFeatureMap: ad6b866f10d7b46c94bc78aa1aa996a1812850eb59939f6a
   m_UseNativeRenderPass: 1
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -95,3 +96,28 @@ MonoBehaviour:
     BlurQuality: 0
     Falloff: 100
     SampleCount: -1
+--- !u!114 &7683021503726626945
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1c3425e6cb8f4acead20d48b2318bf88, type: 3}
+  m_Name: Kaze Post Processing
+  m_EditorClassIdentifier:
+  m_Active: 1
+  shader: {fileID: 4800000, guid: e980e6d1b3694097b2558831c8bb1d81, type: 3}
+  bloom: 1
+  threshold: 0.7
+  intensity: 1.5
+  radius: 2
+  downsample: 0.5
+  tint: {r: 1, g: 1, b: 1, a: 1}
+  weights: {x: 0.1, y: 0.2, z: 0.3, w: 0.4}
+  tonemapping: 1
+  exposure: 1.05
+  contrast: 0
+  saturation: 0

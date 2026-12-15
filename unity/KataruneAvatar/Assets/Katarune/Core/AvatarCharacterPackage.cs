@@ -32,11 +32,10 @@ namespace Katarune.Avatar
     [Serializable] public sealed class AvatarPackageStride
     {
         public float cycleMeters;
-        public float[] left, right;
     }
     [Serializable] public sealed class AvatarPackageGrounding
     {
-        public float ankleHeight, heel, toe, halfWidth, toeLift, maxPelvisOffset;
+        public float ankleHeight, maxPelvisOffset;
         public AvatarPackageStance[] poses;
     }
     [Serializable] public sealed class AvatarPackageStance

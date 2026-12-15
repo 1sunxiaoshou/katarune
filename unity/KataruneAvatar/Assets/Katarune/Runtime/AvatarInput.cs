@@ -10,7 +10,7 @@ namespace Katarune.Avatar
         private readonly InputActionMap _window = new("Window");
         private readonly InputActionMap _player = new("ThirdPerson");
         internal readonly InputAction Primary, Middle, Escape, Scroll, Pointer;
-        internal readonly InputAction Move, Look, Sprint, Walk, WalkToggle, Jump;
+        internal readonly InputAction Move, Look, Sprint, Walk, WalkToggle, Jump, Roam, WalkTo;
 
         internal AvatarInput()
         {
@@ -25,6 +25,8 @@ namespace Katarune.Avatar
             WalkToggle = _player.AddAction("ToggleWalk", InputActionType.Button, "<Keyboard>/ctrl",
                 interactions: "tap(duration=0.25)");
             Jump = _player.AddAction("Jump", InputActionType.Button, "<Keyboard>/space");
+            Roam = _player.AddAction("Roam", InputActionType.Button, "<Keyboard>/g");
+            WalkTo = _player.AddAction("WalkTo", InputActionType.Button, "<Mouse>/rightButton");
             Move = _player.AddAction("Move", InputActionType.Value);
             Move.AddCompositeBinding("2DVector")
                 .With("Up", "<Keyboard>/w").With("Up", "<Keyboard>/upArrow")

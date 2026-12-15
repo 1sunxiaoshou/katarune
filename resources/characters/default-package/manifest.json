@@ -8,10 +8,6 @@
     "radius": 0.21,
     "grounding": {
       "ankleHeight": 0.1085,
-      "heel": 0.028,
-      "toe": 0.161,
-      "halfWidth": 0.036,
-      "toeLift": 0.0095,
       "maxPelvisOffset": 0.085,
       "poses": [
         { "action": "idle-variation-01", "left": 1, "right": 1 },
@@ -38,23 +34,23 @@
     "walk": {
       "action": "walk",
       "metersPerSecond": 1.11,
-      "stride": { "cycleMeters": 1.26, "left": [0.46, 0.94], "right": [0.96, 0.44] }
+      "stride": { "cycleMeters": 1.26 }
     },
     "gaits": [
       {
         "action": "run",
         "metersPerSecond": 4.09,
-        "stride": { "cycleMeters": 2.96, "left": [0.74, 0.99], "right": [0.24, 0.49] }
+        "stride": { "cycleMeters": 2.96 }
       },
       {
         "action": "sprint",
         "metersPerSecond": 5.47,
-        "stride": { "cycleMeters": 2.94, "left": [0.44, 0.71], "right": [0.94, 0.22] }
+        "stride": { "cycleMeters": 2.94 }
       },
       {
         "action": "crouch-walk",
         "metersPerSecond": 0.8,
-        "stride": { "cycleMeters": 0.99, "left": [0.49, 0.93], "right": [0.99, 0.43] }
+        "stride": { "cycleMeters": 0.99 }
       }
     ]
   },

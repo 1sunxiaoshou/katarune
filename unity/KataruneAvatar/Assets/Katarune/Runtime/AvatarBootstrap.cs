@@ -37,6 +37,10 @@ namespace Katarune.Avatar
             try
             {
                 var args = Environment.GetCommandLineArgs();
+#if UNITY_EDITOR
+                var practice = GetComponent<PracticeSceneController>();
+                if (practice) args = new[] { "--opaque-window" };
+#endif
                 var validateIndex = Array.IndexOf(args, "--validate-package");
                 if (validateIndex >= 0) { await ValidatePackage(args, validateIndex); return; }
                 _options = AvatarCommandLine.Parse(args);
@@ -60,7 +64,12 @@ namespace Katarune.Avatar
                 _behavior = gameObject.AddComponent<AvatarBehaviorController>();
                 _motions = gameObject.AddComponent<AvatarMotionController>();
                 var packageFile = Environment.GetEnvironmentVariable("KATARUNE_CHARACTER_PACKAGE");
-                if (string.IsNullOrWhiteSpace(packageFile))
+#if UNITY_EDITOR
+                var loadExternalMotions = !practice && string.IsNullOrWhiteSpace(packageFile);
+#else
+                var loadExternalMotions = string.IsNullOrWhiteSpace(packageFile);
+#endif
+                if (loadExternalMotions)
                     await _motions.LoadExternalPacksAsync(_options.MotionPacksDirectory ?? AvatarMotionPacks.DefaultDirectory, destroyCancellationToken);
                 destroyCancellationToken.ThrowIfCancellationRequested();
                 _behavior.SetMotionSource(_motions);
@@ -83,6 +92,13 @@ namespace Katarune.Avatar
                     _sceneRig,
                     _motions,
                     presentation);
+#if UNITY_EDITOR
+                if (practice)
+                {
+                    await practice.LoadAsync(_facade, _sceneRig, destroyCancellationToken);
+                    return;
+                }
+#endif
                 _speech = new GameObject("Avatar Speech").AddComponent<AvatarSpeechPlayer>();
                 _speech.transform.SetParent(transform);
                 _speech.Configure(_facade);

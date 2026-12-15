@@ -91,6 +91,11 @@ describe("character package import boundary", () => {
         action("wave"), action("nod", "oneShot", { layer: "head" }), action("show", "performance")],
     }));
     expect(parse({}).body).toEqual(body);
+    const minimal = {
+      walk: { ...walk, stride: { cycleMeters: 1.26 } },
+      grounding: { ankleHeight: 0.1, maxPelvisOffset: 0.09 },
+    };
+    expect(parse(minimal).body).toMatchObject(minimal);
     for (const change of [
       { left: [0, 1] }, { left: [0.1, 0.1] }, { left: [0.1] }, { right: [1.1, 0.3] },
       { right: [0, -0.1] }, { cycleMeters: 0 }, { cycleMeters: 10 },

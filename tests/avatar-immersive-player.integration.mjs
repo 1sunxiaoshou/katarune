@@ -12,7 +12,7 @@ import { loadDefaultRuntimePackage } from "./runtimePackage.mjs";
 const executable = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
 const output = resolve(".test-dist/immersive-player");
 const backgroundOverride = process.env.KATARUNE_TEST_BACKGROUND;
-assert.ok(!backgroundOverride || ["film", "cloud-observatory", "apricot-room"].includes(backgroundOverride));
+assert.ok(!backgroundOverride || ["film", "cloud-observatory", "apricot-room", "movement-range"].includes(backgroundOverride));
 await mkdir(output, { recursive: true });
 const packageRoot = resolve("resources/characters/default-package");
 const packageFile = join(output, "package.json");
@@ -80,7 +80,7 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
     const entered = await layout("immersive");
     assert.equal(entered.mode, "immersive");
     assert.equal(entered.cameraView, cameraView);
-    if (backgroundOverride === "apricot-room" && cameraView === "center") {
+    if (["apricot-room", "movement-range"].includes(backgroundOverride) && cameraView === "center") {
       const controlling = await layout("immersive", cameraView, false, true);
       assert.equal(controlling.adjusting, true);
       const move = async (key, input) => {
@@ -96,12 +96,12 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
       await move("run", { z: 1 });
       await move("sprint", { x: 1, sprint: true });
       await move("walk", { x: -1, walkHeld: true });
-      await move("jump", { jumpSeq: 1 });
+      await move("jump-walk", { jumpSeq: 1 });
       const exitedControl = await layout("immersive", cameraView, false, false);
       assert.equal(exitedControl.mode, "immersive");
       assert.equal(exitedControl.adjusting, false);
     }
-    if (backgroundOverride === "apricot-room" && cameraView === "fullbody") {
+    if (["apricot-room", "movement-range"].includes(backgroundOverride) && cameraView === "fullbody") {
       const walk = pack.actions.find(action => action.key === pack.body?.walk?.action);
       assert.ok(walk, "The default body must expose its calibrated walk");
       const id = randomUUID();

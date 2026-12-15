@@ -14,9 +14,8 @@ namespace Katarune.Avatar.Tests
                 ""body"": { ""height"":1.6, ""radius"":0.2,
                     ""walk"": { ""action"":""move"", ""metersPerSecond"":1.25 },
                     ""gaits"": [{ ""action"":""fast"", ""metersPerSecond"":4,
-                        ""stride"": { ""cycleMeters"":2, ""left"":[0.2,0.5], ""right"":[0.7,0.1] } }],
-                    ""grounding"": { ""ankleHeight"":0.1, ""heel"":0.04, ""toe"":0.15, ""halfWidth"":0.04,
-                        ""toeLift"":0.01, ""maxPelvisOffset"":0.08,
+                        ""stride"": { ""cycleMeters"":2 } }],
+                    ""grounding"": { ""ankleHeight"":0.1, ""maxPelvisOffset"":0.08,
                         ""poses"": [{ ""action"":""stand"", ""left"":1, ""right"":0 }] }
                 },
                 ""actions"":[
@@ -58,31 +57,25 @@ namespace Katarune.Avatar.Tests
         {
             var package = ReadBody();
             var stride = package.body.gaits[0].stride;
-            stride.right = new[] { 0f, 1f };
+            stride.cycleMeters = float.NaN;
             Assert.Throws<InvalidDataException>(() => new AvatarBodyProfile(package));
-            stride.right = new[] { float.NaN, .5f };
-            Assert.Throws<InvalidDataException>(() => new AvatarBodyProfile(package));
-            stride.right = new[] { .7f, .1f };
+            stride.cycleMeters = 2f;
             package.body.grounding.poses[0].action = "fast";
             Assert.Throws<InvalidDataException>(() => new AvatarBodyProfile(package));
             package.body.grounding.poses[0].action = "stand";
             package.actions[2].playback.layer = "head";
             Assert.Throws<InvalidDataException>(() => new AvatarBodyProfile(package));
             package.actions[2].playback.layer = "body";
-            package.body.grounding.toeLift = package.body.grounding.ankleHeight;
+            package.body.grounding.ankleHeight = -1f;
             Assert.Throws<InvalidDataException>(() => new AvatarBodyProfile(package));
         }
 
         [Test]
-        public void SupportFadesAtBothEndsAndWrapsAcrossLoopSeam()
+        public void LiftedFootReleasesWithoutAuthoredSupportIntervals()
         {
-            var interval = new[] { .85f, .25f };
-            Assert.That(AvatarFootPlacement.Contact(.8f, interval), Is.Zero);
-            Assert.That(AvatarFootPlacement.Contact(.87f, interval), Is.EqualTo(.5f).Within(.001f));
-            Assert.That(AvatarFootPlacement.Contact(1f, interval), Is.EqualTo(1f));
-            Assert.That(AvatarFootPlacement.Contact(0f, interval), Is.EqualTo(1f));
-            Assert.That(AvatarFootPlacement.Contact(.23f, interval), Is.EqualTo(.5f).Within(.001f));
-            Assert.That(AvatarFootPlacement.Contact(.3f, interval), Is.Zero);
+            Assert.That(AvatarFootPlacement.Contact(-.01f), Is.EqualTo(1f));
+            Assert.That(AvatarFootPlacement.Contact(.5f), Is.EqualTo(.5f).Within(.001f));
+            Assert.That(AvatarFootPlacement.Contact(1f), Is.Zero);
         }
 
         [Test]

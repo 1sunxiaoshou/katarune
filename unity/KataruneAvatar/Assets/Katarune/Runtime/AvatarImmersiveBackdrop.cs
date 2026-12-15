@@ -21,12 +21,16 @@ namespace Katarune.Avatar
         private static readonly int ThirdPersonId = Shader.PropertyToID("_KataruneThirdPerson");
         private bool _thirdPerson;
         internal const int FootSurfaceLayer = 8;
+        // A continuous support surface for the capsule and navigation only.
+        internal const int StairSupportLayer = 9;
+        internal const int VisibleSurfaceMask = Physics.DefaultRaycastLayers & ~(1 << StairSupportLayer);
         private GameObject _world;
         private MeshRenderer _renderer;
         private Vector3 _actorPosition;
+        internal Transform ActiveWorld => HasActiveWorld ? _world.transform : null;
         internal bool HasActiveWorld => _world != null && _world.activeSelf;
 
-        internal void SetBackground(string id)
+        internal void SetBackground(string id, GameObject sceneWorld = null)
         {
             if (BackgroundId == id && _material != null) return;
 
@@ -50,7 +54,7 @@ namespace Katarune.Avatar
                 }
                 if (prefab != null)
                 {
-                    world = Instantiate(prefab);
+                    world = sceneWorld != null ? sceneWorld : Instantiate(prefab);
                     world.SetActive(false);
                     // Keep fine rug relief for shoe probes. The capsule travels on the flat floor.
                     foreach (var surface in world.GetComponentsInChildren<MeshCollider>(true))

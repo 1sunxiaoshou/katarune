@@ -622,6 +622,9 @@ function Desktop() {
                 ["突进／持续冲刺", "点按／按住 Shift"],
                 ["慢走", "Ctrl"],
                 ["跳跃", "Space"],
+                ...(["apricot-room", "movement-range"].includes(p?.backgroundId ?? state.backgroundId)
+                  ? [["开关自主漫步", "G"], ["前往画面中心地面", "鼠标右键"]]
+                  : []),
                 ["转动视角", "移动鼠标"],
                 ["缩放视角", <span className="mouse-icon mouse-scroll" aria-hidden="true" />, "鼠标滚轮"],
               ]

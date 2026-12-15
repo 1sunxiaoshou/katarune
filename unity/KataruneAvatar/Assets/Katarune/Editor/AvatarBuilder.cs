@@ -55,7 +55,8 @@ namespace Katarune.Avatar.Editor
             AvatarBackgroundCatalog.Find(AvatarImmersiveBackdrop.DefaultBackgroundId);
             foreach (var entry in backgrounds)
             {
-                if (Resources.Load<UnityEngine.Object>(entry.Path) is not (Texture2D or Material or GameObject))
+                if (entry.key == MovementRange.Id ? !Resources.Load<GameObject>(entry.Path) :
+                    Resources.Load<UnityEngine.Object>(entry.Path) is not (Texture2D or Material or GameObject))
                     throw new InvalidOperationException($"内置背景资源无法加载：{entry.displayName}");
             }
             AvatarDefaultIdleBaker.Bake();
@@ -201,7 +202,10 @@ namespace Katarune.Avatar.Editor
             {
                 var path = AssetDatabase.GUIDToAssetPath(guid);
                 var pipeline = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(path);
-                pipeline.supportsHDR = false;
+                // Transparent output still sets Camera.allowHDR to false. Only
+                // the opt-in PC character baseline requests an HDR buffer.
+                pipeline.supportsHDR = path == "Assets/Settings/PC_RPAsset.asset";
+                if (pipeline.supportsHDR) pipeline.hdrColorBufferPrecision = HDRColorBufferPrecision._64Bits;
 
                 var serialized = new SerializedObject(pipeline);
                 var alphaProcessing = serialized.FindProperty("m_AllowPostProcessAlphaOutput")
