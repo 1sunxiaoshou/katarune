@@ -110,8 +110,10 @@ namespace Katarune.Avatar
             AvatarAffectPreset affect,
             float affectIntensity,
             bool blinkingEnabled,
-            AvatarGazeTrackingMode gazeTrackingMode)
+            AvatarGazeTrackingMode gazeTrackingMode,
+            string expression = null)
         {
+            Expression = expression;
             Affect = affect;
             AffectIntensity = affectIntensity;
             BlinkingEnabled = blinkingEnabled;
@@ -125,6 +127,7 @@ namespace Katarune.Avatar
             AvatarGazeTrackingMode.None);
 
         public AvatarAffectPreset Affect { get; }
+        public string Expression { get; }
         public float AffectIntensity { get; }
         public bool BlinkingEnabled { get; }
         public AvatarGazeTrackingMode GazeTrackingMode { get; }
@@ -132,15 +135,19 @@ namespace Katarune.Avatar
         public AvatarBehaviorSettings WithAffect(AvatarAffectPreset value, float intensity) => new AvatarBehaviorSettings(
             value, intensity, BlinkingEnabled, GazeTrackingMode);
 
+        public AvatarBehaviorSettings WithExpression(string key) =>
+            new(AvatarAffectPreset.Neutral, 0f, BlinkingEnabled, GazeTrackingMode, key);
+
         public AvatarBehaviorSettings WithBlinking(bool blinkingEnabled) => new AvatarBehaviorSettings(
-            Affect, AffectIntensity, blinkingEnabled, GazeTrackingMode);
+            Affect, AffectIntensity, blinkingEnabled, GazeTrackingMode, Expression);
 
         public AvatarBehaviorSettings WithGazeTracking(AvatarGazeTrackingMode mode) => new AvatarBehaviorSettings(
-            Affect, AffectIntensity, BlinkingEnabled, mode);
+            Affect, AffectIntensity, BlinkingEnabled, mode, Expression);
 
         public bool Equals(AvatarBehaviorSettings other)
         {
             return Affect == other.Affect
+                && Expression == other.Expression
                 && AffectIntensity.Equals(other.AffectIntensity)
                 && BlinkingEnabled == other.BlinkingEnabled
                 && GazeTrackingMode == other.GazeTrackingMode;
@@ -151,7 +158,7 @@ namespace Katarune.Avatar
         public override int GetHashCode()
         {
             return HashCode.Combine(
-                Affect, AffectIntensity, BlinkingEnabled, GazeTrackingMode);
+                Affect, AffectIntensity, BlinkingEnabled, GazeTrackingMode, Expression);
         }
     }
 
@@ -178,8 +185,10 @@ namespace Katarune.Avatar
     {
         public AvatarCapabilitySet(
             AvatarAffectCapabilities affects,
-            AvatarActionCapabilities actions = AvatarActionCapabilities.None)
+            AvatarActionCapabilities actions = AvatarActionCapabilities.None,
+            AvatarCapabilityDeclaration declaration = null)
         {
+            Declaration = declaration;
             Affects = affects | AvatarAffectCapabilities.Neutral;
             Actions = actions;
         }
@@ -187,6 +196,26 @@ namespace Katarune.Avatar
         public static AvatarCapabilitySet Empty => new AvatarCapabilitySet(AvatarAffectCapabilities.Neutral);
         public AvatarAffectCapabilities Affects { get; }
         public AvatarActionCapabilities Actions { get; }
+        public AvatarCapabilityDeclaration Declaration { get; }
+
+        public bool AllowsAction(AvatarActionInfo action) => !action.IsIdle &&
+            (Declaration == null || Array.IndexOf(Declaration.actions, action.Key) >= 0);
+
+        public bool SupportsExpression(string key, bool ai)
+        {
+            if (Declaration == null)
+                return Enum.TryParse<AvatarAffectPreset>(key, true, out var preset) &&
+                    Enum.IsDefined(typeof(AvatarAffectPreset), preset) && SupportsAffect(preset);
+            if (key == "neutral") return !ai || Array.Exists(Declaration.expressions, e => e.allowAi);
+            return Array.Exists(Declaration.expressions, e => e.key == key && (!ai || e.allowAi));
+        }
+
+        public AvatarBehaviorSettings SelectExpression(AvatarBehaviorSettings current, string key, bool ai)
+        {
+            if (!SupportsExpression(key, ai)) throw new ArgumentException("当前人物不支持或未授权此表情。");
+            if (Declaration != null) return current.WithExpression(key == "neutral" ? null : key);
+            return current.WithAffect((AvatarAffectPreset)Enum.Parse(typeof(AvatarAffectPreset), key, true), 1f);
+        }
 
         public bool SupportsAffect(AvatarAffectPreset preset)
         {
@@ -200,9 +229,9 @@ namespace Katarune.Avatar
             return (Actions & capability) != 0;
         }
 
-        public bool Equals(AvatarCapabilitySet other) => Affects == other.Affects && Actions == other.Actions;
+        public bool Equals(AvatarCapabilitySet other) => Affects == other.Affects && Actions == other.Actions && Declaration == other.Declaration;
         public override bool Equals(object obj) => obj is AvatarCapabilitySet other && Equals(other);
-        public override int GetHashCode() => HashCode.Combine((int)Affects, (int)Actions);
+        public override int GetHashCode() => HashCode.Combine((int)Affects, (int)Actions, Declaration);
     }
 
     public readonly struct AvatarActionRequestResult

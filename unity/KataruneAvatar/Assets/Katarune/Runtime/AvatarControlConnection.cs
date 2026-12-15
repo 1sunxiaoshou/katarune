@@ -30,8 +30,15 @@ namespace Katarune.Avatar
             public string RunId;
             public Request Command;
         }
-        [Serializable] private sealed class ActionInfo { public string id; public string label; public string description; public float durationSeconds; public string kind; public string key; public string semantic; public string layer; public bool idle; }
-        [Serializable] private sealed class Capabilities { public ActionInfo[] actions; public string[] expressions; }
+        [Serializable] private sealed class ActionInfo { public string id; public string label; public string description; public float durationSeconds; public string kind; public string key; public string semantic; public string layer; public bool idle, allowAi; }
+        [Serializable] private sealed class ExpressionInfo { public string key, name, description; public bool allowAi; }
+        [Serializable] private sealed class Capabilities
+        {
+            public ActionInfo[] actions;
+            public string[] expressions;
+            public bool declared;
+            public ExpressionInfo[] expressionOptions;
+        }
         [Serializable] private sealed class Ready { public string type = "ready"; public Capabilities capabilities; }
         [Serializable] private sealed class StartupError { public string type = "startup-error"; public string error; }
         [Serializable] private sealed class Result { public string type = "result"; public string id; public bool ok; public string error; }
@@ -275,7 +282,7 @@ namespace Katarune.Avatar
                     modelName = snapshot.Model?.Name ?? "",
                     modelPath = snapshot.Model?.Path ?? "",
                     loading = snapshot.RuntimeState == AvatarRuntimeState.Loading,
-                    affect = snapshot.Behavior.Affect.ToString().ToLowerInvariant(),
+                    affect = snapshot.Behavior.Expression ?? snapshot.Behavior.Affect.ToString().ToLowerInvariant(),
                     action = snapshot.Motion.CurrentActionId ?? "",
                     playingActions = PlayingActions(snapshot.Motion.CurrentActionId),
                     gaze = snapshot.Behavior.GazeTrackingMode.ToString().ToLowerInvariant(),
@@ -440,13 +447,12 @@ namespace Katarune.Avatar
             switch (request.operation)
             {
                 case "dance":
+                    if (!_runtime.AvailableActions.Any(a => a.Id == request.value && _runtime.Snapshot.Capabilities.AllowsAction(a)))
+                        throw new ArgumentException("当前人物未授权该演出。");
                     StartDance(request);
                     break;
                 case "desktop-affect":
-                    if (!Enum.TryParse<AvatarAffectPreset>(request.value, true, out var affect)
-                        || !_runtime.Snapshot.Capabilities.SupportsAffect(affect))
-                        throw new ArgumentException("表情不可用。");
-                    _runtime.ApplyBehavior(_runtime.Snapshot.Behavior.WithAffect(affect, 1f));
+                    _runtime.ApplyBehavior(_runtime.Snapshot.Capabilities.SelectExpression(_runtime.Snapshot.Behavior, request.value, false));
                     Reply(request);
                     break;
                 case "desktop-action-stop":
@@ -549,8 +555,7 @@ namespace Katarune.Avatar
                     break;
                 case "expression":
                     RequireNoDance();
-                    if (!Enum.TryParse<AvatarAffectPreset>(request.value, true, out var preset)
-                        || !_runtime.Snapshot.Capabilities.SupportsAffect(preset))
+                    if (!_runtime.Snapshot.Capabilities.SupportsExpression(request.value, true))
                         throw new ArgumentException("当前模型不支持此表情。");
                     AcceptCommand(request);
                     break;
@@ -562,7 +567,7 @@ namespace Katarune.Avatar
         private void RequireActionCommand(Request request)
         {
             var action = _runtime.AvailableActions.FirstOrDefault(candidate => candidate.Id == request.value);
-            if (action.Id == null)
+            if (action.Id == null || !_runtime.Snapshot.Capabilities.AllowsAction(action))
                 throw new ArgumentException("动作不可用。");
             if (action.IsDance)
                 throw new ArgumentException("舞蹈需要独立播放。");
@@ -572,12 +577,21 @@ namespace Katarune.Avatar
 
         private void SendCapabilities(bool force = false)
         {
+                var available = _runtime.Snapshot.Capabilities;
+                var declaration = available.Declaration;
                 var caps = new Ready { capabilities = new Capabilities {
+                    declared = declaration != null,
+                    expressionOptions = declaration?.expressions.Select(e => new ExpressionInfo {
+                        key = e.key, name = e.name, description = e.description, allowAi = e.allowAi
+                    }).ToArray() ?? Array.Empty<ExpressionInfo>(),
                     actions = _runtime.AvailableActions.Select(a => new ActionInfo {
+                        allowAi = available.AllowsAction(a),
                         id = a.Id, label = a.DisplayName, description = a.Description, durationSeconds = a.DurationSeconds, kind = a.Kind, key = a.Key, semantic = a.Semantic, layer = a.Layer, idle = a.IsIdle
                     }).ToArray(),
-                    expressions = Enum.GetValues(typeof(AvatarAffectPreset)).Cast<AvatarAffectPreset>()
-                        .Where(p => _runtime.Snapshot.Capabilities.SupportsAffect(p)).Select(p => p.ToString().ToLowerInvariant()).ToArray(),
+                    expressions = declaration != null
+                        ? declaration.expressions.Select(e => e.key).Prepend("neutral").ToArray()
+                        : Enum.GetValues(typeof(AvatarAffectPreset)).Cast<AvatarAffectPreset>()
+                            .Where(p => available.SupportsAffect(p)).Select(p => p.ToString().ToLowerInvariant()).ToArray(),
                 } };
                 var json = JsonUtility.ToJson(caps);
                 if (force || json != _lastCapabilities) { Send(json); _lastCapabilities = json; }
@@ -706,7 +720,10 @@ namespace Katarune.Avatar
                 if (result.Outcome == AvatarLoadOutcome.Loaded) {
                     _rig?.SetDesktopPose(yaw, pitch);
                     SendCapabilities(force: true);
-                    _runtime.ApplyBehavior(epoch == _epoch ? behavior : _runtime.Snapshot.Behavior.WithGazeTracking(behavior.GazeTrackingMode));
+                    var restored = epoch == _epoch ? behavior : _runtime.Snapshot.Behavior.WithGazeTracking(behavior.GazeTrackingMode);
+                    if (restored.Expression != null || _runtime.Snapshot.Capabilities.Declaration != null)
+                        restored = restored.WithAffect(AvatarAffectPreset.Neutral, 0);
+                    _runtime.ApplyBehavior(restored);
                 }
                 Reply(request, result.Outcome == AvatarLoadOutcome.Loaded ? null : result.Error ?? "模型加载失败。");
             } catch (Exception error) { Reply(request, error.Message); }
@@ -1121,9 +1138,7 @@ namespace Katarune.Avatar
             try
             {
                 if (_runtime.Snapshot.RuntimeState != AvatarRuntimeState.Ready) throw new InvalidOperationException("角色尚未就绪。");
-                if (!Enum.TryParse<AvatarAffectPreset>(request.value, true, out var preset)
-                    || !_runtime.Snapshot.Capabilities.SupportsAffect(preset)) throw new ArgumentException("当前模型不支持此表情。");
-                _runtime.ApplyBehavior(_runtime.Snapshot.Behavior.WithAffect(preset, 1f));
+                _runtime.ApplyBehavior(_runtime.Snapshot.Capabilities.SelectExpression(_runtime.Snapshot.Behavior, request.value, true));
                 ReportExpression(request, "applied");
             }
             catch (Exception error) { ReportExpression(request, "failed", error.Message); }

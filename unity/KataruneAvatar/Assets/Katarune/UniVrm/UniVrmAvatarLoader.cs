@@ -78,14 +78,14 @@ namespace Katarune.Avatar
                 var bounds = MeasureBounds(loaded.gameObject);
                 var portraitTarget = MeasurePortraitTarget(loaded.transform, bounds);
                 runtimeInstance.EnableUpdateWhenOffscreen();
-                driver = new UniVrmAvatarDriver(loaded);
+                driver = new UniVrmAvatarDriver(loaded, declaration: package?.Declaration);
                 var rigBinding = CreateRigBinding(loaded);
                 motion = package == null && _motions.HasInstalledLibrary
                     ? _motions.Prepare(rigBinding)
                     : await PackageMotionInstance.PrepareAsync(loaded, package ?? new AvatarCharacterPackage { id = "builtin:default" }, bytes, cancellationToken);
                 ((UniVrmAvatarDriver)driver).AttachMotion(motion as PackageMotionInstance);
                 visual = _visuals.Prepare(loaded.gameObject, presentation);
-                var capabilities = ReadCapabilities(driver, motion);
+                var capabilities = ReadCapabilities(driver, motion, package?.Declaration);
                 loaded.name = Path.GetFileNameWithoutExtension(fullPath);
                 SetLayerRecursively(loaded.gameObject, LayerMask.NameToLayer("Ignore Raycast"));
                 loaded.gameObject.SetActive(false);
@@ -189,8 +189,9 @@ namespace Katarune.Avatar
 
         internal static AvatarCapabilitySet ReadCapabilities(
             IAvatarDriver driver,
-            IAvatarMotionInstance motion)
+            IAvatarMotionInstance motion, AvatarCapabilityDeclaration declaration = null)
         {
+            declaration?.ValidateActions((motion as IAvatarMotionCatalog)?.AvailableActions);
             var affects = AvatarAffectCapabilities.None;
             foreach (AvatarAffectPreset preset in Enum.GetValues(typeof(AvatarAffectPreset)))
             {
@@ -198,7 +199,7 @@ namespace Katarune.Avatar
             }
             return new AvatarCapabilitySet(
                 affects,
-                motion?.Actions ?? AvatarActionCapabilities.None);
+                motion?.Actions ?? AvatarActionCapabilities.None, declaration);
         }
 
         private static ICharacterRigBinding CreateRigBinding(Vrm10Instance loaded)

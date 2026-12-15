@@ -72,6 +72,7 @@ export class AvatarService {
   private diagnosticSource = { source: "unity" as const, processInstanceId: randomUUID() };
   private packageResolver?: (characterId: string) => RuntimeCharacterPackage;
   private activePackageId: string | undefined;
+  private activeGrants: RuntimeCharacterPackage["capabilities"];
   configurePackages(resolve: (characterId: string) => RuntimeCharacterPackage): void { this.packageResolver = resolve; }
   async validatePackage(pack: RuntimeCharacterPackage, signal: AbortSignal, convertedVrmPath?: string, onConverted?: () => void): Promise<void> {
     // Baking and cancellation belong to an import worker, keeping the current
@@ -303,6 +304,7 @@ export class AvatarService {
                 this.capabilities = reply.capabilities;
                 if (this.state.phase === "starting") {
                   this.activePackageId = startupPackage?.id;
+                  this.activeGrants = startupPackage?.capabilities;
                   this.voiceDesired = enableMicrophone;
                   this.voicePhase = enableMicrophone ? "preparing" : "idle";
                   this.state = { ...this.state, phase: "ready", error: null };
@@ -439,6 +441,7 @@ export class AvatarService {
         await this.request("load-package", JSON.stringify(pack), new AbortController().signal);
         if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
         this.activePackageId = pack.id;
+        this.activeGrants = pack.capabilities;
       }
       if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
       this.state = { ...this.state, phase: "ready" };
@@ -461,6 +464,7 @@ export class AvatarService {
   stop(error = new Error("桌宠控制已停止。")): AvatarStatus {
     this.bindingEpoch++;
     this.activePackageId = undefined;
+    this.activeGrants = undefined;
     this.presentation = null;
     this.starting = undefined;
     this.switching = undefined;
@@ -534,16 +538,31 @@ export class AvatarService {
     )
       return {};
     const current = () => {
-      if (this.socket !== socket || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready")
+      if (this.socket !== socket || this.capabilities !== capabilities || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready")
         throw new Error("角色连接已改变。");
     };
-    if (!capabilities.actions.length && !capabilities.expressions.length) return {};
-    const actions = capabilities.actions.filter(action => action.kind !== "performance" && !action.idle);
-    const dances = capabilities.actions.filter(action => action.kind === "performance");
+    // A previous Player may not understand grants. Never turn a restricted
+    // package into an unrestricted catalog when its declaration is missing.
+    const grants = this.activeGrants;
+    if (grants && !capabilities.declared) return {};
+    const permitted = capabilities.actions.filter(action => !action.idle &&
+      (!grants || (action.key && grants.actions.includes(action.key))) &&
+      (capabilities.declared ? action.allowAi === true : action.allowAi !== false));
+    const actions = permitted.filter(action => action.kind !== "performance");
+    const dances = permitted.filter(action => action.kind === "performance");
+    const options = capabilities.expressionOptions?.filter(item => item.allowAi &&
+      (!grants || grants.expressions.some(e => e.key === item.key && e.allowAi))) ?? [];
+    const expressions = capabilities.declared ? options.map(item => item.key) : capabilities.expressions;
+    if (capabilities.declared && options.length && capabilities.expressions.includes("neutral")) expressions.push("neutral");
+    const expressionHelp = capabilities.declared
+      ? options.map(item => `${item.key}（${item.name}）：${item.description}`).concat(
+          expressions.includes("neutral") ? ["neutral（恢复中性）"] : []).join("；")
+      : expressions.join("、");
+    if (!permitted.length && !expressions.length) return {};
     const inputSchema = avatarPerformSchema.safeExtend({ steps: z.array(avatarStepSchema.extend({
       action: (actions.length ? z.enum(actions.map(actionSelector)).nullish() : z.null().optional())
         .describe("身体动作，只能选择本字段枚举中的动作名称；动作名称不代表同名面部表情。不需要动作时省略或填 null。"),
-      expression: (capabilities.expressions.length ? z.enum(capabilities.expressions).nullish() : z.null().optional())
+      expression: (expressions.length ? z.enum(expressions).nullish() : z.null().optional())
         .describe("面部表情，只能选择本字段枚举中的表情名称，不能照搬 action 的名称。动作不要求搭配表情；没有合适表情时省略或填 null，保持现有表情。"),
     })).min(1).max(32) }).superRefine(({ steps }, ctx) => {
       let previousAction: AvatarCapabilities["actions"][number] | undefined;
@@ -554,7 +573,7 @@ export class AvatarService {
       });
     });
     const exampleAction = actions.find(action => action.kind !== "loop") ?? actions[0];
-    const exampleExpression = capabilities.expressions.includes("happy") ? "happy" : capabilities.expressions[0];
+    const exampleExpression = expressions.includes("happy") ? "happy" : expressions[0];
     const example = { steps: [{ at: "start", ...(exampleAction ? { action: actionSelector(exampleAction) } : {}),
       ...(exampleExpression ? { expression: exampleExpression } : {}) }] };
     const calls = new Map<string, { operation: string; value: string; result: Promise<string> }>();
@@ -569,13 +588,13 @@ export class AvatarService {
       return result;
     };
     return {
-      ...(actions.length || capabilities.expressions.length ? {
+      ...(actions.length || expressions.length ? {
       avatar_perform: tool({
-        description: `为接下来一段正文安排动作和表情，调用后正常输出对白。steps 是步骤列表，每步直接填 action 和/或 expression 名称，不填写 id、when 或内部节点引用。身体动作与面部表情是独立能力，动作存在不代表有同名表情；没有合适表情时省略 expression 或填 null，不必为每个动作搭配表情。调用示例：${JSON.stringify(example)}。at：start=对白开始；sentence=第 sentence 句开始（从1编号，按句末标点或换行分句）；after_action=列表中最近一个带动作的步骤正常完成后；end=对白结束。after_action 只能接在一次性动作后。相同触发条件并行，同身体通道的一次性动作排队。表情统一使用100%强度，不填写权重；表情保持到下次改变。无关字段可省略或填null。持续姿态在对白结束时播完当前循环再退出，一次性动作完整播完。未出现的句子和失败动作的后继步骤跳过。返回接收确认，实际播放由身体执行。可用动作：${actions.map(describeAction).join("；")}。可用表情：${capabilities.expressions.join("、")}。`,
+        description: `为接下来一段正文安排动作和表情，调用后正常输出对白。steps 是步骤列表，每步直接填 action 和/或 expression 名称，不填写 id、when 或内部节点引用。身体动作与面部表情是独立能力，动作存在不代表有同名表情；没有合适表情时省略 expression 或填 null，不必为每个动作搭配表情。调用示例：${JSON.stringify(example)}。at：start=对白开始；sentence=第 sentence 句开始（从1编号，按句末标点或换行分句）；after_action=列表中最近一个带动作的步骤正常完成后；end=对白结束。after_action 只能接在一次性动作后。相同触发条件并行，同身体通道的一次性动作排队。表情统一使用100%强度，不填写权重；表情保持到下次改变。无关字段可省略或填null。持续姿态在对白结束时播完当前循环再退出，一次性动作完整播完。未出现的句子和失败动作的后继步骤跳过。返回接收确认，实际播放由身体执行。可用动作：${actions.map(describeAction).join("；")}。可用表情：${expressionHelp}。`,
         inputSchema,
         execute: async (input, { toolCallId }): Promise<AvatarPerformResult> => {
           current();
-          const resolved = { steps: input.steps.map(step => ({ ...step,
+          const resolved = { steps: inputSchema.parse(input).steps.map(step => ({ ...step,
             sentence: step.sentence ?? undefined,
             action: step.action ? actions.find(action => actionSelector(action) === step.action)!.id : null,
           })) };
@@ -610,7 +629,8 @@ export class AvatarService {
         execute: async ({ action }, { toolCallId }) => {
           current();
           signal.throwIfAborted();
-          const dance = dances.find(dance => actionSelector(dance) === action)!;
+          const dance = dances.find(dance => actionSelector(dance) === action);
+          if (!dance) throw new Error("当前角色未授权该演出。");
           const performanceId = await executeRequest("dance", dance.id, new AbortController().signal, toolCallId, { actionId: dance.id, action: dance.label });
           current();
           return { status: "accepted" as const, performanceId, action: dance.label };

@@ -56,17 +56,20 @@ async function request(operation, value, ok = true) {
   send({ operation, value, id, toolCallId: id, allowSpeech: true });
   const reply = await wait(m => m.type === "result" && m.id === id);
   assert.equal(reply.ok, ok, operation + ": " + (reply.error || "unexpected result"));
+  return id;
 }
 async function ready(pkg, from) {
   const { capabilities } = await wait(m => m.type === "ready" &&
     m.capabilities.actions.some(a => a.id === pkg.actions[0].id), from);
   assert.deepEqual(capabilities.actions.map(a => a.id).sort(), pkg.actions.map(a => a.id).sort());
-  if (pkg !== native || nativeId === "klee") assert.ok(capabilities.expressions.includes("happy"));
+  if (pkg.useCapabilities) assert.equal(capabilities.declared, true);
+  else if (pkg !== native || nativeId === "klee") assert.ok(capabilities.expressions.includes("happy"));
+  return capabilities;
 }
 async function load(pkg) {
   const start = messages.length;
   await request("load-package", JSON.stringify(pkg));
-  await ready(pkg, start);
+  return ready(pkg, start);
 }
 async function frames() {
   const data = await readFile(join(output, "frames.jsonl"), "utf8");
@@ -123,11 +126,52 @@ try {
   await load(compiled);
   await walk(compiled);
   await load(legacy);
+  const declared = { ...legacy, useCapabilities: true, capabilities: {
+    actions: ["greet"],
+    expressions: [
+      { key: "smile", name: "微笑", description: "轻轻微笑", source: "にこり", allowAi: true },
+      { key: "private-face", name: "手动开心", description: "仅手动播放", source: "happy", allowAi: false },
+    ],
+  } };
+  const caps = await load(declared);
+  assert.deepEqual(caps.actions.filter(a => a.allowAi).map(a => a.key), ["greet"]);
+  assert.deepEqual(caps.expressionOptions.filter(e => e.allowAi).map(e => e.key), ["smile"]);
+  assert.deepEqual(caps.expressions, ["neutral", "smile", "private-face"]);
+  const denied = step => request("performance", JSON.stringify({ steps: [{ at: "start", ...step }] }), false);
+  await denied({ expression: "private-face" });
+  await denied({ action: caps.actions.find(a => a.key === "nod").id });
+  await request("dance", caps.actions.find(a => a.kind === "performance").id, false);
+  await request("desktop-affect", "private-face");
+  const start = (await frames()).length;
+  const greet = caps.actions.find(a => a.key === "greet").id;
+  const performanceId = await request("performance", JSON.stringify({
+    steps: [{ at: "start", action: greet, expression: "smile" }],
+  }));
+  const event = event => send({ type: "event", runId: "prefab-test", speechEnabled: false, event });
+  event({ type: "tool-input-available", toolCallId: performanceId, toolName: "avatar_perform" });
+  event({ type: "text-start", id: "greeting" });
+  event({ type: "text-delta", id: "greeting", delta: "你好，欢迎回来。" });
+  event({ type: "text-end", id: "greeting" });
+  send({ type: "dialogue-text", runId: "prefab-test", dialogueId: "greeting", text: "你好，欢迎回来。" });
+  await request("drain", "prefab-test");
+  assert.ok((await frames()).slice(start).some(f =>
+    f.performance.includes(`upperBody[action=${greet};`) &&
+    f.morphs.some(m => m.name === "にこり" && m.weight > .99) &&
+    f.morphs.some(m => m.name === "笑い" && m.weight < .01)), "expected a single declared VRM expression during the upper-body gesture");
+  await request("expression", "neutral");
+  await delay(500);
+  assert.ok((await frames()).at(-1).morphs.some(m => m.name === "にこり" && m.weight < .01));
+  await request("load-package", JSON.stringify({ ...declared, capabilities: {
+    actions: [], expressions: [{ ...declared.capabilities.expressions[0], source: "missing" }],
+  } }), false);
+  await denied({ expression: "private-face" });
+  await request("desktop-affect", "smile");
   await load(native);
+  await denied({ expression: "smile" });
   await walk(native);
   await delay(400);
   assert.doesNotMatch(await readFile(log, "utf8"), /(?:NullReference|MissingReference|InvalidOperation|ObjectDisposed)Exception|A Native Collection has not been disposed/);
-  console.log("Prefab player: expression, locomotion, replacement, rollback, cancellation and legacy VRM passed.");
+  console.log("Prefab player: custom expression, AI grants, manual playback, locomotion, replacement, rollback, cancellation and legacy VRM passed.");
 } finally {
   socket?.destroy();
   server.close();

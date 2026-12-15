@@ -175,6 +175,8 @@ html[data-reduce-motion] .desktop-panel {
 }
 .expressions {
   margin-bottom: 12px;
+  max-height: 184px;
+  overflow-y: auto;
 }
 .expressions [data-slot="tabs-list"] {
   position: relative;

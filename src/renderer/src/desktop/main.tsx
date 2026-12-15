@@ -540,7 +540,8 @@ function Desktop() {
                     className={`expression-icon expression-icon-${Object.hasOwn(affects, affect) ? affect : "neutral"}`}
                     aria-hidden="true"
                   />
-                  {affects[affect] ?? affect}
+                  <span className="truncate">{state.capabilities?.expressionOptions?.find(item => item.key === affect)?.name ??
+                    (Object.hasOwn(affects, affect) ? affects[affect] : affect)}</span>
                 </TabsTrigger>
               ))}
             </TabsList>

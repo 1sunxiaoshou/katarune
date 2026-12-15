@@ -103,6 +103,65 @@ namespace Katarune.Avatar.Tests
         }
 
         [Test]
+        public void SingleShapeExpressionHonoursBaselineAndManualOnlyGrants()
+        {
+            _config.useCapabilities = true;
+            _config.bindings = new[] { Bind(Channel.Happy, "blink") };
+            _config.expressions = new[] { new KataruneCharacter.ExpressionEntry {
+                renderer = _skin,
+                expression = new AvatarExpressionDeclaration {
+                    key = "smile", name = "微笑", description = "受到表扬", source = "Smile"
+                }
+            } };
+            _config.ValidateBindings(false);
+            var caps = new AvatarCapabilitySet(AvatarAffectCapabilities.None, declaration: _config.Declaration);
+            Assert.That(caps.SupportsExpression("smile", true), Is.False);
+            Assert.That(caps.SupportsExpression("smile", false), Is.True);
+            Assert.Throws<ArgumentException>(() => caps.SelectExpression(AvatarBehaviorSettings.Default, "smile", true));
+            var selected = caps.SelectExpression(AvatarBehaviorSettings.Default, "smile", false);
+            var frame = new AvatarPoseFrame { Happy = 1, Expression = selected.Expression };
+            var driver = new PrefabFace(_config);
+            driver.Apply(frame, null, false);
+            Assert.That(_skin.GetBlendShapeWeight(0), Is.EqualTo(100));
+            Assert.That(_skin.GetBlendShapeWeight(1), Is.Zero, "No legacy affect mixing");
+            driver.Apply(frame, null, true);
+            Assert.That(_skin.GetBlendShapeWeight(0), Is.EqualTo(20));
+            driver.Apply(frame, null, false);
+            driver.Reset();
+            Assert.That(_skin.GetBlendShapeWeight(0), Is.EqualTo(20));
+            _config.expressions[0].expression.source = "gone";
+            Assert.Throws<InvalidDataException>(() => _config.ValidateBindings(false));
+            _config.expressions[0].expression.source = "blink";
+            _config.bindings = new[] { Bind(Channel.Blink, "blink") };
+            Assert.Throws<InvalidDataException>(() => _config.ValidateBindings(false));
+        }
+
+        [Test]
+        public void SyncAndPublishKeepActionResourcesAndDenyNewEntries()
+        {
+            var file = CharacterManifest.Source("default");
+            var data = CharacterManifest.Read(file);
+            data.Sync(_config);
+            Assert.That(_config.actions.Any(a => a.key == "idle" || a.allowAi), Is.False);
+            int greet = Array.FindIndex(_config.actions, a => a.key == "greet");
+            int dance = Array.FindIndex(_config.actions, a => a.key == "sad-water");
+            _config.actions[greet].name = "早上好";
+            _config.actions[greet].allowAi = _config.actions[dance].allowAi = true;
+            data.Sync(_config);
+            _config.ValidateBindings(false);
+            data.PrepareVrmExport(_config);
+            var result = JsonUtility.FromJson<AvatarCharacterPackage>(data.ToString());
+            Assert.That(result.capabilities.actions, Is.EquivalentTo(new[] { "greet", "sad-water" }));
+            var actions = result.actions.ToDictionary(a => a.key);
+            Assert.That(actions["greet"].name, Is.EqualTo("早上好"));
+            Assert.That(actions["sad-water"].playback.audio, Is.Not.Empty);
+            Assert.That(actions["idle"], Is.Not.Null);
+            _config.actions = Array.Empty<KataruneCharacter.ActionEntry>();
+            data.Sync(_config);
+            Assert.That(_config.Declaration.actions, Is.EquivalentTo(new[] { "greet", "sad-water" }));
+        }
+
+        [Test]
         public void PreparingAgainPreservesVariantAndDoesNotChangeBase()
         {
             var folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", "CharacterTest" + Guid.NewGuid().ToString("N")));
@@ -141,6 +200,45 @@ namespace Katarune.Avatar.Tests
                 Assert.That(variant.GetComponent<KataruneCharacter>().bindings.Length > 0, Is.EqualTo(native));
             }
             finally { AssetDatabase.DeleteAsset(dest); }
+        }
+
+        [Test]
+        public void NativeVariantKeepsTheChosenMeshAndExpressionOnItsClone()
+        {
+            const string source = "Assets/KataruneLocal/PrefabCharacters/klee/character.prefab";
+            if (!File.Exists(source)) Assert.Ignore("Prepare the local native character first.");
+            var dest = AssetDatabase.GenerateUniqueAssetPath("Assets/CharacterBindingTest.prefab");
+            GameObject instance = null;
+            try
+            {
+                var variant = CharacterPrefabBuilder.PrepareVariant(source, dest, config =>
+                {
+                    config.useCapabilities = true;
+                    var skin = config.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                        .Single(s => s.sharedMesh.GetBlendShapeIndex("Mouth_Smile01") >= 0);
+                    config.expressions = new[] { new KataruneCharacter.ExpressionEntry {
+                        renderer = skin, expression = new AvatarExpressionDeclaration {
+                            key = "smile", name = "微笑", description = "问候", source = "Mouth_Smile01", allowAi = true
+                        }
+                    } };
+                });
+                CharacterPrefab.Validate(variant);
+                instance = Object.Instantiate(variant);
+                var config = instance.GetComponent<KataruneCharacter>();
+                var mesh = config.expressions.Single().renderer;
+                Assert.That(mesh.transform.IsChildOf(instance.transform), Is.True);
+                var driver = new PrefabFace(config);
+                driver.Apply(new AvatarPoseFrame { Expression = "smile" }, null, false);
+                Assert.That(mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex("Mouth_Smile01")), Is.EqualTo(100));
+                Assert.That(mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex("Mouth_Default")), Is.EqualTo(100));
+                driver.Reset();
+                Assert.That(mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex("Mouth_Smile01")), Is.Zero);
+            }
+            finally
+            {
+                if (instance) Object.DestroyImmediate(instance);
+                AssetDatabase.DeleteAsset(dest);
+            }
         }
     }
 }

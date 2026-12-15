@@ -77,6 +77,7 @@ export const avatarCapabilitiesSchema = z.object({
         description: z.optional(z.string().check(z.maxLength(2000))),
         kind: z.optional(z.enum(["oneShot", "loop", "performance"])),
         idle: z.optional(z.boolean()),
+        allowAi: z.optional(z.boolean()),
         layer: z.optional(z.enum(["body", "upperBody", "head"])),
         key: optionalIdentifier,
         semantic: optionalIdentifier,
@@ -86,8 +87,17 @@ export const avatarCapabilitiesSchema = z.object({
       }),
     )
     .check(z.maxLength(288)),
-  expressions: z.array(identifier).check(z.maxLength(32)),
-});
+  expressions: z.array(identifier).check(z.maxLength(129)),
+  declared: z.optional(z.boolean()),
+  expressionOptions: z.optional(z.array(z.object({
+    key: identifier, name: identifier, description: z.string().check(z.maxLength(2000)), allowAi: z.boolean(),
+  })).check(z.maxLength(128))),
+}).check(z.superRefine((caps, ctx) => {
+  const keys = caps.expressionOptions?.map(item => item.key) ?? [];
+  if (new Set(keys).size !== keys.length || keys.some(key => !caps.expressions.includes(key)) ||
+      (keys.length && !caps.declared))
+    ctx.addIssue({ code: "custom", message: "人物表情声明不匹配。" });
+}));
 export type AvatarCapabilities = z.infer<typeof avatarCapabilitiesSchema>;
 export const avatarReplySchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("diagnostic"), processInstanceId: z.uuid(), sequence: z.number().check(z.int(), z.gte(0)),

@@ -31,7 +31,7 @@ namespace Katarune.Avatar.Editor
         {
             var source = AssetDatabase.GetAssetPath(Selection.activeObject);
             var destination = AssetDatabase.GenerateUniqueAssetPath(source[..source.LastIndexOf('.')] + ".character.prefab");
-            Selection.activeObject = PrepareVariant(source, destination);
+            Selection.activeObject = PrepareVariant(source, destination, config => config.useCapabilities = true);
             EditorGUIUtility.PingObject(Selection.activeObject);
         }
 
@@ -143,6 +143,12 @@ namespace Katarune.Avatar.Editor
                 builds.Add(Model(id, path));
             }
             BuildBundles(output, builds);
+            foreach (var build in builds)
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(build.assetNames[0]);
+                CharacterManifest.WritePrefabManifest(output, Path.GetFileNameWithoutExtension(build.assetNames[0]),
+                    prefab.GetComponent<KataruneCharacter>());
+            }
         }
     }
 }

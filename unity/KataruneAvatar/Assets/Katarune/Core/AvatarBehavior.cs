@@ -54,6 +54,7 @@ namespace Katarune.Avatar
 
     public sealed class AvatarPoseFrame
     {
+        public string Expression;
         public bool HasAuthoredBodyPose;
         public float ProceduralBodyWeight = 1f;
         public float ProceduralArmWeight = 1f;
@@ -120,6 +121,7 @@ namespace Katarune.Avatar
         }
 
         public AvatarAffectPreset Affect { get; private set; }
+        private string _expression;
         public AvatarGazeTrackingMode GazeTrackingMode { get; private set; }
         public float AffectIntensity { get; private set; }
         public bool BlinkingEnabled { get; private set; }
@@ -129,10 +131,11 @@ namespace Katarune.Avatar
             Affect,
             AffectIntensity,
             BlinkingEnabled,
-            GazeTrackingMode);
+            GazeTrackingMode, _expression);
 
         public void SetAffect(AvatarAffectPreset affect, float intensity)
         {
+            _expression = null;
             Affect = affect;
             AffectIntensity = Mathf.Clamp01(intensity);
         }
@@ -140,6 +143,7 @@ namespace Katarune.Avatar
         public void ApplySettings(AvatarBehaviorSettings settings)
         {
             SetAffect(settings.Affect, settings.AffectIntensity);
+            _expression = settings.Expression;
             BlinkingEnabled = settings.BlinkingEnabled;
             GazeTrackingMode = settings.GazeTrackingMode;
         }
@@ -175,6 +179,7 @@ namespace Katarune.Avatar
         public void Reset()
         {
             Affect = AvatarAffectPreset.Neutral;
+            _expression = null;
             AffectIntensity = 0f;
             BlinkingEnabled = true;
             GazeTrackingMode = AvatarGazeTrackingMode.None;
@@ -325,6 +330,7 @@ namespace Katarune.Avatar
         private void WriteFrame(AvatarBasePoseProfile profile, HeadEyeGazePose gaze)
         {
             _frame.Blink = _blinkWeight;
+            _frame.Expression = _expression;
             _frame.GazeYaw = gaze.Eyes.x;
             _frame.GazePitch = gaze.Eyes.y;
             _frame.HeadGaze = gaze.Head;

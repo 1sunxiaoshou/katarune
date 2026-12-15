@@ -67,15 +67,23 @@ namespace Katarune.Avatar
         }
 
         private readonly Target[] _targets;
+        private readonly (string key, SkinnedMeshRenderer mesh, int index, float rest)[] _expressions;
         private readonly Vector2 _range;
         private readonly AvatarCapabilitySet _capabilities;
 
         internal PrefabFace(KataruneCharacter config)
         {
             _range = config.eyeRange;
-            _targets = config.bindings.GroupBy(b => (b.renderer, b.shape)).Select(g => new Target(g)).ToArray();
+            var bindings = config.bindings.Where(b => !config.useCapabilities || b.channel >= Channel.Blink).ToArray();
+            _targets = bindings.GroupBy(b => (b.renderer, b.shape)).Select(g => new Target(g)).ToArray();
+            _expressions = config.useCapabilities ? config.expressions.Select(row =>
+            {
+                var mesh = row.renderer;
+                var index = mesh.sharedMesh.GetBlendShapeIndex(row.expression.source);
+                return (row.expression.key, mesh, index, mesh.GetBlendShapeWeight(index));
+            }).ToArray() : Array.Empty<(string, SkinnedMeshRenderer, int, float)>();
             var affects = AvatarAffectCapabilities.None;
-            foreach (var b in config.bindings)
+            foreach (var b in bindings)
                 affects |= b.channel switch
                 {
                     Channel.Happy => AvatarAffectCapabilities.Happy,
@@ -95,11 +103,15 @@ namespace Katarune.Avatar
             var eyes = tracks?.LookAt ?? (dance ? Vector2.zero :
                 new Vector2(AvatarCoordinateSpace.ViewportYawToAvatarYaw(frame.GazeYaw), frame.GazePitch));
             foreach (var target in _targets) target.Apply(frame, eyes / _range, tracks, dance);
+            foreach (var e in _expressions)
+                e.mesh.SetBlendShapeWeight(e.index, !dance && e.key == frame.Expression ? 100f : e.rest);
         }
 
         internal void Reset()
         {
             foreach (var target in _targets) target.Reset();
+            foreach (var e in _expressions)
+                if (e.mesh && e.mesh.sharedMesh) e.mesh.SetBlendShapeWeight(e.index, e.rest);
         }
     }
 }

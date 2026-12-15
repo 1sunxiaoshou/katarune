@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UniGLTF.SpringBoneJobs.Blittables;
 using UniVRM10;
@@ -13,6 +14,7 @@ namespace Katarune.Avatar
         private readonly Vrm10Runtime _runtime;
         private readonly Vrm10RuntimeControlRig _rig;
         private readonly HashSet<ExpressionKey> _supportedExpressions;
+        private readonly Dictionary<string, ExpressionKey> _declared;
         private readonly Dictionary<string, ExpressionKey> _customExpressions;
         private readonly Dictionary<AvatarAffectPreset, CustomExpressionBinding[]> _affectFallbacks;
         private readonly Dictionary<ExpressionKey, float> _customAffectWeights = new Dictionary<ExpressionKey, float>(ExpressionKey.Comparer);
@@ -22,7 +24,8 @@ namespace Katarune.Avatar
 
         internal void AttachMotion(PackageMotionInstance motion) => _motion = motion;
 
-        public UniVrmAvatarDriver(Vrm10Instance instance, Vrm10RuntimeControlRig prefabRig = null)
+        public UniVrmAvatarDriver(Vrm10Instance instance, Vrm10RuntimeControlRig prefabRig = null,
+            AvatarCapabilityDeclaration declaration = null)
         {
             _instance = instance != null ? instance : throw new ArgumentNullException(nameof(instance));
             _runtime = instance.Runtime ?? throw new InvalidOperationException("The VRM runtime was not initialized.");
@@ -30,7 +33,8 @@ namespace Katarune.Avatar
                 ?? throw new InvalidOperationException("The VRM was loaded without a normalized control rig.");
 
             _supportedExpressions = ReadExpressions(instance, out _customExpressions);
-            _affectFallbacks = BuildAffectFallbacks(_customExpressions);
+            if (declaration != null) _declared = ResolveExpressions(declaration, _supportedExpressions);
+            else _affectFallbacks = BuildAffectFallbacks(_customExpressions);
             var affectCapabilities = string.Join(",", Enum.GetValues(typeof(AvatarAffectPreset))
                 .Cast<AvatarAffectPreset>()
                 .Select(preset => $"{preset}:{(SupportsAffect(preset) ? "yes" : "no")}"));
@@ -51,6 +55,7 @@ namespace Katarune.Avatar
         public bool SupportsAffect(AvatarAffectPreset preset)
         {
             if (preset == AvatarAffectPreset.Neutral) return true;
+            if (_declared != null) return false;
             return _supportedExpressions.Contains(GetAffectKey(preset))
                 || (_affectFallbacks.TryGetValue(preset, out var bindings) && bindings.Length > 0);
         }
@@ -123,7 +128,9 @@ namespace Katarune.Avatar
                     frame.GazeYaw + authoredGazeCompensation.x + frame.ProceduralGazeCompensation.x * bodyWeight),
                 frame.GazePitch + authoredGazeCompensation.y + frame.ProceduralGazeCompensation.y * bodyWeight);
             SetBlink(frame.Blink);
-            ApplyAffects(frame);
+            if (_declared == null) ApplyAffects(frame);
+            else foreach (var entry in _declared)
+                SetWeight(entry.Value, entry.Key == frame.Expression ? 1f : 0f);
             SetWeight(ExpressionKey.Aa, frame.Aa);
             SetWeight(ExpressionKey.Ih, frame.Ih);
             SetWeight(ExpressionKey.Ou, frame.Ou);
@@ -164,6 +171,7 @@ namespace Katarune.Avatar
             SetWeight(ExpressionKey.Ou, 0f);
             SetWeight(ExpressionKey.Ee, 0f);
             SetWeight(ExpressionKey.Oh, 0f);
+            if (_declared != null) foreach (var key in _declared.Values) SetWeight(key, 0f);
             foreach (var key in _customAffectWeights.Keys.ToArray()) SetWeight(key, 0f);
             SetCustomWeight("eyeBlinkLeft", 0f);
             SetCustomWeight("eyeBlinkRight", 0f);
@@ -263,6 +271,28 @@ namespace Katarune.Avatar
                     _customAffectWeights.Add(binding.Key, weighted);
                 }
             }
+        }
+
+        internal static bool CanDeclare(ExpressionKey key) => !key.IsProcedual &&
+            key.Preset != ExpressionPreset.neutral &&
+            !string.Equals(key.Name, "eyeBlinkLeft", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(key.Name, "eyeBlinkRight", StringComparison.OrdinalIgnoreCase);
+
+        internal static Dictionary<string, ExpressionKey> ResolveExpressions(AvatarCapabilityDeclaration declaration,
+            HashSet<ExpressionKey> keys)
+        {
+            declaration.Validate();
+            var available = keys.Where(CanDeclare).ToLookup(k => k.Name, StringComparer.Ordinal);
+            var result = new Dictionary<string, ExpressionKey>(StringComparer.Ordinal);
+            var used = new HashSet<ExpressionKey>(ExpressionKey.Comparer);
+            foreach (var e in declaration.expressions)
+            {
+                var options = available[e.source];
+                if (options.Count() != 1 || !used.Add(options.First()))
+                    throw new InvalidDataException($"表情 {e.key} 的 VRM 绑定缺失或重复：{e.source}");
+                result.Add(e.key, options.First());
+            }
+            return result;
         }
 
         // Also used by the Inspector. Reading the asset must not create a VRM runtime.

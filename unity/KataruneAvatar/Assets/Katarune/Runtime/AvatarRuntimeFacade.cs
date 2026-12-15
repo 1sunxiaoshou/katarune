@@ -171,7 +171,7 @@ namespace Katarune.Avatar
                 settings.Affect,
                 Mathf.Clamp01(settings.AffectIntensity),
                 settings.BlinkingEnabled,
-                settings.GazeTrackingMode);
+                settings.GazeTrackingMode, settings.Expression);
         }
 
         private static AvatarPresentationSettings Normalize(AvatarPresentationSettings settings)

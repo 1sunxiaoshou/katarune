@@ -11,7 +11,7 @@ using Channel = Katarune.Avatar.KataruneCharacter.Channel;
 namespace Katarune.Avatar.Editor
 {
     [CustomEditor(typeof(KataruneCharacter))]
-    public sealed class KataruneCharacterEditor : UnityEditor.Editor
+    public sealed partial class KataruneCharacterEditor : UnityEditor.Editor
     {
         private static readonly Channel[] Channels = (Channel[])Enum.GetValues(typeof(Channel));
         private static readonly string[] Labels =
@@ -39,10 +39,11 @@ namespace Katarune.Avatar.Editor
                 $"PrefabSpringProfile · {springs?.chains?.Length ?? 0}");
             EditorGUILayout.LabelField("视线", vrm && vrm.Vrm ? $"UniVRM · {vrm.Vrm.LookAt.LookAtType}" :
                 "头颈跟随，眼部可绑定形态键");
-            EditorGUILayout.HelpBox("身体尺寸、步态和动作由人物包清单提供。此处仅检查 Prefab。", MessageType.Info);
+            EditorGUILayout.HelpBox("身体尺寸、步态和播放资源来自人物包清单。授权只影响 AI，手动播放和自动行为独立。", MessageType.Info);
             DrawReport(config, vrm);
 
             serializedObject.Update();
+            DrawCapabilities(config, vrm);
             var bindings = serializedObject.FindProperty(nameof(config.bindings));
             if (vrm)
             {
@@ -52,12 +53,12 @@ namespace Katarune.Avatar.Editor
             else
             {
                 EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(config.eyeRange)), new GUIContent("眼部满幅角度 (°)", "X 水平，Y 垂直。方向以人物自身为准。"));
-                EditorGUILayout.LabelField("面部绑定", $"{meshes.Length} 个网格 · {bindings.arraySize} 条绑定");
+                EditorGUILayout.LabelField(config.useCapabilities ? "自动通道" : "面部绑定", $"{meshes.Length} 个网格");
                 if (meshes.Length == 0)
                     EditorGUILayout.HelpBox("未找到形态键。仍可使用身体动作和头颈跟随。", MessageType.Warning);
-                else if (GUILayout.Button("按同名形态键补全空缺"))
+                else if (!config.useCapabilities && GUILayout.Button("按同名形态键补全空缺"))
                     MatchNames(bindings, meshes);
-                DrawBindings(bindings);
+                DrawBindings(bindings, config.useCapabilities);
             }
             serializedObject.ApplyModifiedProperties();
         }
@@ -70,6 +71,7 @@ namespace Katarune.Avatar.Editor
                 EditorGUILayout.HelpBox(error.Message, MessageType.Error);
                 return;
             }
+            if (config.useCapabilities) return;
             var available = vrm ? VrmChannels(vrm) : config.bindings.Select(b => b.channel).ToHashSet();
             string Summary(bool bound) => string.Join("、", Channels.Where(c => available.Contains(c) == bound &&
                 (!vrm || c < Channel.LookLeft)).Select(c => Labels[(int)c]));
@@ -118,12 +120,13 @@ namespace Katarune.Avatar.Editor
             }
         }
 
-        private static void DrawBindings(SerializedProperty bindings)
+        private static void DrawBindings(SerializedProperty bindings, bool automatic)
         {
             for (int i = 0; i < bindings.arraySize; i++)
             {
                 var row = bindings.GetArrayElementAtIndex(i);
                 var channel = row.FindPropertyRelative("channel");
+                if (automatic && channel.enumValueIndex < (int)Channel.Blink) continue;
                 var renderer = row.FindPropertyRelative("renderer");
                 var shape = row.FindPropertyRelative("shape");
                 using var box = new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
@@ -138,8 +141,9 @@ namespace Katarune.Avatar.Editor
                 }
                 if (!row.isExpanded) continue;
                 EditorGUI.BeginChangeCheck();
-                var selected = EditorGUILayout.Popup("语义", channel.enumValueIndex, Labels);
-                if (EditorGUI.EndChangeCheck()) channel.enumValueIndex = selected;
+                var offset = automatic ? (int)Channel.Blink : 0;
+                var selected = EditorGUILayout.Popup("语义", channel.enumValueIndex - offset, automatic ? Labels[offset..] : Labels);
+                if (EditorGUI.EndChangeCheck()) channel.enumValueIndex = selected + offset;
                 EditorGUILayout.PropertyField(renderer, new GUIContent("蒙皮网格"));
                 var skin = renderer.objectReferenceValue as SkinnedMeshRenderer;
                 if (skin && skin.sharedMesh)
@@ -154,7 +158,7 @@ namespace Katarune.Avatar.Editor
                 }
                 EditorGUILayout.PropertyField(row.FindPropertyRelative("weight"), new GUIContent("目标权重"));
             }
-            if (GUILayout.Button("添加绑定")) Add(bindings, Channel.Happy, null, "");
+            if (GUILayout.Button("添加绑定")) Add(bindings, automatic ? Channel.Blink : Channel.Happy, null, "");
         }
     }
 }

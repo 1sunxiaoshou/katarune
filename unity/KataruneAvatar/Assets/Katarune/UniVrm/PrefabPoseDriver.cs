@@ -56,7 +56,8 @@ namespace Katarune.Avatar
             }).ToArray();
             if (TryGetComponent<PrefabSpringProfile>(out var profile))
                 _springs = new PrefabSprings(profile);
-            if (TryGetComponent<KataruneCharacter>(out var config) && config.bindings.Length > 0)
+            if (TryGetComponent<KataruneCharacter>(out var config) && !GetComponent<Vrm10Instance>() &&
+                (config.bindings.Length > 0 || config.useCapabilities))
                 _face = new PrefabFace(config);
             ResetPose();
             ApplySoftOutline(outline);

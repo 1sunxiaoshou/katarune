@@ -1,25 +1,13 @@
 import { z } from "zod";
 import { AVATAR_CAMERA_VIEWS } from "./avatarCamera";
+import { actionKeySchema, characterCapabilitiesSchema, packageText as text } from "./characterCapabilities";
+export { actionKeySchema, characterCapabilitiesSchema } from "./characterCapabilities";
 
 export const DEFAULT_PACKAGE_ID = "builtin:default";
 export const packageIdSchema = z.union([
   z.literal(DEFAULT_PACKAGE_ID),
   z.uuid(),
 ]);
-const text = (max: number, multiline = false) =>
-  z
-    .string()
-    .refine(
-      (value) =>
-        value.trim().length > 0 &&
-        [...value].length <= max &&
-        !(
-          multiline
-            ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
-            : /[\u0000-\u001f\u007f]/
-        ).test(value),
-      "文本为空、过长或包含控制字符。",
-    );
 export function isPackagePath(value: string): boolean {
   return (
     [...value].length <= 240 &&
@@ -83,7 +71,6 @@ export const actionPlaybackSchema = z.discriminatedUnion("kind", [oneShotPlaybac
   if (value.kind !== "performance") validateActionBlending(value, context);
 });
 export type ActionPlayback = z.infer<typeof actionPlaybackSchema>;
-export const actionKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80);
 const actionKey = actionKeySchema;
 const actionBindingsSchema = z.strictObject({
     greet: actionKey.optional(),
@@ -177,6 +164,7 @@ export const characterPackageManifestSchema = z.strictObject({
     grounding: groundingSchema.optional(),
   }).optional(),
   actions: z.array(packageActionSchema).max(256),
+  capabilities: characterCapabilitiesSchema.optional(),
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
   bindings: actionBindingsSchema.optional(),
 }).superRefine((manifest, context) => {
@@ -184,6 +172,10 @@ export const characterPackageManifestSchema = z.strictObject({
   manifest.actions.forEach((action, index) => {
     if (actions.has(action.key)) context.addIssue({ code: "custom", path: ["actions", index, "key"], message: "包内动作标识必须唯一。" });
     actions.set(action.key, action);
+  });
+  manifest.capabilities?.actions.forEach((key, index) => {
+    if (!actions.has(key) || key === manifest.idle?.base || manifest.idle?.variations?.includes(key))
+      context.addIssue({ code: "custom", path: ["capabilities", "actions", index], message: "只能授权已定义的非待机动作或演出。" });
   });
   const check = (key: string, path: (string | number)[], kind?: "oneShot" | "loop") => {
     const action = actions.get(key);
@@ -293,6 +285,8 @@ export const PACKAGE_CHANNELS = {
 // Main -> Unity only. Paths are never passed to renderer.
 export interface RuntimeCharacterPackage {
   formatVersion: 3;
+  capabilities?: CharacterPackageManifest["capabilities"];
+  useCapabilities?: boolean;
   id: string;
   version: string;
   model: string;

@@ -115,6 +115,45 @@ async function launch(capabilities: AvatarCapabilities = {
 }
 
 describe("Unity local control bridge", () => {
+  it("exposes only granted actions, performances and named expressions, including at execution", async () => {
+    const { tools, invoke, socket, requests, service } = await launch({
+      declared: true,
+      actions: [
+        { id: "1", key: "wave", label: "招手", allowAi: true },
+        { id: "2", key: "stop-left", label: "内部收步", allowAi: false },
+        { id: "3", key: "song", label: "歌曲", kind: "performance", allowAi: true },
+        { id: "4", key: "secret", label: "隐藏演出", kind: "performance" },
+      ],
+      expressions: ["neutral", "shy", "secret-face"],
+      expressionOptions: [
+        { key: "shy", name: "害羞", description: "受到表扬", allowAi: true },
+        { key: "secret-face", name: "隐藏表情", description: "私有", allowAi: false },
+      ],
+    });
+    expect(service.desktopCapabilities?.expressions).toContain("secret-face");
+    expect(tools.avatar_perform!.description).toContain("受到表扬");
+    expect(tools.avatar_play!.description).toContain("歌曲");
+    for (const tool of [tools.avatar_perform!, tools.avatar_play!]) {
+      expect(JSON.stringify([tool.description, await asSchema(tool.inputSchema).jsonSchema]))
+        .not.toMatch(/secret|stop-left|内部收步|私有|隐藏/);
+    }
+    const context = { toolCallId: "unchecked", messages: [], context: undefined };
+    for (const step of [{ action: "action:stop-left" }, { expression: "secret-face" }, { expression: "happy" }])
+      await expect(tools.avatar_perform!.execute!({ steps: [{ at: "start", ...step }] }, context)).rejects.toThrow();
+    await expect(tools.avatar_play!.execute!({ action: "action:secret" }, context)).rejects.toThrow();
+    const run = invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave", expression: "shy" }] });
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(JSON.parse(requests[0]!.value).steps[0]).toMatchObject({ action: "1", expression: "shy" });
+    socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
+    await expect(run).resolves.toMatchObject({ status: "accepted" });
+    socket.write(JSON.stringify({ type: "ready", capabilities: {
+      declared: true, actions: [], expressions: ["neutral"], expressionOptions: [],
+    } }) + "\n");
+    await vi.waitFor(() => expect(service.createTools(binding, new AbortController().signal)).toEqual({}));
+    await expect(invoke("avatar_perform", { steps: [{ at: "start", expression: "shy" }] })).rejects.toThrow("连接已改变");
+    expect(requests).toHaveLength(1);
+  });
+
   it("validates independent dance messages and distinguishes their real terminal states", () => {
     const event = { type: "dance", id: "00000000-0000-4000-8000-000000000055", actionId: "dance-one", status: "completed" };
     expect(avatarReplySchema.safeParse(event).success).toBe(true);
@@ -340,6 +379,26 @@ describe("Unity local control bridge", () => {
     const tools = service.createTools(binding, new AbortController().signal);
     expect(tools.avatar_perform!.description).toContain("问候与告别");
     expect(tools.avatar_perform!.description).not.toContain("wave");
+  });
+  it("intersects Player reports with the active package even when the Player overreports grants", async () => {
+    const { service, socket, requests } = await launch();
+    const switching = service.switchPackage(binding.characterId, {
+      formatVersion: 3, id: "restricted", version: "1.0.0", model: "restricted.vrm",
+      idle: { variations: [] }, actions: [], bindings: [],
+      useCapabilities: true, capabilities: { actions: [], expressions: [] },
+    });
+    for (const operation of ["session-reset", "load-package"]) {
+      await vi.waitFor(() => expect(requests.some(r => r.operation === operation)).toBe(true));
+      if (operation === "load-package") socket.write(JSON.stringify({ type: "ready", capabilities: {
+        actions: [{ id: "one", key: "wave", label: "挥手", allowAi: true }],
+        declared: true, expressions: ["neutral", "shy"],
+        expressionOptions: [{ key: "shy", name: "害羞", description: "害羞", allowAi: true }],
+      } }) + "\n");
+      socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === operation)!.id, ok: true }) + "\n");
+    }
+    await switching;
+    expect(service.createTools(binding, new AbortController().signal)).toEqual({});
+    expect(service.desktopCapabilities?.actions).toHaveLength(1);
   });
   it("keeps the Player and old catalog ready when a package candidate fails", async () => {
     const { service, socket, requests } = await launch();

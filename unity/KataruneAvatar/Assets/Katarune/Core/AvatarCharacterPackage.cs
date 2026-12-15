@@ -14,6 +14,11 @@ namespace Katarune.Avatar
         public AvatarPackageBody body;
         public AvatarPackageIdle idle;
         public AvatarPackageAction[] actions;
+        // JsonUtility may materialize an omitted object as an empty instance.
+        public bool useCapabilities;
+        public AvatarCapabilityDeclaration capabilities;
+        public AvatarCapabilityDeclaration Declaration => useCapabilities
+            ? capabilities ?? throw new System.IO.InvalidDataException("缺少人物能力声明。") : null;
         public AvatarActionBinding[] bindings;
     }
     [Serializable] public sealed class AvatarPackageBody

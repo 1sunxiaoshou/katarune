@@ -67,9 +67,7 @@ namespace Katarune.Avatar
                         break;
                     default: throw new ArgumentException("未知表演触发条件。");
                 }
-                if (!string.IsNullOrEmpty(step.action) && !runtime.AvailableActions.Any(a => a.Id == step.action && !a.IsDance)) throw new ArgumentException("动作不可用。");
-                if (!string.IsNullOrEmpty(step.expression) && (!Enum.TryParse<AvatarAffectPreset>(step.expression, true, out var preset)
-                    || !runtime.Snapshot.Capabilities.SupportsAffect(preset))) throw new ArgumentException("表情不可用。");
+                ValidateStep(step);
                 var node = new Node { Step = step, After = step.at == "after_action" ? previousAction : null,
                     Status = new AvatarCueStatus { id = $"step-{i + 1}" } };
                 _nodes[i] = node;
@@ -77,6 +75,15 @@ namespace Katarune.Avatar
             }
             Status = new AvatarPerformanceStatus { performanceId = id, toolCallId = toolCallId, cues = _nodes.Select(n => n.Status).ToArray() };
             Publish();
+        }
+
+        private void ValidateStep(AvatarPerformanceStep step)
+        {
+            var caps = _runtime.Snapshot.Capabilities;
+            if (!string.IsNullOrEmpty(step.action) && !_runtime.AvailableActions.Any(a =>
+                a.Id == step.action && !a.IsDance && caps.AllowsAction(a))) throw new ArgumentException("动作不可用。");
+            if (!string.IsNullOrEmpty(step.expression) && !caps.SupportsExpression(step.expression, true))
+                throw new ArgumentException("表情不可用。");
         }
 
         internal void Bind(string dialogueId) { if (!Terminal && Armed && DialogueId == null) DialogueId = dialogueId; }
@@ -147,6 +154,7 @@ namespace Katarune.Avatar
                 { node.Status.state = "skipped"; dirty = true; continue; }
                 try
                 {
+                    ValidateStep(node.Step);
                     if (!string.IsNullOrEmpty(node.Step.action))
                     {
                         if (_control == null) throw new InvalidOperationException("当前播放器不支持表演实例控制。");
@@ -161,8 +169,8 @@ namespace Katarune.Avatar
                     }
                     if (!string.IsNullOrEmpty(node.Step.expression))
                     {
-                        Enum.TryParse<AvatarAffectPreset>(node.Step.expression, true, out var preset);
-                        _runtime.ApplyBehavior(_runtime.Snapshot.Behavior.WithAffect(preset, 1f));
+                        _runtime.ApplyBehavior(_runtime.Snapshot.Capabilities.SelectExpression(
+                            _runtime.Snapshot.Behavior, node.Step.expression, true));
                     }
                     if (node.Status.state == "pending") node.Status.state = "completed";
                 }

@@ -164,6 +164,7 @@ export function createRuntimeCharacterPackage(
     id: pack.id,
     version: manifest.version,
     model,
+    ...(manifest.capabilities ? { useCapabilities: true, capabilities: manifest.capabilities } : {}),
     ...(manifest.body ? { body: manifest.body } : {}),
     actions,
     idle: {

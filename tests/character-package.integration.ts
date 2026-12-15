@@ -484,6 +484,10 @@ void app
               author: "创作者甲",
               body: { standingRootY: -0.01, height: 1.52, radius: 0.2 },
               persona: "温柔又可靠的伙伴。",
+              capabilities: {
+                actions: ["wave"],
+                expressions: [{ key: "smile", name: "微笑", description: "表示友好", source: "happy", allowAi: false }],
+              },
               portrait: "portrait.png",
               model: "avatar.vrm",
               actions: [
@@ -512,6 +516,9 @@ void app
       const assembledRuntime = reopenedService.runtimeForCharacter(importedChar.id);
       assert.deepEqual(assembledRuntime.actions.map((action) => action.key), ["wave"]);
       assert.equal(assembledRuntime.body?.standingRootY, -0.01);
+      assert.equal(assembledRuntime.useCapabilities, true);
+      assert.deepEqual(assembledRuntime.capabilities?.actions, ["wave"]);
+      assert.equal(assembledRuntime.capabilities?.expressions[0]?.allowAi, false);
       const sameBody = await reopenedService.importCharacterFromPackage(importedZip, randomUUID(), () => {});
       assert.notEqual(sameBody.id, importedChar.id);
       assert.equal(sameBody.packageId, importedChar.packageId);
@@ -550,6 +557,7 @@ void app
       const roundTripRuntime = reopenedService.runtimeForCharacter(roundTripped.id);
       assert.deepEqual(roundTripRuntime.actions.map((a) => a.name), ["新招手"]);
       assert.deepEqual(roundTripRuntime.body, assembledRuntime.body);
+      assert.deepEqual(roundTripRuntime.capabilities, assembledRuntime.capabilities);
       // Simulate a pre-package partner for the existing independent-asset regression path.
       const original = db.createCharacter({ name: "原有角色", modelConfigId: null, speechModelConfigId: null,
         speechVoice: null, systemPrompt: "旧组合" });

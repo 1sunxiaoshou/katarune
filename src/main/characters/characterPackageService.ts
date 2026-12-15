@@ -634,6 +634,7 @@ export class CharacterPackageService {
       ...(thumbnailEntry ? { thumbnail: thumbnailEntry.zipPath } : {}),
       model: "avatar/model.vrm",
       actions: manifestActions,
+      ...(pack?.manifest.capabilities ? { capabilities: pack.manifest.capabilities } : {}),
       ...(runtime.body ? { body: runtime.body } : {}),
       ...(pack?.manifest.bindings ? { bindings: pack.manifest.bindings } : {}),
       idle: pack?.manifest.idle ?? {

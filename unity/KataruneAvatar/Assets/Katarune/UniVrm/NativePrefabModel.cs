@@ -69,6 +69,10 @@ namespace Katarune.Avatar
                 root.name = prefab.name;
                 UniVrmAvatarLoader.SetLayerRecursively(root, LayerMask.NameToLayer("Ignore Raycast"));
                 var human = root.GetComponent<Humanoid>();
+                var declaration = root.GetComponent<KataruneCharacter>()?.Declaration;
+                if (package.Declaration != null &&
+                    (declaration == null || JsonUtility.ToJson(package.Declaration) != JsonUtility.ToJson(declaration)))
+                    throw new InvalidDataException("清单与 Prefab 的能力声明不一致，请重新构建。");
                 var height = package.body?.height ?? 0f;
                 if (height < .4f || height > 2.5f || !float.IsFinite(height))
                     throw new InvalidDataException("原生人物包需要有效的身高。");
@@ -91,7 +95,7 @@ namespace Katarune.Avatar
                     // UniVRM resolves active renderers and clones instance materials.
                     // Do this synchronously, before yielding or showing the candidate.
                     root.SetActive(true);
-                    model.Driver = new UniVrmAvatarDriver(model._vrm, model._pose.Rig);
+                    model.Driver = new UniVrmAvatarDriver(model._vrm, model._pose.Rig, declaration);
                     model.Visual = visuals.Prepare(root, settings);
                     root.SetActive(false);
                 }
@@ -99,7 +103,7 @@ namespace Katarune.Avatar
                 model.Motion = model._pose.Motion = motion;
                 if (model.Driver is UniVrmAvatarDriver vrmDriver) vrmDriver.AttachMotion(motion);
                 token.ThrowIfCancellationRequested();
-                model.Capabilities = UniVrmAvatarLoader.ReadCapabilities(model.Driver, model.Motion);
+                model.Capabilities = UniVrmAvatarLoader.ReadCapabilities(model.Driver, model.Motion, declaration);
                 return new AvatarLoadCandidate(model);
             }
             catch { model.Dispose(); throw; }
