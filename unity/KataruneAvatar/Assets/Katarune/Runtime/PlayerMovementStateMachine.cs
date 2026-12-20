@@ -82,7 +82,17 @@ namespace Katarune.Avatar
         internal bool TargetsWalk => Destination == WalkingState;
         internal bool Sprinting => currentState == SprintingState;
         internal bool TargetsSprint => Destination == SprintingState || (MarkedGaits && Dashing);
-        internal string GroundRequest => TargetsSprint ? "sprint" : TargetsWalk ? "walk" : Running ? "run" : "idle";
+        internal string GroundRequest => currentState switch
+        {
+            SprintBS => "sprint-start",
+            Sprint => "sprint",
+            Walk => "walk",
+            Run => "run",
+            WalkToIdle => "walk-stop",
+            RunToIdle => "run-stop",
+            SprintToIdle => "sprint-stop",
+            _ => "idle"
+        };
         internal string TakeoffGait { get; private set; }
         private readonly OriginalMotionSettings.AirSettings _air;
         private bool _landingPresented, _landingComplete;
@@ -148,24 +158,56 @@ namespace Katarune.Avatar
             currentState == HardStoppingState ? "sprint" : "run";
         private float _entrySpeed;
 
+        internal bool? GroundMirror { get; private set; }
+        internal float? GroundEntryOffset { get; private set; }
+        private GroundAnimator _groundClock;
+        private bool _entryMirror, _queuedDash;
+
         // Ground input has priority over the previous request, even during a blend.
-        // A moving landing owns its recovery only while the same gait is held.
+        // While in a ground cycle (Walk/Run/Sprint), the half-stride exit point buffers
+        // input so physics and animation always commit on the exact same tick.
         private void ResolveNormalMove()
         {
-            // An accepted press survives key-up until SprintBS hands off to Sprint.
-            // Release and direction are then resolved from the latest held input.
             if (Dashing) return;
+            PlayerMovementState desired;
             if (_direction == Vector3.zero)
             {
-                if (Moving)
-                    ChangeState(TargetsSprint ? HardStoppingState : Walking ? LightStoppingState : MediumStoppingState);
-                else currentState.HandleInput();
+                if (!Moving)
+                {
+                    _groundClock?.ClearWait();
+                    currentState.HandleInput();
+                    return;
+                }
+                desired = TargetsSprint ? HardStoppingState : Walking ? LightStoppingState : MediumStoppingState;
+            }
+            else
+            {
+                desired = !_command.SlowWalk && Sprinting ? SprintingState :
+                    _command.SlowWalk ? WalkingState : RunningState;
+            }
+            if (desired == currentState)
+            {
+                _groundClock?.ClearWait();
                 return;
             }
-            var requested = _command.Sprint && TargetsSprint ? SprintingState :
-                _command.SlowWalk ? WalkingState : RunningState;
-            if (currentState is MovingLanding && requested == Destination && !_landingComplete) return;
-            ChangeState(requested);
+            if (currentState is MovingLanding && desired == Destination && !_landingComplete) return;
+            var clip = (currentState, desired) switch
+            {
+                (Walk, WalkToIdle) => "walk-stop-left",
+                (Walk, Run) => "run-start",
+                (Run, RunToIdle) => "run-stop-left",
+                (Run, Walk) => "run-to-walk",
+                (Sprint, SprintToIdle) => "sprint-stop-left",
+                (Sprint, Run) => "sprint-to-run",
+                _ => null
+            };
+            if (clip != null && _groundClock?.Active == true)
+            {
+                if (!_groundClock.TryExit(clip, _dt, _entryMirror, out var mirror, out var offset)) return;
+                GroundMirror = mirror;
+                GroundEntryOffset = offset;
+            }
+            ChangeState(desired);
         }
 
         internal void BindClip(float duration)
@@ -220,8 +262,7 @@ namespace Katarune.Avatar
             }
         }
         private Vector3 _direction, _footprintAxis;
-        private float _speed, _dt, _dashWindow, _cooldown;
-        private int _consecutiveDashesUsed;
+        private float _speed, _dt;
         private Transform _support;
         private Vector3 _supportPoint;
         private RaycastHit _ground;
@@ -288,8 +329,13 @@ namespace Katarune.Avatar
             Advance();
         }
 
-        internal void SelectState(float dt, AvatarMoveCommand command, float speed, bool dash, bool hasGaitSpeed)
+        internal void SelectState(float dt, AvatarMoveCommand command, float speed, bool dash, bool hasGaitSpeed,
+            GroundAnimator ground = null, bool entryMirror = false)
         {
+            _groundClock = ground;
+            _entryMirror = entryMirror;
+            GroundMirror = null;
+            GroundEntryOffset = null;
             if (!Running) ResumingRun = false;
             currentState.Elapsed += dt;
             _dt = dt;
@@ -304,8 +350,6 @@ namespace Katarune.Avatar
             _speed = speed;
             _direction = Vector3.ProjectOnPlane(command.WorldDirection, Vector3.up).normalized;
             Steer();
-            _dashWindow -= dt;
-            _cooldown -= dt;
             JumpStarted = false;
             var previous = currentState;
             Carry = Vector3.zero;
@@ -324,10 +368,13 @@ namespace Katarune.Avatar
 
             if (Grounded)
             {
-                if (!_supported) ChangeState(FallingState);
+                if (!_supported) { _queuedDash = false; ChangeState(FallingState); }
                 else if (!command.Active)
+                {
+                    _queuedDash = false;
                     ChangeState(_direction == Vector3.zero ? IdlingState : RunningState);
-                else if (!MarkedGaits || !Landed || _landingPresented || currentState.Elapsed >= .25f)
+                }
+                else if (!MarkedGaits || !Landed || currentState == LightLandingState || _landingPresented || currentState.Elapsed >= .25f)
                     ((PlayerGroundedState)currentState).Dispatch(dash);
             }
             else if (currentState is Jump && Velocity.y <= 0f)
@@ -357,9 +404,25 @@ namespace Katarune.Avatar
         // It cannot select a different requested gait or cancel a jump/landing.
         internal void Advance(float? startRate = null, bool burstComplete = false)
         {
-            if (Dashing && burstComplete) ChangeState(SprintingState);
+            if (Dashing && burstComplete)
+            {
+                var previous = currentState;
+                DashingState.CompleteBurst();
+                if (previous != currentState)
+                {
+                    _landingPresented = false;
+                    _entrySpeed = Vector3.ProjectOnPlane(Velocity, Vector3.up).magnitude;
+                    BeginBrake(previous);
+                    _markedState = null;
+                    _transition = _unlocked = false;
+                    if (_command.Active)
+                        _speed = _gaits != null
+                            ? TargetsWalk ? _gaits.Walk : TargetsSprint ? _gaits.Sprint : _gaits.Run
+                            : Data.baseSpeed * (TargetsWalk ? Data.walkModifier : TargetsSprint ? Data.sprintModifier : 1f);
+                }
+            }
             if (startRate.HasValue && !Braking)
-                _speed = Mathf.Max(_entrySpeed, _speed * startRate.Value);
+                _speed = Mathf.Max(_entrySpeed, _speed * Mathf.Max(0f, startRate.Value));
             currentState.PhysicsUpdate();
             Integrate(_dt);
             if (Body)
@@ -511,7 +574,7 @@ namespace Katarune.Avatar
             else if (_descentY - Position.y >= Data.hardFallDistance)
                 ChangeState(_direction == Vector3.zero || _command.SlowWalk ? HardLandingState : RollingState);
             else if (MarkedGaits && _direction != Vector3.zero && !_command.SlowWalk)
-                ChangeState(_command.Sprint ? _landSprint : _landRun);
+                ChangeState(TakeoffGait == "sprint" || _command.Sprint ? _landSprint : _landRun);
             else ChangeState(LightLandingState);
         }
 
@@ -543,10 +606,9 @@ namespace Katarune.Avatar
                 TravelForward = _direction != Vector3.zero ? _direction : Rotation * Vector3.forward;
                 return;
             }
-            // Resolve heading and travel on the same tick so facing and velocity never diverge.
+            // Wafflus: travel directly along the target input direction while body yaw smoothly turns around its own center.
             Rotation = Pivot.Advance(Data, Rotation, _command, Dashing && !_command.Jump, _dt);
-            TravelForward = Rotation * Vector3.forward;
-            if (_direction != Vector3.zero) _direction = TravelForward;
+            TravelForward = _direction != Vector3.zero ? _direction : Rotation * Vector3.forward;
         }
 
         private abstract class PlayerGroundedState : PlayerMovementState
@@ -556,10 +618,26 @@ namespace Katarune.Avatar
             internal virtual void Dispatch(bool dash)
             {
                 if (stateMachine._command.Jump || stateMachine._jumpRequest > 0f)
+                {
+                    stateMachine._queuedDash = false;
                     stateMachine.StartJump();
-                else if (dash && !stateMachine.Dashing && stateMachine._cooldown <= 0f &&
-                    !(stateMachine.MarkedGaits && stateMachine.TargetsSprint))
+                }
+                else if ((dash || stateMachine._queuedDash) && !stateMachine.Dashing)
+                {
+                    if (stateMachine._groundClock?.Active == true && (stateMachine.Walking || stateMachine.Running))
+                    {
+                        if (!stateMachine._groundClock.TryExit("sprint-start", stateMachine._dt, stateMachine._entryMirror,
+                            out var mirror, out var offset))
+                        {
+                            stateMachine._queuedDash = true;
+                            return;
+                        }
+                        stateMachine.GroundMirror = mirror;
+                        stateMachine.GroundEntryOffset = offset;
+                    }
+                    stateMachine._queuedDash = false;
                     stateMachine.ChangeState(stateMachine.DashingState);
+                }
                 else if (stateMachine.MarkedGaits) stateMachine.ResolveNormalMove();
                 else HandleInput();
             }
@@ -743,13 +821,13 @@ namespace Katarune.Avatar
             internal override void Enter()
             {
                 _launchTime = -1f;
-                if (stateMachine._dashWindow <= 0f) stateMachine._consecutiveDashesUsed = 0;
-                stateMachine._dashWindow = Data.consecutiveWindow;
-                if (++stateMachine._consecutiveDashesUsed >= Data.consecutiveDashesLimit)
-                {
-                    stateMachine._consecutiveDashesUsed = 0;
-                    stateMachine._cooldown = stateMachine._gaits != null ? Data.burstCooldown : Data.dashCooldown;
-                }
+            }
+
+            internal void CompleteBurst()
+            {
+                if (stateMachine._direction == Vector3.zero) stateMachine.ChangeState(stateMachine.HardStoppingState);
+                else if (stateMachine._command.SlowWalk) stateMachine.ChangeState(stateMachine.WalkingState);
+                else stateMachine.ChangeState(stateMachine.SprintingState);
             }
 
             internal override void HandleInput()
@@ -927,7 +1005,7 @@ namespace Katarune.Avatar
             internal override void Dispatch(bool dash)
             {
                 if (!stateMachine.MarkedGaits) { HandleInput(); return; }
-                if (dash && stateMachine._cooldown <= 0f)
+                if (dash)
                     stateMachine.ChangeState(stateMachine.DashingState);
                 else if (stateMachine._unlocked && !stateMachine._command.SlowWalk &&
                     stateMachine._direction != Vector3.zero)

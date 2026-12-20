@@ -26,8 +26,9 @@ namespace Katarune.Avatar
 
         internal void Apply(Transform root, float dt)
         {
-            var key = _motion.MovementTransition ?? _motion.BodyActionKey ?? "idle";
-            var seconds = _motion.MovementTransition != null ? _motion.TransitionTime : _motion.BodyActionSeconds;
+            var key = _motion.Ground?.Key ?? _motion.MovementTransition ?? _motion.BodyActionKey ?? "idle";
+            var seconds = _motion.Ground?.Active == true ? _motion.Ground.Seconds
+                : _motion.MovementTransition != null ? _motion.TransitionTime : _motion.BodyActionSeconds;
             if (key is not ("idle" or "walk" or "run" or "sprint" or "run-start" or "sprint-start"
                 or "run-to-walk" or "sprint-to-run" or "walk-stop-left" or "walk-stop-right"
                 or "run-stop-left" or "run-stop-right" or "sprint-stop-left" or "sprint-stop-right"

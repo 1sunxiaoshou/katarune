@@ -417,6 +417,11 @@ namespace Katarune.Avatar
         // Jump has no authored apex exit. Reserve only the final overlap for a long fall.
         internal bool JumpStillPlaying(string jump, float dt)
         {
+            if (Ground != null && MovementTransition is "jump" or "jump-walk" or "jump-run" or "jump-sprint" && _transition != null)
+            {
+                var left = _transition.Duration - _transitionTime;
+                return left > dt && left > MovementBlend(MovementTransition, "fall-loop");
+            }
             if (jump == null || jump != _controller.CurrentActionId) return false;
             var remaining = _clips[jump].Main.Duration - _controller.Time;
             // Present runs before Tick. Resolve even a zero-frame cut before the one-shot expires.
@@ -425,6 +430,8 @@ namespace Katarune.Avatar
 
         internal AirPose CaptureAirPose(string jump)
         {
+            if (MovementTransition is "jump" or "jump-walk" or "jump-run" or "jump-sprint")
+                return new AirPose(MovementTransition, EnteringTransition ? null : _transition, _transitionTime, _mirrorTransition, false);
             if (MovementTransition is "land-low" or "land-high")
                 return new AirPose(MovementTransition, EnteringTransition ? null : _transition, _transitionTime, false, false);
             // An interrupted overlap is already in the body cache.
@@ -540,12 +547,9 @@ namespace Katarune.Avatar
         }
 
         private LocomotionController _locomotion;
-        internal (float body, float auxiliary) MovementWeights(int port) => GroundActive
-            ? (Ground.Weight(0, port == 1), Ground.Weight(1, port == 1))
-            : _nativeSampler.PortWeights(port);
+        internal (float body, float auxiliary) MovementWeights(int port) => _nativeSampler.PortWeights(port);
         internal string AnimatorMovement => Ground?.Key ?? _locomotion?.Key;
-        internal float AnimatorTargetWeight => GroundActive
-            ? Ground.Weight(0, Ground.Progress < 1f) : _locomotion.TargetWeight;
+        internal float AnimatorTargetWeight => _locomotion.TargetWeight;
         private IPackageMotionSource ResolveMotion(string key)
         {
             if (key == "idle") return _idle;
@@ -553,6 +557,13 @@ namespace Katarune.Avatar
             var action = _actions.FirstOrDefault(a => a.Key == key);
             return action.Id != null && _clips.TryGetValue(action.Id, out var pair) ? pair.Main : null;
         }
+
+        internal float LandingResumePhase(string landingClip) => landingClip switch
+        {
+            "land-run" => _timing?.air?.landingPhase?.run ?? 0f,
+            "land-sprint" => _timing?.air?.landingPhase?.sprint ?? 0f,
+            _ => 0f
+        };
 
         internal void FollowGround()
         {
@@ -563,14 +574,11 @@ namespace Katarune.Avatar
             _landingPhase = null;
             _transitionTime = Ground.Seconds;
             Assign(key, Ground.Mirror);
-            if (transition == null && Gait != null)
-                _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(Ground.Seconds / GaitDuration);
         }
 
         internal void LeaveGround()
         {
             if (!GroundActive) return;
-            _locomotion.Evaluate(Ground.Key, Ground.Mirror, Ground.Seconds, 0, true);
             Ground.Reset();
         }
 
@@ -736,7 +744,9 @@ namespace Katarune.Avatar
             _mirrorTransition = mirror;
             _brakeEnd = float.PositiveInfinity;
             _transitionTime = 0f;
-            _transition = _nativeSampler != null && clipKey != null && _movementClips.TryGetValue(clipKey, out var source) ? source : null;
+            _transition = _nativeSampler != null && clipKey != null
+                ? (_movementClips.TryGetValue(clipKey, out var source) ? source : (_original ? ResolveMotion(clipKey) : null))
+                : null;
             if (_locomotion != null && key != null && _transition == null)
                 throw new InvalidDataException("缺少角色移动片段 " + key);
             UsesAuthoredMirror = mirror && NativePackageMotionSampler.AuthoredMirror(_transition) != null;
@@ -870,19 +880,30 @@ namespace Katarune.Avatar
 
         private IPackageMotionSource _pivot;
         private float _pivotTime, _pivotWeight;
+        private bool _pivotMirrored;
         internal string PivotClip { get; private set; }
 
         internal void SetPivot(float angle, float phase, float elapsed)
         {
             _pivot = null;
+            _pivotMirrored = false;
             PivotClip = null;
             if (Mathf.Abs(angle) < 40f) return;
             var key = angle < 0f ? "turn-left" : "turn-right";
-            if (!_movementClips.TryGetValue(key, out _pivot)) return;
+            if (!_movementClips.TryGetValue(key, out _pivot))
+            {
+                if (key != "turn-right" || !_movementClips.TryGetValue("turn-left", out var left)) return;
+                var authored = NativePackageMotionSampler.AuthoredMirror(left);
+                _pivot = authored ?? left;
+                _pivotMirrored = authored == null;
+            }
             PivotClip = key;
-            // Play at authored speed and follow actual yaw progress, without a second timer.
+            // Play at authored speed with a crisp plateau envelope so start-turns and sharp turns read clearly.
             _pivotTime = Mathf.Min(_pivot.Duration, elapsed);
-            _pivotWeight = Mathf.Sin(Mathf.PI * phase);
+            var enter = Mathf.Clamp01(phase / .15f);
+            var exit = Mathf.Clamp01((1f - phase) / .35f);
+            var strength = Mathf.Lerp(.75f, 1f, Mathf.InverseLerp(40f, 110f, Mathf.Abs(angle)));
+            _pivotWeight = Mathf.SmoothStep(0f, 1f, Mathf.Min(enter, exit)) * strength;
         }
 
         private float _turnWeight;
@@ -890,20 +911,15 @@ namespace Katarune.Avatar
         private void SampleGround(float dt)
         {
             _sampledBodyTime = Ground.Seconds;
+            _locomotion.Evaluate(Ground.Key, Ground.Mirror, Ground.Seconds, dt, false);
             _turnWeight = _pivot != null && Ground.Key is ("idle" or "walk" or "run" or "run-start" or
                 "walk-stop-left" or "run-stop-left") ? _pivotWeight : 0f;
             _nativeSampler.BeginMix();
-            Ground.Visit(SampleGroundTrack);
-            if (_turnWeight > 0f) AddBodyInput(_pivot, _pivotTime, _turnWeight);
-            if (_nativeSampler.EvaluateMix(_target, null, 0, 0, dt, Ground.Key)) return;
-            _nativeSampler.ApplyGround(dt, Ground.Key);
-        }
-
-        private void SampleGroundTrack(string key, bool mirror, float seconds, float weight)
-        {
-            var source = ResolveMotion(key);
-            if (mirror) source = NativePackageMotionSampler.AuthoredMirror(source);
-            AddLocomotionSample(key, source, seconds, weight);
+            _locomotion.Sample();
+            if (_turnWeight > 0f && !_pivotMirrored) AddBodyInput(_pivot, _pivotTime, _turnWeight);
+            if (!_nativeSampler.EvaluateMix(_target, _turnWeight > 0f && _pivotMirrored ? _pivot : null,
+                _pivotTime, _turnWeight, dt, Ground.Key))
+                throw new InvalidDataException("Animator 未输出有效的角色动作 " + Ground.Key);
         }
 
         private void SampleLocomotion(float dt)
@@ -926,7 +942,8 @@ namespace Katarune.Avatar
                 }
                 var handoffLead = MovementTransition is "run-start" or "land-run" or "land-sprint" && _transitionBlendOut > 0f
                     ? Mathf.Min(_transitionBlendOut, duration * .45f) : 0f;
-                if (remaining <= handoffLead + .000001f && MovementTransition is not ("fall-loop" or "sprint-start"))
+                if (remaining <= handoffLead + .000001f &&
+                    MovementTransition is not ("fall-loop" or "sprint-start" or "jump" or "jump-walk" or "jump-run" or "jump-sprint"))
                     PlayMovementTransition(null);
             }
             _sampledBodyTime = sample;
@@ -1069,7 +1086,7 @@ namespace Katarune.Avatar
         internal AvatarPackageStance Stance => DanceActive ? null : _profile?.Stance(_controller.CurrentActionId);
         internal float GaitDuration => Gait == null ? 0f : _clips[_controller.CurrentActionId].Main.Duration;
         internal float GaitPhase => Gait == null ? 0f : BodyActionSeconds / GaitDuration;
-        internal float BodyBlend => GroundActive ? Ground.Progress : AnimatorMovement != null ? _locomotion.Progress :
+        internal float BodyBlend => AnimatorMovement != null ? _locomotion.Progress :
             _layers[0].Seconds > 0f ? Mathf.Clamp01(_layers[0].Time / _layers[0].Seconds) : 1f;
 
         internal Transform ControlBone(HumanBodyBones bone) => _original
@@ -1521,13 +1538,15 @@ namespace Katarune.Avatar
             // SyncBrake positions the underlying loop explicitly during this handoff.
             float? bodyDelta = GroundActive || (_braking && MovementTransition == "sprint-to-run") ? 0f : null;
             if (!DanceActive) _controller.Tick(deltaTime, bodyDelta);
-            if (!_speaking && !DanceActive && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
+            if (!_speaking && !DanceActive && !GroundActive && MovementTransition == null && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
                 RequestAutomatic(_variations[UnityEngine.Random.Range(0, _variations.Count)]);
-            var target = Gait == null ? 0f : Mathf.Atan(GroundGrade) * Mathf.Rad2Deg / 60f;
+            var movingOnGround = Gait != null || (GroundActive && Ground.Key is "walk" or "run" or "sprint" or "run-start" or "sprint-to-run" or "run-to-walk");
+            var target = !movingOnGround ? 0f : Mathf.Atan(GroundGrade) * Mathf.Rad2Deg / 60f;
             _incline = Mathf.MoveTowards(_incline, Mathf.Clamp(target, -1f, 1f), deltaTime * 4f);
             InclineWeight = 0f;
             var mixedGaits = false;
-            if (_locomotion != null && !DanceActive && _locomotion.Contains(MovementTransition ?? BodyActionKey) &&
+            if (_locomotion != null && !DanceActive &&
+                (GroundActive || _locomotion.Contains(MovementTransition ?? BodyActionKey)) &&
                 !(_timedBlend && _outgoing != null && BodyActionKey == null))
             {
                 if (GroundActive) SampleGround(deltaTime);

@@ -374,11 +374,9 @@ namespace Katarune.Avatar.Tests
                     Assert.That(machine.Velocity.z, Is.EqualTo(sprint).Within(.01f));
                     Step(slow:true);
                     Step(shift:true, press:true);
-                    Assert.That(machine.Dashing, Is.False, "Third burst during cooldown");
-                    for (int i = 0; i < fps; i++) Step();
-                    Assert.That(machine.Velocity.z, Is.EqualTo(run).Within(.01f));
+                    Assert.That(machine.Dashing, Is.True, "Burst allowed once previous burst finished");
                     Step(shift:true, press:true);
-                    Assert.That(machine.Dashing, Is.True, "Burst after cooldown");
+                    Assert.That(machine.Dashing, Is.True, "Second press during burst does not restart or cancel it");
                     Step(shift:true, jump:true);
                     Assert.That(machine.Velocity.z, Is.EqualTo(sprint).Within(.01f));
                     var peak = 0f;

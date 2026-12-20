@@ -50,12 +50,15 @@ namespace Katarune.Avatar
     {
         private bool _hadDirection;
         private Vector2 _localDirection;
-        private float _yaw, _elapsed, _velocity, _pivotAngle, _pivotTime, _error;
+        private float _yaw, _elapsed, _velocity, _pivotAngle, _pivotTime, _pivotDuration, _error;
         private bool _hasTarget;
         internal bool Turning => Mathf.Abs(_error) > .001f;
-        internal float Progress => Angle == 0f ? 1f : Mathf.Clamp01(1f - _error / _pivotAngle);
+        private bool PivotActive => _pivotAngle != 0f && (Turning || _pivotTime < _pivotDuration);
+        internal float Progress => !PivotActive ? 1f : _pivotDuration > 0f
+            ? Mathf.Clamp01(_pivotTime / _pivotDuration)
+            : Mathf.Clamp01(1f - _error / _pivotAngle);
         internal float Elapsed => _pivotTime;
-        internal float Angle => Turning ? _pivotAngle : 0f;
+        internal float Angle => PivotActive ? _pivotAngle : 0f;
 
         internal Quaternion Advance(RoomMovementProfile profile, Quaternion current, AvatarMoveCommand command,
             bool dash, float dt)
@@ -71,21 +74,23 @@ namespace Katarune.Avatar
             if (direction.sqrMagnitude > .0001f)
             {
                 var target = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+                var delta = Mathf.DeltaAngle(yaw, target);
+                var orbit = _hadDirection && command.LocalDirection != Vector2.zero &&
+                    command.LocalDirection == _localDirection;
                 if (!_hasTarget || _yaw != target)
                 {
                     // Keep the winding of a continuous orbit even when the body trails by >180°.
                     // A new movement key instead takes the shortest route from the current pose.
-                    var orbit = _hadDirection && command.LocalDirection != Vector2.zero &&
-                        command.LocalDirection == _localDirection;
-                    _error = orbit ? _error + Mathf.DeltaAngle(_yaw, target) : Mathf.DeltaAngle(yaw, target);
+                    _error = orbit ? _error + Mathf.DeltaAngle(_yaw, target) : delta;
                     _yaw = target;
                     _elapsed = 0f;
                     _hasTarget = true;
                 }
-                if (!_hadDirection && !command.Jump)
+                if (!_hadDirection && !command.Jump && Mathf.Abs(delta) >= 40f)
                 {
-                    _pivotAngle = Mathf.DeltaAngle(yaw, target);
+                    _pivotAngle = delta;
                     _pivotTime = 0f;
+                    _pivotDuration = Mathf.Lerp(.16f, .24f, Mathf.InverseLerp(40f, 180f, Mathf.Abs(delta)));
                 }
                 _localDirection = command.LocalDirection;
                 _hadDirection = true;
@@ -101,7 +106,7 @@ namespace Katarune.Avatar
             _elapsed += dt;
             _pivotTime += dt;
             _error -= step;
-            if (!Turning || _error * _pivotAngle <= 0f) _pivotAngle = 0f;
+            if (_pivotTime >= _pivotDuration && (!Turning || _error * _pivotAngle <= 0f)) _pivotAngle = 0f;
             return Quaternion.Euler(0f, next, 0f);
         }
     }

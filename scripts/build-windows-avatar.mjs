@@ -31,7 +31,18 @@ try {
   const destination = join(releaseRoot, "avatar");
   await rm(destination, { recursive: true, force: true });
   await rename(staging, destination);
-  console.log(`Windows avatar ready: ${destination}`);
+  // Keep the local dev/test default Player directory strictly in sync.
+  const devDestination = join(project, "Builds", "Windows");
+  await mkdir(devDestination, { recursive: true });
+  await new Promise((accept, reject) => {
+    const sync = spawn("robocopy", [destination, devDestination, "/MIR", "/NFL", "/NDL", "/NJH", "/NJS"], {
+      stdio: "inherit",
+      windowsHide: true,
+    });
+    sync.once("error", reject);
+    sync.once("exit", code => code < 8 ? accept() : reject(new Error(`Sync to ${devDestination} failed (${code}).`)));
+  });
+  console.log(`Windows avatar ready: ${destination} (synced to ${devDestination})`);
 } finally {
   await rm(staging, { recursive: true, force: true });
 }

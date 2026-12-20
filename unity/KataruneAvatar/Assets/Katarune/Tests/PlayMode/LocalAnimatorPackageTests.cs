@@ -113,10 +113,9 @@ namespace Katarune.Avatar.Tests
                 Reach(run, "run-start");
                 Reach(run, "run");
                 Step(sprint);
-                Assert.AreEqual("SprintBS", motor.PracticeState, id);
-                // A single press must survive release while waiting for the phase gate.
+                // A single press survives release while buffered to the half-stride gate, then commits physics and animation together.
                 Reach(run, "sprint-start");
-                Reach(run, "sprint");
+                Assert.AreEqual("SprintBS", motor.PracticeState, id);
                 Reach(run, "sprint-to-run");
                 Reach(run, "run");
                 Reach(stop, "run-stop-left");
@@ -148,13 +147,53 @@ namespace Katarune.Avatar.Tests
                 Assert.That(motor.Grounded, Is.True);
                 var hips = motion.ControlBone(HumanBodyBones.Hips);
                 Vector3 Hip() => root.transform.InverseTransformPoint(hips.position);
-                for (var j = 0; j < 600; ++j)
+                // 1. Rapid W tapping (3 frames hold / 3 frames release x 40 cycles).
+                for (var cycle = 0; cycle < 40; ++cycle)
                 {
-                    Step(j % 110 < 65 ? sprint : run);
-                    var h = Hip();
-                    Assert.That(h.y, Is.GreaterThan(.2f), $"{id} hip sank at frame {j}: {h} ({motion.AnimatorMovement})");
-                    Assert.That(Mathf.Abs(h.z), Is.LessThan(.6f), $"{id} hip shifted at frame {j}: {h} ({motion.AnimatorMovement})");
+                    for (var f = 0; f < 6; ++f)
+                    {
+                        Step(f < 3 ? run : stop);
+                        var h = Hip();
+                        Assert.That(h.y, Is.GreaterThan(.2f), $"{id} rapid W hip sank: {h}");
+                        Assert.That(Mathf.Abs(h.z), Is.LessThan(.6f), $"{id} rapid W hip shifted: {h}");
+                    }
                 }
+                Reach(stop, "idle", 260);
+                // 2. Rapid Shift tapping while running + immediate re-press after releasing Sprint.
+                Reach(run, "run");
+                for (var j = 0; j < 400; ++j)
+                {
+                    Step(j % 12 == 0 ? sprint : j % 110 < 65 ? sprint : run);
+                    var h = Hip();
+                    Assert.That(h.y, Is.GreaterThan(.2f), $"{id} rapid Shift hip sank at frame {j}: {h} ({motion.AnimatorMovement})");
+                    Assert.That(Mathf.Abs(h.z), Is.LessThan(.6f), $"{id} rapid Shift hip shifted at frame {j}: {h} ({motion.AnimatorMovement})");
+                }
+                // Release Shift 1 frame before releasing W while sprinting: must enter sprint-stop-left, never stall in sprint loop.
+                Reach(sprint, "sprint");
+                Step(run);
+                Reach(stop, "sprint-stop-left", 25);
+                Reach(stop, "idle", 320);
+                // Tap Shift+W from Standby and release immediately: SprintBS -> SprintToIdle must use authored BrakeCurve.
+                Step(sprint);
+                Assert.AreEqual("SprintBS", motor.PracticeState, $"{id} tap Shift+W enters SprintBS");
+                var sawSprintBsBrake = false;
+                for (var j = 0; j < 120; ++j)
+                {
+                    Step(stop);
+                    if (motor.PracticeState == "SprintToIdle")
+                    {
+                        if (motor.BrakeSpeed > .5f) sawSprintBsBrake = true;
+                        break;
+                    }
+                }
+                Assert.IsTrue(sawSprintBsBrake, $"{id} SprintBS -> SprintToIdle must engage authored BrakeCurve");
+                Reach(stop, "idle", 320);
+                // Release from Sprint and immediately re-press Shift: must enter a fresh SprintBS, not snap back to Sprint.
+                Reach(sprint, "sprint");
+                Step(run);
+                Step(sprint);
+                Assert.AreEqual("SprintBS", motor.PracticeState, $"{id} re-dash right after sprint release");
+                Assert.AreEqual("sprint-start", motion.AnimatorMovement, $"{id} re-dash clip");
                 foreach (var cmd in new[] { run, stop })
                 {
                     motor.PausePhysics();
@@ -167,6 +206,41 @@ namespace Katarune.Avatar.Tests
                     Assert.That(motor.Grounded, Is.True);
                     Reach(stop, "idle", 260);
                 }
+                // 3. Run -> SprintBS -> jump off 4.5m ledge -> release W -> land in FallOnGround: must never leak BodyActionKey=="run".
+                motor.PausePhysics();
+                motion.CancelAction();
+                var ledge = new GameObject("Ledge");
+                ledge.AddComponent<BoxCollider>().size = new Vector3(8, 4.5f, 40);
+                ledge.transform.position = new Vector3(40, 2.25f, 0);
+                motor.PreparePractice(new Vector3(40, 4.5f, -18f));
+                Physics.SyncTransforms();
+                try
+                {
+                    Reach(run, "run");
+                    Step(sprint);
+                    Reach(sprint, "sprint-start");
+                    Step(new AvatarMoveCommand(Vector3.forward, false, false, true));
+                    // Clear the 4.5m ledge after takeoff so the jump drops cleanly onto the floor.
+                    ledge.SetActive(false);
+                    Physics.SyncTransforms();
+                    var sawHardLanding = false;
+                    var trace = new System.Collections.Generic.List<string>();
+                    for (int j = 0; j < 220; j++)
+                    {
+                        Step(j < 130 ? stop : run);
+                        var tag = $"{motor.PracticeState}:{motion.AnimatorMovement}:{root.transform.position.y:F2}";
+                        if (trace.Count == 0 || trace[^1] != tag) trace.Add(tag);
+                        if (motor.PracticeState == "FallOnGround")
+                        {
+                            sawHardLanding = true;
+                            Assert.IsNull(motion.BodyActionKey, $"{id} leaked gait {motion.BodyActionKey} during FallOnGround");
+                            Assert.AreEqual("land-high", motion.AnimatorMovement, $"{id} must play land-high during FallOnGround");
+                        }
+                    }
+                    Assert.IsTrue(sawHardLanding, $"{id} expected FallOnGround from 4.5m ledge; trace={string.Join(" -> ", trace)}");
+                    Assert.AreEqual("Run", motor.PracticeState, $"{id} must regain Run after FallOnGround");
+                }
+                finally { Object.Destroy(ledge); }
                 motor.PausePhysics();
             }
             finally
