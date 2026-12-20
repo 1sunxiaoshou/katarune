@@ -5,6 +5,7 @@ using Katarune.Avatar.Editor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UniHumanoid;
 using Object = UnityEngine.Object;
 using Channel = Katarune.Avatar.KataruneCharacter.Channel;
 using Binding = Katarune.Avatar.KataruneCharacter.Binding;
@@ -40,25 +41,6 @@ namespace Katarune.Avatar.Tests
 
         private Binding Bind(Channel channel, string shape, float weight = 100) =>
             new() { channel = channel, renderer = _skin, shape = shape, weight = weight };
-
-        [Test]
-        public void AutoMatchSkipsAmbiguousAndManuallyConfiguredChannels()
-        {
-            _config.bindings = new[] { Bind(Channel.Aa, "Smile", 60) };
-            var other = new GameObject("Other").AddComponent<SkinnedMeshRenderer>();
-            other.transform.SetParent(_config.transform);
-            other.sharedMesh = _mesh;
-            using var data = new SerializedObject(_config);
-            var rows = data.FindProperty("bindings");
-            KataruneCharacterEditor.MatchNames(rows, new[] { _skin, other });
-            Assert.That(rows.arraySize, Is.EqualTo(1));
-            KataruneCharacterEditor.MatchNames(rows, new[] { _skin });
-            KataruneCharacterEditor.MatchNames(rows, new[] { _skin });
-            data.ApplyModifiedPropertiesWithoutUndo();
-            Assert.That(_config.bindings.Select(b => b.shape), Is.EqualTo(new[] { "Smile", "blink", "LookLeft" }));
-            Assert.That(_config.bindings[0].weight, Is.EqualTo(60));
-            _config.ValidateBindings(false);
-        }
 
         [Test]
         public void RejectsBrokenConflictingOrIneffectiveBindings()
@@ -105,22 +87,20 @@ namespace Katarune.Avatar.Tests
         [Test]
         public void SingleShapeExpressionHonoursBaselineAndManualOnlyGrants()
         {
-            _config.useCapabilities = true;
             _config.bindings = new[] { Bind(Channel.Happy, "blink") };
-            _config.expressions = new[] { new KataruneCharacter.ExpressionEntry {
-                renderer = _skin,
-                expression = new AvatarExpressionDeclaration {
+            var declaration = new AvatarCapabilityDeclaration {
+                expressions = new[] { new AvatarExpressionDeclaration {
                     key = "smile", name = "微笑", description = "受到表扬", source = "Smile"
-                }
-            } };
+                } }
+            };
             _config.ValidateBindings(false);
-            var caps = new AvatarCapabilitySet(AvatarAffectCapabilities.None, declaration: _config.Declaration);
+            var caps = new AvatarCapabilitySet(AvatarAffectCapabilities.None, declaration: declaration);
             Assert.That(caps.SupportsExpression("smile", true), Is.False);
             Assert.That(caps.SupportsExpression("smile", false), Is.True);
             Assert.Throws<ArgumentException>(() => caps.SelectExpression(AvatarBehaviorSettings.Default, "smile", true));
             var selected = caps.SelectExpression(AvatarBehaviorSettings.Default, "smile", false);
             var frame = new AvatarPoseFrame { Happy = 1, Expression = selected.Expression };
-            var driver = new PrefabFace(_config);
+            var driver = new PrefabFace(_config, declaration);
             driver.Apply(frame, null, false);
             Assert.That(_skin.GetBlendShapeWeight(0), Is.EqualTo(100));
             Assert.That(_skin.GetBlendShapeWeight(1), Is.Zero, "No legacy affect mixing");
@@ -129,36 +109,11 @@ namespace Katarune.Avatar.Tests
             driver.Apply(frame, null, false);
             driver.Reset();
             Assert.That(_skin.GetBlendShapeWeight(0), Is.EqualTo(20));
-            _config.expressions[0].expression.source = "gone";
-            Assert.Throws<InvalidDataException>(() => _config.ValidateBindings(false));
-            _config.expressions[0].expression.source = "blink";
+            declaration.expressions[0].source = "gone";
+            Assert.Throws<InvalidDataException>(() => new PrefabFace(_config, declaration));
+            declaration.expressions[0].source = "blink";
             _config.bindings = new[] { Bind(Channel.Blink, "blink") };
-            Assert.Throws<InvalidDataException>(() => _config.ValidateBindings(false));
-        }
-
-        [Test]
-        public void SyncAndPublishKeepActionResourcesAndDenyNewEntries()
-        {
-            var file = CharacterManifest.Source("default");
-            var data = CharacterManifest.Read(file);
-            data.Sync(_config);
-            Assert.That(_config.actions.Any(a => a.key == "idle" || a.allowAi), Is.False);
-            int greet = Array.FindIndex(_config.actions, a => a.key == "greet");
-            int dance = Array.FindIndex(_config.actions, a => a.key == "sad-water");
-            _config.actions[greet].name = "早上好";
-            _config.actions[greet].allowAi = _config.actions[dance].allowAi = true;
-            data.Sync(_config);
-            _config.ValidateBindings(false);
-            data.PrepareVrmExport(_config);
-            var result = JsonUtility.FromJson<AvatarCharacterPackage>(data.ToString());
-            Assert.That(result.capabilities.actions, Is.EquivalentTo(new[] { "greet", "sad-water" }));
-            var actions = result.actions.ToDictionary(a => a.key);
-            Assert.That(actions["greet"].name, Is.EqualTo("早上好"));
-            Assert.That(actions["sad-water"].playback.audio, Is.Not.Empty);
-            Assert.That(actions["idle"], Is.Not.Null);
-            _config.actions = Array.Empty<KataruneCharacter.ActionEntry>();
-            data.Sync(_config);
-            Assert.That(_config.Declaration.actions, Is.EquivalentTo(new[] { "greet", "sad-water" }));
+            Assert.Throws<InvalidDataException>(() => new PrefabFace(_config, declaration));
         }
 
         [Test]
@@ -184,60 +139,88 @@ namespace Katarune.Avatar.Tests
             }
         }
 
-        [TestCase("Assets/KataruneLocal/CharacterPrefabs/default.vrm", false)]
-        [TestCase("Assets/KataruneLocal/PrefabCharacters/klee/character.prefab", true)]
-        public void CreateEditableCharacterFromLocalAsset(string path, bool native)
+        [Test]
+        public void WhitelistUsesSeparateKeysAndDeniesUnlistedCommands()
         {
-            if (!File.Exists(path)) Assert.Ignore("Prepare the local character assets first.");
-            var dest = AssetDatabase.GenerateUniqueAssetPath("Assets/CharacterVariantTest.prefab");
-            try
-            {
-                var variant = CharacterPrefabBuilder.PrepareVariant(path, dest, config =>
-                {
-                    if (native) NativeCharacterBuilder.BindSampleFace(config);
-                });
-                CharacterPrefab.Validate(variant);
-                Assert.That(variant.GetComponent<KataruneCharacter>().bindings.Length > 0, Is.EqualTo(native));
-            }
-            finally { AssetDatabase.DeleteAsset(dest); }
+            var package = JsonUtility.FromJson<AvatarCharacterPackage>(
+                "{\"expressions\":[{\"key\":\"wave\",\"name\":\"微笑\",\"description\":\"问候\",\"source\":\"Smile\"}]," +
+                "\"aiWhitelist\":{\"actions\":[\"wave\"],\"expressions\":[]}}");
+            var wave = new AvatarActionInfo("id", "挥手", key: "wave");
+            package.Validate();
+            package.ValidateActions(new[] { wave });
+            var caps = new AvatarCapabilitySet(AvatarAffectCapabilities.None, declaration: package);
+            Assert.That(caps.AllowsAction(wave), Is.True);
+            Assert.That(caps.SupportsExpression("wave", true), Is.False);
+            Assert.That(caps.SupportsExpression("neutral", true), Is.False);
+            Assert.That(caps.SupportsExpression("wave", false), Is.True);
+            package.aiWhitelist.expressions = new[] { "wave" };
+            Assert.That(caps.SupportsExpression("wave", true), Is.True);
+            Assert.That(caps.SupportsExpression("neutral", true), Is.True);
+            package.aiWhitelist.expressions = new[] { "missing" };
+            Assert.Throws<InvalidDataException>(() => package.Validate());
+            Assert.Throws<InvalidDataException>(() => package.ValidateActions(Array.Empty<AvatarActionInfo>()));
         }
 
         [Test]
-        public void NativeVariantKeepsTheChosenMeshAndExpressionOnItsClone()
+        public void MagicaClothBodyCollidersPassPrefabValidation()
         {
-            const string source = "Assets/KataruneLocal/PrefabCharacters/klee/character.prefab";
-            if (!File.Exists(source)) Assert.Ignore("Prepare the local native character first.");
-            var dest = AssetDatabase.GenerateUniqueAssetPath("Assets/CharacterBindingTest.prefab");
-            GameObject instance = null;
+            if (!PrefabClothBridge.Available) Assert.Ignore("Magica Cloth 2 is not installed.");
+            var root = new GameObject("NativeRig");
+            var material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
             try
             {
-                var variant = CharacterPrefabBuilder.PrepareVariant(source, dest, config =>
+                Transform Bone(string name, Transform parent, Vector3 pos)
                 {
-                    config.useCapabilities = true;
-                    var skin = config.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                        .Single(s => s.sharedMesh.GetBlendShapeIndex("Mouth_Smile01") >= 0);
-                    config.expressions = new[] { new KataruneCharacter.ExpressionEntry {
-                        renderer = skin, expression = new AvatarExpressionDeclaration {
-                            key = "smile", name = "微笑", description = "问候", source = "Mouth_Smile01", allowAi = true
-                        }
-                    } };
+                    var node = new GameObject(name).transform;
+                    node.SetParent(parent, false);
+                    node.position = pos;
+                    return node;
+                }
+                var hips = Bone("Hips", root.transform, new Vector3(0, .9f, 0));
+                var spine = Bone("Spine", hips, new Vector3(0, 1.05f, 0));
+                var chest = Bone("Chest", spine, new Vector3(0, 1.25f, 0));
+                var neck = Bone("Neck", chest, new Vector3(0, 1.42f, 0));
+                var head = Bone("Head", neck, new Vector3(0, 1.52f, 0));
+                var lUpLeg = Bone("LeftUpperLeg", hips, new Vector3(-.1f, .85f, 0));
+                var lLoLeg = Bone("LeftLowerLeg", lUpLeg, new Vector3(-.1f, .45f, 0));
+                var lFoot = Bone("LeftFoot", lLoLeg, new Vector3(-.1f, .05f, 0));
+                var rUpLeg = Bone("RightUpperLeg", hips, new Vector3(.1f, .85f, 0));
+                var rLoLeg = Bone("RightLowerLeg", rUpLeg, new Vector3(.1f, .45f, 0));
+                var rFoot = Bone("RightFoot", rLoLeg, new Vector3(.1f, .05f, 0));
+                var lUpArm = Bone("LeftUpperArm", chest, new Vector3(-.18f, 1.35f, 0));
+                var lLoArm = Bone("LeftLowerArm", lUpArm, new Vector3(-.42f, 1.35f, 0));
+                var lHand = Bone("LeftHand", lLoArm, new Vector3(-.65f, 1.35f, 0));
+                var rUpArm = Bone("RightUpperArm", chest, new Vector3(.18f, 1.35f, 0));
+                var rLoArm = Bone("RightLowerArm", rUpArm, new Vector3(.42f, 1.35f, 0));
+                var rHand = Bone("RightHand", rLoArm, new Vector3(.65f, 1.35f, 0));
+
+                var human = root.AddComponent<Humanoid>();
+                human.AssignBones(new[] {
+                    (HumanBodyBones.Hips, hips), (HumanBodyBones.Spine, spine), (HumanBodyBones.Chest, chest),
+                    (HumanBodyBones.Neck, neck), (HumanBodyBones.Head, head),
+                    (HumanBodyBones.LeftUpperLeg, lUpLeg), (HumanBodyBones.LeftLowerLeg, lLoLeg), (HumanBodyBones.LeftFoot, lFoot),
+                    (HumanBodyBones.RightUpperLeg, rUpLeg), (HumanBodyBones.RightLowerLeg, rLoLeg), (HumanBodyBones.RightFoot, rFoot),
+                    (HumanBodyBones.LeftUpperArm, lUpArm), (HumanBodyBones.LeftLowerArm, lLoArm), (HumanBodyBones.LeftHand, lHand),
+                    (HumanBodyBones.RightUpperArm, rUpArm), (HumanBodyBones.RightLowerArm, rLoArm), (HumanBodyBones.RightHand, rHand),
                 });
-                CharacterPrefab.Validate(variant);
-                instance = Object.Instantiate(variant);
-                var config = instance.GetComponent<KataruneCharacter>();
-                var mesh = config.expressions.Single().renderer;
-                Assert.That(mesh.transform.IsChildOf(instance.transform), Is.True);
-                var driver = new PrefabFace(config);
-                driver.Apply(new AvatarPoseFrame { Expression = "smile" }, null, false);
-                Assert.That(mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex("Mouth_Smile01")), Is.EqualTo(100));
-                Assert.That(mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex("Mouth_Default")), Is.EqualTo(100));
-                driver.Reset();
-                Assert.That(mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex("Mouth_Smile01")), Is.Zero);
+                var skin = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+                skin.transform.SetParent(root.transform, false);
+                skin.sharedMesh = mesh;
+                skin.sharedMaterial = material;
+
+                PrefabClothBridge.AttachBodyColliders(human, 1.6f);
+                var attached = root.GetComponentsInChildren<Transform>(true).Count(t => t.name.StartsWith("MC2_"));
+                Assert.That(attached, Is.EqualTo(11));
+
+                root.SetActive(false);
+                Assert.DoesNotThrow(() => CharacterPrefab.Validate(root));
             }
             finally
             {
-                if (instance) Object.DestroyImmediate(instance);
-                AssetDatabase.DeleteAsset(dest);
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(material);
             }
         }
     }

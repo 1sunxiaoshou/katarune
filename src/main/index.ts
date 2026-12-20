@@ -6,9 +6,8 @@ import { setAvatarChatWindow } from "./ipc/avatarHandlers";
 import { AvatarService } from "./avatar/avatarService";
 import { registerAsrHandlers } from './ipc/asrHandlers';
 import type { AsrService } from './speech/asrService';
-import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { app, BrowserWindow, Menu, net, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, net, safeStorage, shell } from "electron";
 import { createAiRuntime, type AiRuntime } from "./ai/runtime";
 import {
   validateModelMetadata,
@@ -237,12 +236,22 @@ void app.whenReady().then(async () => {
   const builtinPackageRoot = app.isPackaged
     ? join(process.resourcesPath, "characters", "default-package")
     : join(app.getAppPath(), "resources", "characters", "default-package");
-  const localPackageRoot = join(app.getAppPath(), ".cache", "default-character-package");
-  const useLocalPackage = !app.isPackaged && existsSync(join(localPackageRoot, "manifest.json"));
   characterPackageService = new CharacterPackageService(databaseRuntime, assetService, app.getPath("userData"),
-    useLocalPackage ? localPackageRoot : builtinPackageRoot,
+    builtinPackageRoot,
     (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted),
-    useLocalPackage ? builtinPackageRoot : undefined);
+    app.isPackaged ? undefined : join(app.getAppPath(), ".test-dist", "native-characters"),
+    {
+      current: () => avatarService!.status.binding?.characterId,
+      switchPackage: (id, pack) => avatarService!.switchPackage(id, pack),
+      stop: () => avatarService!.stop(),
+    },
+    async (name, previous) => (await dialog.showMessageBox({
+      type: "warning", title: "导入原生角色",
+      message: previous ? `用「${name}」覆盖「${previous}」？` : `安装「${name}」？`,
+      detail: (previous ? "所有使用此角色包的伙伴都会同步更新。\n" : "") +
+        "此包可能包含自定义着色器。应用不验证发布者身份，请仅安装来自可信来源的文件。",
+      buttons: ["取消", previous ? "信任并覆盖" : "信任并安装"], cancelId: 0, defaultId: 0,
+    })).response === 1);
   await characterPackageService.initialize();
   avatarService.configurePackages(characterId => characterPackageService!.runtimeForCharacter(characterId));
   registerCharacterPackageHandlers(characterPackageService, databaseRuntime, avatarService);

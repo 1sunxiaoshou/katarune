@@ -41,6 +41,7 @@ namespace Katarune.Avatar
         private bool _subtitlesReady;
         private AvatarLiveAudioTap _audio;
         private NamedPipeServerStream _videoPipe, _audioPipe;
+        private Task _writers = Task.CompletedTask;
         private BlockingCollection<Frame> _frames;
         private CancellationTokenSource _lifetime;
         private volatile bool _active;
@@ -62,8 +63,8 @@ namespace Katarune.Avatar
         internal bool Active => _active;
         internal void Configure(AvatarControlConnection connection, AvatarSpeechPlayer speech, AvatarDancePlayer dance)
         { _connection=connection; _speech=speech; _dance=dance; _rig=FindFirstObjectByType<AvatarSceneRig>(); _window=FindFirstObjectByType<AvatarWindow>(); }
-        private static RenderTexture Texture(int width,int height,int depth=0,int samples=1) {
-            var texture=new RenderTexture(width,height,depth,RenderTextureFormat.ARGB32) { filterMode=FilterMode.Bilinear, antiAliasing=samples };
+        private static RenderTexture Texture(int width,int height,int depth=0,int samples=1,bool hdr=false) {
+            var texture=new RenderTexture(width,height,depth,hdr ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.ARGB32) { filterMode=FilterMode.Bilinear, antiAliasing=samples };
             texture.Create(); return texture;
         }
         internal static string ReadBackgroundId(string json) => JsonUtility.FromJson<Settings>(json)?.backgroundId;
@@ -90,11 +91,11 @@ namespace Katarune.Avatar
                 // A target texture overrides URP's MSAA setting. Preserve the
                 // desktop pipeline's edge quality, then resolve before readback.
                 var samples=_camera.allowMSAA && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline ? pipeline.msaaSampleCount : 1;
-                _scene=Texture(width,height,24,samples);
+                _scene=Texture(width,height,24,samples,_rig.NativeHighlights);
                 _subtitles=Texture(width,height); _composite=Texture(width,height);
                 var shader=Resources.Load<Shader>("Live/Composite"); if(shader==null) throw new InvalidOperationException("直播字幕合成资源缺失。");
                 _blend=new Material(shader);
-                _camera.targetTexture=_scene; AvatarSceneRig.ConfigurePhysicalProjection(_camera,width/(float)height); _camera.allowHDR=false;
+                _camera.targetTexture=_scene; AvatarSceneRig.ConfigurePhysicalProjection(_camera,width/(float)height); _camera.allowHDR=_rig.NativeHighlights;
                 _renderRequest=new RenderPipeline.StandardRequest { destination=_scene };
                 if(!RenderPipeline.SupportsRenderRequest(_camera,_renderRequest)) throw new InvalidOperationException("当前渲染管线不支持后台直播。");
                 _camera.enabled=false;
@@ -130,8 +131,9 @@ namespace Katarune.Avatar
                 _videoPipe=Pipe(settings.pipe+"-video"); _audioPipe=Pipe(settings.pipe+"-audio");
                 var cancellation=_lifetime.Token; var generation=_generation;
                 var frames=_frames; var audio=_audio; var frameBytes=_frameBytes; var fps=settings.fps;
-                _=Serve(_videoPipe,stream=>WriteVideo(stream,frames,frameBytes,fps,cancellation),generation,cancellation);
-                _=Serve(_audioPipe,stream=>audio.WriteTo(stream,cancellation),generation,cancellation);
+                _writers = Task.WhenAll(
+                    Serve(_videoPipe,stream=>WriteVideo(stream,frames,frameBytes,fps,cancellation),generation,cancellation),
+                    Serve(_audioPipe,stream=>audio.WriteTo(stream,cancellation),generation,cancellation));
                 Application.runInBackground=true; Application.targetFrameRate=settings.fps;
                 _window?.SetLiveOutput(true); UpdateSettings(json);
             } catch { End(); throw; }
@@ -212,6 +214,15 @@ namespace Katarune.Avatar
             // Keep several GPU transfers in flight without letting slow consumers
             // accumulate latency. Raw video still preserves its audio-derived CFR slots.
             if(_readbacks>=4) { Interlocked.Increment(ref _dropped); return; }
+            if ((_scene.format == RenderTextureFormat.ARGBHalf) != _rig.NativeHighlights)
+            {
+                var previous = _scene;
+                _scene = Texture(previous.width, previous.height, 24, previous.antiAliasing, _rig.NativeHighlights);
+                _camera.targetTexture = _scene;
+                _renderRequest = new RenderPipeline.StandardRequest { destination = _scene };
+                previous.Release();
+                Destroy(previous);
+            }
             RenderPipeline.SubmitRenderRequest(_camera,_renderRequest);
             Graphics.Blit(_scene,_composite);
             _blend.SetFloat("_AcceptancePulse",_acceptance && _audio.Pulse?1f:0f);
@@ -232,15 +243,20 @@ namespace Katarune.Avatar
         internal void End()
         {
             var restorePresentation=_presentationCaptured; _presentationCaptured=false; _active=false; _generation++;
-            _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime=null; _audio?.End();
+            var lifetime = _lifetime;
+            lifetime?.Cancel(); _lifetime=null; _audio?.End();
             _videoPipe?.Dispose(); _audioPipe?.Dispose();
             _videoPipe=null; _audioPipe=null;
+            // Pending pipe callbacks still use the cancellation token until both writers exit.
+            if (lifetime != null) _ = _writers.ContinueWith(_ => lifetime.Dispose(), TaskScheduler.Default);
             if(_frames!=null) { _frames.CompleteAdding(); while(_frames.TryTake(out var frame)) ArrayPool<byte>.Shared.Return(frame.Bytes); }
             if(_readbacks>0) AsyncGPUReadback.WaitAllRequests(); _readbacks=0;
             if(_camera!=null) { _camera.enabled=_previousEnabled; _camera.targetTexture=_previousTarget; _camera.aspect=_previousAspect; _camera.usePhysicalProperties=_previousPhysical; _camera.sensorSize=_previousSensor; _camera.gateFit=_previousGateFit; _camera.fieldOfView=_framing.CameraFieldOfView; _camera.lensShift=_framing.CameraLensShift; _camera.allowHDR=_previousHdr; }
             if(restorePresentation) { _rig.SetBackground(_previousBackgroundId); _rig.LiveOutputActive=false; _rig.RestoreFraming(_framing); _speech.OutputVolume=_speechVolume; _dance.OutputVolume=_musicVolume; Application.targetFrameRate=_previousFrameRate; _window?.SetLiveOutput(false); }
             _danmaku?.Dispose(); _danmaku=null;
             if(_audio!=null) Destroy(_audio); if(_ui!=null) Destroy(_ui); if(_panel!=null) Destroy(_panel); if(_blend!=null) Destroy(_blend); if(_font!=null) Destroy(_font);
+            if (RenderTexture.active && (RenderTexture.active == _scene || RenderTexture.active == _subtitles ||
+                RenderTexture.active == _composite)) RenderTexture.active = null;
             foreach(var texture in new[]{_scene,_subtitles,_composite}) if(texture!=null) { texture.Release(); Destroy(texture); }
             _scene=null; _subtitles=null; _composite=null; _audio=null; _ui=null; _panel=null; _blend=null; _font=null; _camera=null;
         }

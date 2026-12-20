@@ -2,6 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { loadBodyLibrary } from "../src/main/characters/bodyLibrary.ts";
+import { loadDefaultRuntimePackage } from "./load-default-package.mjs";
 
 async function requireFile(path) {
   const info = await stat(path).catch(() => null);
@@ -30,6 +32,12 @@ export async function verifyWindowsResources(root, packaged = false) {
   }
   const manifest = JSON.parse(await readFile(join(builtin, "manifest.json"), "utf8"));
   if (manifest.formatVersion !== 3) throw new Error("Default character package must use formatVersion 3.");
+  if (manifest.bodyType) {
+    const library = await loadBodyLibrary(join(resources, "characters", "body-types"));
+    if (!["girl", "loli", "lady"].every(type => library.profiles.has(type)))
+      throw new Error("缺少完整的体型动作资源，请先构建人物资源或运行 npm run body:update。");
+    await loadDefaultRuntimePackage(builtin, library);
+  }
   for (const image of [manifest.portrait, manifest.thumbnail].filter(Boolean)) await requireFile(resourcePath(builtin, image));
   const playbackFiles = p => [p.motion, p.enter, p.exit, p.reference, p.audio, p.subtitles, p.camera?.kind === "track" ? p.camera.file : null].filter(Boolean);
   const runtimeFiles = [manifest.model, ...(manifest.actions ?? []).flatMap(action => playbackFiles(action.playback))];

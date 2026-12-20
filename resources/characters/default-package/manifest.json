@@ -1,7 +1,49 @@
 {
   "formatVersion": 3,
   "name": "春原心奈",
-  "version": "2.6.0",
+  "version": "3.0.0",
+  "expressions": [
+    {
+      "key": "happy",
+      "name": "开心",
+      "description": "感到高兴或友好回应",
+      "source": "happy"
+    },
+    {
+      "key": "relaxed",
+      "name": "放松",
+      "description": "轻松交谈或感到安心",
+      "source": "relaxed"
+    },
+    {
+      "key": "sad",
+      "name": "难过",
+      "description": "表达失落或悲伤",
+      "source": "sad"
+    },
+    {
+      "key": "angry",
+      "name": "生气",
+      "description": "表达不满或愤怒",
+      "source": "angry"
+    },
+    {
+      "key": "surprised",
+      "name": "惊讶",
+      "description": "听到意外的消息",
+      "source": "surprised"
+    }
+  ],
+  "aiWhitelist": {
+    "actions": [],
+    "expressions": [
+      "happy",
+      "relaxed",
+      "sad",
+      "angry",
+      "surprised"
+    ]
+  },
   "body": {
     "standingRootY": 0.027,
     "height": 1.4,
@@ -10,47 +52,51 @@
       "ankleHeight": 0.1085,
       "maxPelvisOffset": 0.085,
       "poses": [
-        { "action": "idle-variation-01", "left": 1, "right": 1 },
-        { "action": "idle-variation-02", "left": 1, "right": 1 },
-        { "action": "talk", "left": 1, "right": 1 },
-        { "action": "think", "left": 1, "right": 1 },
-        { "action": "cheer", "left": 1, "right": 1 },
-        { "action": "encourage", "left": 1, "right": 1 },
-        { "action": "confused", "left": 1, "right": 1 },
-        { "action": "shrug", "left": 1, "right": 1 },
-        { "action": "point", "left": 1, "right": 1 },
-        { "action": "akimbo", "left": 1, "right": 1 },
-        { "action": "hold-arms", "left": 1, "right": 1 },
-        { "action": "afraid", "left": 1, "right": 1 },
-        { "action": "downcast", "left": 1, "right": 1 },
-        { "action": "alert", "left": 1, "right": 1 },
-        { "action": "read", "left": 1, "right": 1 },
-        { "action": "whisper", "left": 1, "right": 1 },
-        { "action": "point-left", "left": 1, "right": 1 },
-        { "action": "point-right", "left": 1, "right": 1 },
-        { "action": "crouch-idle", "left": 1, "right": 1 }
+        {
+          "action": "idle-variation-01",
+          "left": 1,
+          "right": 1
+        },
+        {
+          "action": "idle-variation-02",
+          "left": 1,
+          "right": 1
+        },
+        {
+          "action": "crouch-idle",
+          "left": 1,
+          "right": 1
+        }
       ]
     },
     "walk": {
       "action": "walk",
       "metersPerSecond": 1.11,
-      "stride": { "cycleMeters": 1.26 }
+      "stride": {
+        "cycleMeters": 1.26
+      }
     },
     "gaits": [
       {
         "action": "run",
         "metersPerSecond": 4.09,
-        "stride": { "cycleMeters": 2.96 }
+        "stride": {
+          "cycleMeters": 2.96
+        }
       },
       {
         "action": "sprint",
         "metersPerSecond": 5.47,
-        "stride": { "cycleMeters": 2.94 }
+        "stride": {
+          "cycleMeters": 2.94
+        }
       },
       {
         "action": "crouch-walk",
         "metersPerSecond": 0.8,
-        "stride": { "cycleMeters": 0.99 }
+        "stride": {
+          "cycleMeters": 0.99
+        }
       }
     ]
   },
@@ -58,15 +104,6 @@
   "thumbnail": "avatar/thumbnail.png",
   "model": "avatar/model.vrm",
   "actions": [
-    {
-      "key": "idle",
-      "name": "基础待机",
-      "description": "自动待机时持续播放。",
-      "playback": {
-        "kind": "loop",
-        "motion": "actions/idle/motion.bundle"
-      }
-    },
     {
       "key": "idle-variation-01",
       "name": "待机变化 01",
@@ -84,728 +121,13 @@
         "kind": "oneShot",
         "motion": "actions/idle-variation-02/motion.bundle"
       }
-    },
-    {
-      "key": "greet",
-      "name": "问候",
-      "description": "问候动作。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "upperBody",
-        "motion": "actions/greet/motion.bundle"
-      }
-    },
-    {
-      "key": "nod",
-      "name": "点头",
-      "description": "点头动作。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "head",
-        "motion": "actions/nod/motion.bundle"
-      }
-    },
-    {
-      "key": "shake-head",
-      "name": "摇头",
-      "description": "摇头动作。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "head",
-        "motion": "actions/shake-head/motion.bundle"
-      }
-    },
-    {
-      "key": "talk",
-      "name": "交谈",
-      "description": "交谈动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/talk/enter.bundle",
-        "exit": "actions/talk/exit.bundle",
-        "layer": "body",
-        "motion": "actions/talk/motion.bundle"
-      }
-    },
-    {
-      "key": "talk-gesture",
-      "name": "说话手势",
-      "description": "说话手势动作。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "upperBody",
-        "motion": "actions/talk-gesture/motion.bundle"
-      }
-    },
-    {
-      "key": "think",
-      "name": "思考",
-      "description": "思考动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/think/enter.bundle",
-        "exit": "actions/think/exit.bundle",
-        "layer": "body",
-        "motion": "actions/think/motion.bundle"
-      }
-    },
-    {
-      "key": "clap",
-      "name": "鼓掌",
-      "description": "鼓掌动作。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "upperBody",
-        "motion": "actions/clap/motion.bundle"
-      }
-    },
-    {
-      "key": "cheer",
-      "name": "欢呼",
-      "description": "欢呼动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/cheer/enter.bundle",
-        "exit": "actions/cheer/exit.bundle",
-        "layer": "body",
-        "motion": "actions/cheer/motion.bundle"
-      }
-    },
-    {
-      "key": "encourage",
-      "name": "鼓励",
-      "description": "鼓励动作。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/encourage/motion.bundle"
-      }
-    },
-    {
-      "key": "confused",
-      "name": "疑惑",
-      "description": "疑惑动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/confused/enter.bundle",
-        "exit": "actions/confused/exit.bundle",
-        "layer": "body",
-        "motion": "actions/confused/motion.bundle"
-      }
-    },
-    {
-      "key": "shrug",
-      "name": "耸肩",
-      "description": "耸肩动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/shrug/enter.bundle",
-        "exit": "actions/shrug/exit.bundle",
-        "layer": "body",
-        "motion": "actions/shrug/motion.bundle"
-      }
-    },
-    {
-      "key": "point",
-      "name": "向前指",
-      "description": "向前指动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/point/enter.bundle",
-        "exit": "actions/point/exit.bundle",
-        "layer": "body",
-        "motion": "actions/point/motion.bundle"
-      }
-    },
-    {
-      "key": "akimbo",
-      "name": "叉腰",
-      "description": "叉腰动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/akimbo/enter.bundle",
-        "exit": "actions/akimbo/exit.bundle",
-        "layer": "body",
-        "motion": "actions/akimbo/motion.bundle"
-      }
-    },
-    {
-      "key": "hold-arms",
-      "name": "抱臂",
-      "description": "抱臂动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/hold-arms/enter.bundle",
-        "exit": "actions/hold-arms/exit.bundle",
-        "layer": "body",
-        "motion": "actions/hold-arms/motion.bundle"
-      }
-    },
-    {
-      "key": "afraid",
-      "name": "害怕",
-      "description": "害怕动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/afraid/enter.bundle",
-        "exit": "actions/afraid/exit.bundle",
-        "layer": "body",
-        "motion": "actions/afraid/motion.bundle"
-      }
-    },
-    {
-      "key": "downcast",
-      "name": "低落",
-      "description": "低落动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/downcast/enter.bundle",
-        "exit": "actions/downcast/exit.bundle",
-        "layer": "body",
-        "motion": "actions/downcast/motion.bundle"
-      }
-    },
-    {
-      "key": "alert",
-      "name": "警觉",
-      "description": "警觉动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/alert/enter.bundle",
-        "exit": "actions/alert/exit.bundle",
-        "layer": "body",
-        "motion": "actions/alert/motion.bundle"
-      }
-    },
-    {
-      "key": "read",
-      "name": "阅读",
-      "description": "阅读动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/read/enter.bundle",
-        "exit": "actions/read/exit.bundle",
-        "layer": "body",
-        "motion": "actions/read/motion.bundle"
-      }
-    },
-    {
-      "key": "whisper",
-      "name": "低语",
-      "description": "低语动作。",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/whisper/enter.bundle",
-        "exit": "actions/whisper/exit.bundle",
-        "layer": "body",
-        "motion": "actions/whisper/motion.bundle"
-      }
-    },
-    {
-      "key": "point-left",
-      "name": "向左指",
-      "description": "持续向左指",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/point-left/enter.bundle",
-        "exit": "actions/point-left/exit.bundle",
-        "layer": "body",
-        "motion": "actions/point-left/motion.bundle"
-      }
-    },
-    {
-      "key": "point-right",
-      "name": "向右指",
-      "description": "持续向右指",
-      "playback": {
-        "kind": "loop",
-        "enter": "actions/point-right/enter.bundle",
-        "exit": "actions/point-right/exit.bundle",
-        "layer": "body",
-        "motion": "actions/point-right/motion.bundle"
-      }
-    },
-    {
-      "key": "sad-water",
-      "name": "我的悲伤是水做的",
-      "description": "舞蹈-我的悲伤是水做的",
-      "playback": {
-        "kind": "performance",
-        "audio": "actions/sad-water/audio.mp3",
-        "subtitles": "actions/sad-water/subtitles.srt",
-        "blendSeconds": 0.2,
-        "motion": "actions/sad-water/motion.vrma",
-        "camera": {
-          "kind": "track",
-          "file": "actions/sad-water/camera.glb",
-          "referenceHeight": 1.7653304392347835
-        }
-      }
-    },
-    {
-      "key": "redreaming-angel",
-      "name": "复梦天使",
-      "description": "舞蹈-复梦天使",
-      "playback": {
-        "kind": "performance",
-        "audio": "actions/redreaming-angel/audio.wav",
-        "subtitles": "actions/redreaming-angel/subtitles.srt",
-        "blendSeconds": 0.2,
-        "motion": "actions/redreaming-angel/motion.vrma",
-        "camera": {
-          "kind": "track",
-          "file": "actions/redreaming-angel/camera.glb",
-          "referenceHeight": 1.6553590819239616
-        }
-      }
-    },
-    {
-      "key": "walk",
-      "name": "行走",
-      "description": "在沉浸卧室中向前走，遇到障碍停止，其他场景原地演示。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/walk/motion.bundle"
-      }
-    },
-    {
-      "key": "run",
-      "name": "跑步",
-      "description": "在沉浸卧室中向前跑步，遇到障碍停止，其他场景原地演示。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/run/motion.bundle"
-      }
-    },
-    {
-      "key": "sprint",
-      "name": "冲刺",
-      "description": "在沉浸卧室中向前冲刺，遇到障碍停止，其他场景原地演示。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/sprint/motion.bundle"
-      }
-    },
-    {
-      "key": "run-start",
-      "name": "起跑",
-      "description": "独立移动过渡片段；需由场景移动控制器选择时机调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/run-start/motion.bundle"
-      }
-    },
-    {
-      "key": "sprint-start",
-      "name": "冲刺起步",
-      "description": "独立移动过渡片段；需由场景移动控制器选择时机调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sprint-start/motion.bundle"
-      }
-    },
-    {
-      "key": "walk-stop-left",
-      "name": "行走左脚停步",
-      "description": "左脚支撑的独立停步片段；需按步态相位调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/walk-stop-left/motion.bundle"
-      }
-    },
-    {
-      "key": "run-stop-left",
-      "name": "跑步左脚停步",
-      "description": "左脚支撑的独立停步片段；需按步态相位调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/run-stop-left/motion.bundle"
-      }
-    },
-    {
-      "key": "sprint-stop-left",
-      "name": "冲刺左脚停步",
-      "description": "左脚支撑的独立停步片段；需按步态相位调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sprint-stop-left/motion.bundle"
-      }
-    },
-    {
-      "key": "run-to-walk",
-      "name": "跑步转行走",
-      "description": "独立移动过渡片段；需由场景移动控制器选择时机调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/run-to-walk/motion.bundle"
-      }
-    },
-    {
-      "key": "sprint-to-run",
-      "name": "冲刺转跑步",
-      "description": "独立移动过渡片段；需由场景移动控制器选择时机调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sprint-to-run/motion.bundle"
-      }
-    },
-    {
-      "key": "turn-left",
-      "name": "向左转身",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/turn-left/motion.bundle"
-      }
-    },
-    {
-      "key": "turn-right",
-      "name": "向右转身",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/turn-right/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-down",
-      "name": "坐下",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-down/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-idle",
-      "name": "坐姿待机",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/sit-idle/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-up",
-      "name": "坐姿起身",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-up/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-chat-start",
-      "name": "坐姿聊天准备",
-      "description": "坐姿内的独立BS过渡片段；需配合座位对齐，由场景控制器衔接。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-chat-start/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-chat",
-      "name": "坐姿聊天",
-      "description": "坐姿内的独立循环片段；需配合座位对齐，由场景控制器衔接。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/sit-chat/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-chat-end",
-      "name": "坐姿聊天收尾",
-      "description": "坐姿内的独立AS过渡片段；需配合座位对齐，由场景控制器衔接。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-chat-end/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-think-start",
-      "name": "坐姿思考准备",
-      "description": "坐姿内的独立BS过渡片段；需配合座位对齐，由场景控制器衔接。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-think-start/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-think",
-      "name": "坐姿思考",
-      "description": "坐姿内的独立循环片段；需配合座位对齐，由场景控制器衔接。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/sit-think/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-think-end",
-      "name": "坐姿思考收尾",
-      "description": "坐姿内的独立AS过渡片段；需配合座位对齐，由场景控制器衔接。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-think-end/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-read-start",
-      "name": "坐姿阅读准备",
-      "description": "坐姿内的独立BS过渡片段；需配合座位对齐和书本道具。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-read-start/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-read",
-      "name": "坐姿阅读",
-      "description": "坐姿内的独立循环片段；需配合座位对齐和书本道具。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/sit-read/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-read-end",
-      "name": "坐姿阅读收尾",
-      "description": "坐姿内的独立AS过渡片段；需配合座位对齐和书本道具。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-read-end/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-write-start",
-      "name": "坐姿写字准备",
-      "description": "坐姿内的独立BS过渡片段；需配合座位对齐和桌面、笔等道具。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-write-start/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-write",
-      "name": "坐姿写字",
-      "description": "坐姿内的独立循环片段；需配合座位对齐和桌面、笔等道具。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/sit-write/motion.bundle"
-      }
-    },
-    {
-      "key": "sit-write-end",
-      "name": "坐姿写字收尾",
-      "description": "坐姿内的独立AS过渡片段；需配合座位对齐和桌面、笔等道具。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sit-write-end/motion.bundle"
-      }
-    },
-    {
-      "key": "crouch-idle",
-      "name": "蹲伏待机",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/crouch-idle/motion.bundle"
-      }
-    },
-    {
-      "key": "crouch-walk",
-      "name": "蹲伏行走",
-      "description": "在沉浸卧室中向前蹲伏行走，遇到障碍停止，其他场景原地演示。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/crouch-walk/motion.bundle"
-      }
-    },
-    {
-      "key": "crouch-up",
-      "name": "蹲姿起身",
-      "description": "独立场景动作片段；位置、朝向及衔接时机由场景控制器管理。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/crouch-up/motion.bundle"
-      }
-    },
-    {
-      "key": "jump",
-      "name": "原地跳跃",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/jump/motion.bundle"
-      }
-    },
-    {
-      "key": "jump-walk",
-      "name": "行走起跳",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/jump-walk/motion.bundle"
-      }
-    },
-    {
-      "key": "jump-run",
-      "name": "跑步起跳",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/jump-run/motion.bundle"
-      }
-    },
-    {
-      "key": "jump-sprint",
-      "name": "冲刺起跳",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/jump-sprint/motion.bundle"
-      }
-    },
-    {
-      "key": "fall-loop",
-      "name": "下落循环",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "loop",
-        "layer": "body",
-        "motion": "actions/fall-loop/motion.bundle"
-      }
-    },
-    {
-      "key": "land-low",
-      "name": "低处落地",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/land-low/motion.bundle"
-      }
-    },
-    {
-      "key": "land-high",
-      "name": "高处落地",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/land-high/motion.bundle"
-      }
-    },
-    {
-      "key": "land-run",
-      "name": "落地接跑步",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/land-run/motion.bundle"
-      }
-    },
-    {
-      "key": "land-sprint",
-      "name": "落地接冲刺",
-      "description": "跳跃／落地姿态片段；不驱动真实腾空或场景位移，需由场景控制器结合地面检测调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/land-sprint/motion.bundle"
-      }
-    },
-    {
-      "key": "walk-stop-right",
-      "name": "行走右脚停步",
-      "description": "与左脚停步配对的原始镜像片段；需按步态相位调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/walk-stop-right/motion.bundle"
-      }
-    },
-    {
-      "key": "run-stop-right",
-      "name": "跑步右脚停步",
-      "description": "与左脚停步配对的原始镜像片段；需按步态相位调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/run-stop-right/motion.bundle"
-      }
-    },
-    {
-      "key": "sprint-stop-right",
-      "name": "冲刺右脚停步",
-      "description": "与左脚停步配对的原始镜像片段；需按步态相位调用。",
-      "playback": {
-        "kind": "oneShot",
-        "layer": "body",
-        "motion": "actions/sprint-stop-right/motion.bundle"
-      }
     }
   ],
   "idle": {
-    "base": "idle",
     "variations": [
       "idle-variation-01",
       "idle-variation-02"
     ]
   },
-  "bindings": {
-    "greet": "greet",
-    "nod": "nod",
-    "shakeHead": "shake-head",
-    "talk": "talk",
-    "talkGesture": "talk-gesture",
-    "think": "think",
-    "clap": "clap",
-    "cheer": "cheer",
-    "encourage": "encourage",
-    "confused": "confused",
-    "shrug": "shrug",
-    "point": "point",
-    "akimbo": "akimbo",
-    "holdArms": "hold-arms",
-    "afraid": "afraid",
-    "downcast": "downcast",
-    "alert": "alert",
-    "read": "read",
-    "whisper": "whisper"
-  }
+  "bodyType": "girl"
 }

@@ -14,7 +14,7 @@ namespace Katarune.Avatar
             bool transparentWindow,
             bool softOutlineEnabled,
             float captureDelaySeconds,
-            string initialAction, string motionPacksDirectory)
+            string initialAction, string motionPacksDirectory, bool movementRange)
         {
             ModelPath = modelPath;
             ScreenshotPath = screenshotPath;
@@ -25,6 +25,7 @@ namespace Katarune.Avatar
             CaptureDelaySeconds = captureDelaySeconds;
             InitialAction = initialAction;
             MotionPacksDirectory = motionPacksDirectory;
+            MovementRange = movementRange;
         }
 
         public string ModelPath { get; }
@@ -36,6 +37,7 @@ namespace Katarune.Avatar
         public float CaptureDelaySeconds { get; }
         public string InitialAction { get; }
         public string MotionPacksDirectory { get; }
+        public bool MovementRange { get; }
 
         public static AvatarCommandLine Parse(string[] args)
         {
@@ -50,6 +52,7 @@ namespace Katarune.Avatar
             var captureDelaySeconds = 0f;
             string initialAction = null;
             string motionPacksDirectory = null;
+            var movementRange = false;
             for (var index = 0; index < args.Length; index += 1)
             {
                 switch (args[index])
@@ -67,6 +70,10 @@ namespace Katarune.Avatar
                         exitOnError = true;
                         break;
                     case "--opaque-window":
+                        transparentWindow = false;
+                        break;
+                    case "--movement-range":
+                        movementRange = true;
                         transparentWindow = false;
                         break;
                     case "--soft-outline":
@@ -92,7 +99,7 @@ namespace Katarune.Avatar
                 transparentWindow,
                 softOutlineEnabled,
                 captureDelaySeconds,
-                initialAction, motionPacksDirectory);
+                initialAction, motionPacksDirectory, movementRange);
         }
 
         private static string ReadAction(string[] args, ref int index)

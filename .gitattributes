@@ -12,6 +12,8 @@
 *.glb binary
 *.gltf binary
 *.vrm binary
+*.vrma binary
+*.bundle binary
 *.wav binary
 *.mp3 binary
 *.ogg binary

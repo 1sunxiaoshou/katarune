@@ -46,7 +46,7 @@ export const assets = sqliteTable(
     check("assets_status_check", sql`${table.status} in ('ready', 'missing')`),
     check(
       "assets_kind_check",
-      sql`${table.kind} in ('character_portrait', 'character_vrm', 'character_animation', 'character_audio', 'character_subtitle', 'character_camera', 'chat_attachment')`,
+      sql`${table.kind} in ('character_portrait', 'character_vrm', 'character_prefab', 'character_animation', 'character_audio', 'character_subtitle', 'character_camera', 'chat_attachment')`,
     ),
     check(
       "assets_ready_metadata_check",
@@ -236,6 +236,14 @@ export const characters = sqliteTable(
     ),
   ],
 );
+
+export const sharedActions = sqliteTable("character_shared_actions", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "restrict" }),
+}, table => [
+  primaryKey({ columns: [table.characterId, table.actionId] }),
+  index("shared_actions_action_idx").on(table.actionId),
+]);
 
 export const characterActions = sqliteTable(
   "character_actions",

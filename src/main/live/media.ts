@@ -71,7 +71,8 @@ export class LiveMedia {
     signal.throwIfAborted();
     const args = [join(this.resources, "mediamtx.exe"), config, join(this.resources, "ffmpeg.exe"),
       "-hide_banner", "-nostdin", "-loglevel", this.acceptanceOutput ? "info" : "error", "-nostats", "-stats_period", "0.25", "-progress", "pipe:2",
-      "-thread_queue_size", "4", "-probesize", "32", "-analyzeduration", "0", "-fpsprobesize", "0", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`, "-framerate", String(fps), "-i", `\\\\.\\pipe\\${pipe}-video`,
+      // Bound conversion workers so the Player and preview decoder can run concurrently.
+      "-filter_threads", "4", "-thread_queue_size", "4", "-probesize", "32", "-analyzeduration", "0", "-fpsprobesize", "0", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`, "-framerate", String(fps), "-i", `\\\\.\\pipe\\${pipe}-video`,
       "-thread_queue_size", "64", "-probesize", "32", "-analyzeduration", "0", "-f", "wav", "-ignore_length", "1", "-i", `\\\\.\\pipe\\${pipe}-audio`,
       "-map", "0:v:0", "-map", "1:a:0", ...this.encoding(settings, this.encoder),
       "-vf", "vflip,scale=in_range=full:out_range=limited:out_color_matrix=bt709,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",

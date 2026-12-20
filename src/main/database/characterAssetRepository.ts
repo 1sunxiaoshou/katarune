@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, count, eq, inArray, notExists, or, sql } from "drizzle-orm";
 import {
-  avatarActionListSchema,
   avatarActionSchema,
   avatarModelListSchema,
   avatarModelSchema,
@@ -26,6 +25,7 @@ import {
   avatarActions,
   avatarModels,
   characterActions,
+  sharedActions,
   characterPackages,
   characters,
   messageAssets,
@@ -243,6 +243,7 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
       .where(
         or(
           eq(characters.idleBaseActionId, actionId),
+          sql`exists (select 1 from ${sharedActions} where ${sharedActions.characterId} = ${characters.id} and ${sharedActions.actionId} = ${actionId})`,
           sql`exists (select 1 from ${characterActions} where ${characterActions.characterId} = ${characters.id} and ${characterActions.actionId} = ${actionId})`,
         ),
       )
@@ -557,18 +558,36 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         return deleteUnreferencedAssets(tx, candidates);
       }),
 
-    listAvatarActions: (): AvatarAction[] => {
+    enabledSharedActionIds: (characterId: string): string[] =>
+      db.select({ id: sharedActions.actionId }).from(sharedActions)
+        .where(eq(sharedActions.characterId, characterId))
+        .orderBy(asc(sharedActions.actionId)).all().map(row => row.id),
+
+    sharedActionReferences: () => db.select({
+      actionId: sharedActions.actionId, character: characters.name,
+    }).from(sharedActions)
+      .innerJoin(characters, eq(characters.id, sharedActions.characterId))
+      .all(),
+
+    setSharedAction: (characterId: string, packageId: string, actionId: string, enabled: boolean) =>
+      db.transaction(tx => {
+        const current = tx.select({ id: characters.id }).from(characters).where(and(
+          eq(characters.id, characterId), eq(characters.packageId, packageId), eq(characters.usesPackage, true),
+        )).get();
+        if (!current || fetchActionRow(tx, actionId).builtin) throw new Error("人物包或动作不可用。");
+        if (enabled) tx.insert(sharedActions).values({ characterId, actionId }).onConflictDoNothing().run();
+        else tx.delete(sharedActions).where(and(eq(sharedActions.characterId, characterId),
+          eq(sharedActions.actionId, actionId))).run();
+      }),
+
+    listStoredAvatarActions: (excludeBuiltin = false): StoredAvatarAction[] => {
       const rows = db
         .select({ id: avatarActions.id })
         .from(avatarActions)
+        .where(excludeBuiltin ? eq(avatarActions.builtin, false) : undefined)
         .orderBy(asc(avatarActions.createdAt), asc(avatarActions.id))
         .all();
-      return avatarActionListSchema.parse(
-        rows.map((row) => {
-          const { defaultRole: _d, resources: _r, ...action } = fetchActionRow(db, row.id);
-          return action;
-        }),
-      );
+      return rows.map(row => fetchActionRow(db, row.id));
     },
 
     fetchAvatarAction: (id: string): StoredAvatarAction => fetchActionRow(db, id),

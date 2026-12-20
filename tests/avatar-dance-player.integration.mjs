@@ -31,6 +31,8 @@ const silentId = randomUUID(), mediaId = randomUUID(), ordinaryId = randomUUID()
 const trackId = randomUUID(), headId = randomUUID();
 const pack = {
   formatVersion: 3, id: randomUUID(), version: "1.0.0", model, idle: { variations: [] }, bindings: [],
+  expressions: [{ key: "happy", source: "happy", name: "开心", description: "测试" }],
+  aiWhitelist: { actions: ["head", "normal", "silent", "media", "missing", "near-end", "track"], expressions: ["happy"] },
   actions: [
     { id: headId, key: "head", name: "头部单次动作", description: "独立通道验收", playback: { kind: "oneShot", motion, layer: "head" } },
     { id: ordinaryId, key: "normal", name: "普通手势", description: "隔离验收素材", playback: { kind: "oneShot", motion: motion } },
@@ -190,7 +192,7 @@ try {
   console.log("[dance-player] configured WAV and timed preset camera completed");
   const continuous = await operation("dance", trackId);
   await completed(continuous, trackId);
-  const invalidTrack = { ...pack, id: randomUUID(), actions: [{ ...pack.actions.at(-1), playback: { kind: "performance", motion: motion, camera: { kind: "track", file: join(output, "absent-camera.glb") } } }] };
+  const invalidTrack = { ...pack, aiWhitelist: { actions: ["track"], expressions: [] }, id: randomUUID(), actions: [{ ...pack.actions.at(-1), playback: { kind: "performance", motion: motion, camera: { kind: "track", file: join(output, "absent-camera.glb") } } }] };
   await operation("validate-package", JSON.stringify(invalidTrack), false);
   console.log("[dance-player] audio-clock camera track completed; missing track rejects before package publication");
   const nearEnd = await operation("dance", nearEndId);
@@ -203,7 +205,7 @@ try {
   assert.equal(missing.status, "failed");
   assert.match(missing.error, /伴奏.*不可用/);
   assert.ok(!missing.error.includes(output), "Player errors must not expose managed file paths");
-  const invalid = { ...pack, id: randomUUID(), actions: [{ ...pack.actions[2], playback: { kind: "performance", motion: motion, audio: join(output, "absent.wav") } }] };
+  const invalid = { ...pack, aiWhitelist: { actions: ["silent"], expressions: [] }, id: randomUUID(), actions: [{ ...pack.actions[2], playback: { kind: "performance", motion: motion, audio: join(output, "absent.wav") } }] };
   await operation("validate-package", JSON.stringify(invalid), false);
   const restored = await operation("dance", silentId);
   await completed(restored, silentId);

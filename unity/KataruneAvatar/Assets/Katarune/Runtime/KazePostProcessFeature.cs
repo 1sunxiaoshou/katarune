@@ -20,12 +20,18 @@ namespace Katarune.Avatar
         [SerializeField, Range(-100, 100)] private float contrast, saturation;
 
         private enum BloomMode { None, Color, Brightness }
-        private Material _material;
+        private Material _material, _highlights;
         private KazePass _pass;
 
         public override void Create()
         {
-            CoreUtils.Destroy(_material);
+            Dispose(true);
+            var highlightShader = Shader.Find("Hidden/Katarune/Study/NativeHighlight");
+            if (highlightShader)
+            {
+                _highlights = CoreUtils.CreateEngineMaterial(highlightShader);
+                _highlights.EnableKeyword("KATARUNE_RENDER_GRAPH");
+            }
             _pass = null;
             if (!shader) return;
             _material = CoreUtils.CreateEngineMaterial(shader);
@@ -40,11 +46,16 @@ namespace Katarune.Avatar
         {
             var camera = renderingData.cameraData.camera;
             if (_pass != null && camera.cameraType == CameraType.Game &&
-                camera.TryGetComponent<AvatarSceneRig>(out var rig) && rig.KazeActive && rig.EnableKazePost)
+                camera.TryGetComponent<AvatarSceneRig>(out var rig) &&
+                (rig.KazeActive && rig.EnableKazePost || rig.NativeHighlights && _highlights))
                 renderer.EnqueuePass(_pass);
         }
 
-        protected override void Dispose(bool disposing) => CoreUtils.Destroy(_material);
+        protected override void Dispose(bool disposing)
+        {
+            CoreUtils.Destroy(_material);
+            CoreUtils.Destroy(_highlights);
+        }
 
         private void ConfigureMaterial(int height)
         {
@@ -63,7 +74,7 @@ namespace Katarune.Avatar
 
         private sealed class KazePass : ScriptableRenderPass
         {
-            private enum Stage { Prefilter = 1, Horizontal = 2, Horizontal2x = 3, Vertical = 4, Upsample = 6, Grade = 7 }
+            private enum Stage { Extract = -4, BlurX, BlurY, Resolve, Prefilter = 1, Horizontal = 2, Horizontal2x = 3, Vertical = 4, Upsample = 6, Grade = 7 }
             private readonly KazePostProcessFeature _settings;
             private bool _reported;
             private static readonly int Source = Shader.PropertyToID("_BlitTexture");
@@ -78,19 +89,21 @@ namespace Katarune.Avatar
                 internal TextureHandle source, a, b, c, d;
                 internal Material material;
                 internal Stage stage;
+                internal AvatarVideoSettings video;
             }
 
             internal KazePass(KazePostProcessFeature settings) => _settings = settings;
 
             private TextureHandle Blit(RenderGraph graph, TextureDesc desc, string label, Stage stage,
                 TextureHandle source, TextureHandle a = default, TextureHandle b = default,
-                TextureHandle c = default, TextureHandle d = default)
+                TextureHandle c = default, TextureHandle d = default, AvatarVideoSettings video = null)
             {
                 desc.name = label;
                 var output = graph.CreateTexture(desc);
                 using var builder = graph.AddRasterRenderPass<Draw>(label, out var data);
                 data.stage = stage;
-                data.material = _settings._material;
+                data.video = video;
+                data.material = (int)stage < 0 ? _settings._highlights : _settings._material;
                 data.source = source;
                 builder.UseTexture(source);
                 data.a = a;
@@ -108,6 +121,20 @@ namespace Katarune.Avatar
                 builder.SetRenderFunc(static (Draw draw, RasterGraphContext ctx) =>
                 {
                     var props = ctx.renderGraphPool.GetTempMaterialPropertyBlock();
+                    if ((int)draw.stage < 0)
+                    {
+                        props.SetTexture("_MainTex", draw.source);
+                        if (draw.a.IsValid()) props.SetTexture("_BloomTex", draw.a);
+                        var video = draw.video;
+                        props.SetFloat("_Threshold", video.threshold);
+                        props.SetFloat("_Strength", video.bloom ? video.strength : 0f);
+                        props.SetFloat("_Knee", video.compression ? video.knee : 1f);
+                        props.SetVector("_Axis", draw.stage == Stage.BlurX
+                            ? new Vector4(video.radius, 0, 0, 0) : new Vector4(0, video.radius, 0, 0));
+                        var pass = draw.stage == Stage.Extract ? 0 : draw.stage == Stage.Resolve ? 2 : 1;
+                        ctx.cmd.DrawProcedural(Matrix4x4.identity, draw.material, pass, MeshTopology.Triangles, 3, 1, props);
+                        return;
+                    }
                     props.SetVector(ScaleBias, new Vector4(1, 1, 0, 0));
                     props.SetTexture(Source, draw.source);
                     if (draw.stage == Stage.Upsample)
@@ -129,6 +156,33 @@ namespace Katarune.Avatar
                 var resources = frameData.Get<UniversalResourceData>();
                 var source = resources.activeColorTexture;
                 var full = source.GetDescriptor(graph);
+                var rig = frameData.Get<UniversalCameraData>().camera.GetComponent<AvatarSceneRig>();
+                if (rig.NativeHighlights)
+                {
+                    if (!_reported)
+                    {
+                        Debug.Log($"AVATAR_HDR format={full.colorFormat} msaa={full.msaaSamples}");
+                        _reported = true;
+                    }
+                    full.msaaSamples = MSAASamples.None;
+                    full.bindTextureMS = false;
+                    full.depthBufferBits = DepthBits.None;
+                    full.clearBuffer = false;
+                    full.filterMode = FilterMode.Bilinear;
+                    var small = full;
+                    small.width = Mathf.Max(1, full.width / 2);
+                    small.height = Mathf.Max(1, full.height / 2);
+                    var video = rig.Video;
+                    TextureHandle light = default;
+                    if (video.bloom && video.strength > 0f)
+                    {
+                        light = Blit(graph, small, "Avatar highlights", Stage.Extract, source, video: video);
+                        light = Blit(graph, small, "Avatar bloom X", Stage.BlurX, light, video: video);
+                        light = Blit(graph, small, "Avatar bloom Y", Stage.BlurY, light, video: video);
+                    }
+                    resources.cameraColor = Blit(graph, full, "Avatar shoulder", Stage.Resolve, source, light, video: video);
+                    return;
+                }
                 if (!_reported)
                 {
                     Debug.Log($"KAZE_BASELINE format={full.colorFormat} bloom={_settings.bloom} exposure={_settings.exposure}");

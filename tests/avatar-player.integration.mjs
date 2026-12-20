@@ -1,3 +1,4 @@
+import { loadInteractionFixture } from "./runtimePackage.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
@@ -12,6 +13,9 @@ const executable = resolve(
 assert.ok(existsSync(executable), "Build the Unity Windows Player first");
 const output = resolve(".test-dist/avatar-player");
 mkdirSync(output, { recursive: true });
+const { runtime, actionIds } = await loadInteractionFixture(resolve("resources/characters/default-package"));
+const packageFile = join(output, "package.json");
+writeFileSync(packageFile, JSON.stringify(runtime));
 const capturePath = join(output, `subtitles-${Date.now()}.png`);
 const pipe = `katarune-avatar-test-${randomUUID()}`;
 const pending = new Map();
@@ -90,11 +94,11 @@ try {
       cwd: dirname(executable),
       windowsHide: false,
       stdio: "ignore",
-      env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe },
+      env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_CHARACTER_PACKAGE: packageFile },
     },
   );
   const caps = await ready;
-  assert.ok(caps.actions.some((a) => a.id === "right-hand-open"));
+  assert.ok(caps.actions.some((a) => a.id === actionIds.greet));
   assert.ok(caps.expressions.includes("happy"));
   const started = performance.now();
   const completed = {};
@@ -133,10 +137,10 @@ try {
     type: "tool-input-available",
     toolCallId: actionToolCallId,
     toolName: "avatar_action",
-    input: { action: "right-hand-open", allowSpeech },
+    input: { action: actionIds.greet, allowSpeech },
   });
   const actions = Promise.all([
-    invoke("action", "right-hand-open", actionToolCallId),
+    invoke("action", actionIds.greet, actionToolCallId),
     invoke("expression", "happy", expressionToolCallId),
   ]);
   event({ type: "finish-step" });

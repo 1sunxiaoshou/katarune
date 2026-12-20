@@ -59,6 +59,7 @@ extraResources:
     filter:
       - "**/*"
       - "!katarune-portrait.png"
+      - "!body-types/stock/**"
   - from: resources/fonts
     to: fonts
   - from: node_modules/@fontsource/yellowtail/LICENSE

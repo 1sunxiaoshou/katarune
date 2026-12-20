@@ -10,6 +10,9 @@ import { APP_UPDATE_CHANNELS, appUpdateStateSchema, type AppUpdateState } from "
 import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, type PackageBindRequest, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
 import {
   CHARACTER_ASSET_CHANNELS,
+  actionScopeSchema, toggleActionSchema, actionLibrarySchema, avatarActionSchema,
+  actionImportFileKindSchema, importActionPackRequestSchema, importSingleActionRequestSchema, pickActionImportFileResultSchema, avatarActionListSchema,
+  type ActionScope, type ToggleAction, type ActionImportFileKind, type ImportActionPackRequest, type ImportSingleActionRequest,
   characterAssetCharacterRequestSchema,
   characterExportRequestSchema,
   characterImportRequestSchema,
@@ -17,6 +20,7 @@ import {
   type CharacterExportRequest,
   type CharacterImportRequest,
 } from "../shared/characterAssets";
+import { avatarVideoSchema } from "../shared/avatarVideo";
 import { AVATAR_CHANNELS, avatarBindingSchema, avatarSpeechErrorSchema, avatarStatusSchema, avatarVoiceStateSchema, avatarPlaybackControlSchema, avatarUserSubtitleSchema, type AvatarBinding } from "../shared/avatar";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { referenceChatAttachmentRequestSchema } from "../shared/ipc";
@@ -171,6 +175,12 @@ const api: KataruneApi = Object.freeze({
     ipcRenderer.on(PACKAGE_CHANNELS.progress, handle); return () => { ipcRenderer.removeListener(PACKAGE_CHANNELS.progress, handle); };
   },
   onOpenCharacterPackages: (listener: (characterId: string | null) => void) => { const handle = (_event: Electron.IpcRendererEvent, value: unknown) => listener(typeof value === "string" ? value : null); ipcRenderer.on("character-packages:open", handle); return () => { ipcRenderer.removeListener("character-packages:open", handle); }; },
+  listAvatarActions: (request: ActionScope) => invokeValidated(CHARACTER_ASSET_CHANNELS.listActions, actionLibrarySchema, actionScopeSchema.parse(request)),
+  toggleAvatarAction: (request: ToggleAction) => invokeValidated(CHARACTER_ASSET_CHANNELS.toggleAction, operationSuccessSchema, toggleActionSchema.parse(request)),
+  deleteAvatarAction: (id: string) => invokeValidated(CHARACTER_ASSET_CHANNELS.deleteAction, operationSuccessSchema, avatarActionSchema.shape.id.parse(id)),
+  pickActionImportFile: (kind: ActionImportFileKind) => invokeValidated(CHARACTER_ASSET_CHANNELS.pickActionFile, pickActionImportFileResultSchema, actionImportFileKindSchema.parse(kind)),
+  importSingleAvatarAction: (request: ImportSingleActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importSingleAction, avatarActionSchema, importSingleActionRequestSchema.parse(request)),
+  importAvatarActionPack: (request: ImportActionPackRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importActionPack, avatarActionListSchema, importActionPackRequestSchema.parse(request)),
   replaceCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replacePortrait, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
   clearCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.clearPortrait, characterSchema, characterAssetCharacterRequestSchema.parse(request)),
   replaceCharacterThumbnail: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replaceThumbnail, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
@@ -226,6 +236,8 @@ const api: KataruneApi = Object.freeze({
   cancelAsr: (request: { requestId: string }) => ipcRenderer.send(ASR_CHANNELS.cancel, asrRequestIdSchema.parse(request)),
   startAvatar: (request: AvatarBinding) => invokeValidated(AVATAR_CHANNELS.start, avatarStatusSchema, avatarBindingSchema.parse(request)),
   stopAvatar: () => invokeValidated(AVATAR_CHANNELS.stop, avatarStatusSchema),
+  getAvatarVideo: () => invokeValidated(AVATAR_CHANNELS.getVideo, avatarVideoSchema),
+  setAvatarVideo: (value: import("../shared/avatarVideo").AvatarVideo) => invokeValidated(AVATAR_CHANNELS.setVideo, avatarVideoSchema, avatarVideoSchema.parse(value)),
   getAvatarStatus: () => invokeValidated(AVATAR_CHANNELS.status, avatarStatusSchema),
   setAvatarVoiceState: (request: import('../shared/avatar').AvatarVoiceStateRequest) => ipcRenderer.invoke(AVATAR_CHANNELS.voiceState, avatarVoiceStateSchema.parse(request)),
   controlAvatarPlayback: (request: import('../shared/avatar').AvatarPlaybackControlRequest) => ipcRenderer.invoke(AVATAR_CHANNELS.playbackControl, avatarPlaybackControlSchema.parse(request)),

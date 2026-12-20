@@ -17,6 +17,7 @@ const groups = [
   { kind: "performance", label: "演出" },
 ] as const;
 type ActionKind = typeof groups[number]["kind"];
+const automaticIdle = { id: "none", name: "自动待机" };
 
 export function ActionMenu({ actions, value, playingIds, active, onChange, onStop }: {
   actions: AvatarCapabilities["actions"];
@@ -30,9 +31,12 @@ export function ActionMenu({ actions, value, playingIds, active, onChange, onSto
   const [kind, setKind] = useState<ActionKind>("oneShot");
   const playing = new Set(playingIds ?? (value === "none" ? [] : [value]));
   const selected = actions.find(action => action.id === value && playing.has(action.id)) ?? actions.find(action => playing.has(action.id));
-  const options = [...actions].sort((a, b) => Number(!!a.idle) - Number(!!b.idle))
-    .map(action => ({ id: action.id, name: action.label }));
+  const options = [automaticIdle, ...[...actions]
+    .sort((a, b) => Number(!!a.idle) - Number(!!b.idle))
+    .map(action => ({ id: action.id, name: action.label }))];
+  if (!selected) playing.add(automaticIdle.id);
   const visibleIds = new Set(actions.filter(action => (action.kind ?? "oneShot") === kind).map(action => action.id));
+  if (kind === "loop") visibleIds.add(automaticIdle.id);
   useLayoutEffect(() => {
     if (!active) setOpen(false);
   }, [active]);
@@ -42,16 +46,14 @@ export function ActionMenu({ actions, value, playingIds, active, onChange, onSto
   return (
     <ModelSelectorRoot
       models={options}
-      value={selected?.id ?? ""}
+      value={selected?.id ?? automaticIdle.id}
       open={active && open}
       onOpenChange={next => {
-        if (next && selected) setKind(selected.kind ?? "oneShot");
+        if (next) setKind(selected ? selected.kind ?? "oneShot" : "loop");
         setOpen(active && next);
       }}
     >
-      <ModelSelectorTrigger className="desktop-choice-trigger" aria-label="动作" disabled={!actions.length}>
-        {selected ? undefined : <span className="font-medium">自动待机</span>}
-      </ModelSelectorTrigger>
+      <ModelSelectorTrigger className="desktop-choice-trigger" aria-label="动作" />
       {active && (
         <ModelSelectorContent align="end" searchable={false} className="desktop-choice-content desktop-action-content">
           <Tabs value={kind} onValueChange={next => {
@@ -74,7 +76,8 @@ export function ActionMenu({ actions, value, playingIds, active, onChange, onSto
                   model={option}
                   selected={playing.has(option.id)}
                   data-playing={playing.has(option.id)}
-                  onSelect={() => playing.has(option.id) ? onStop(option.id) : onChange(option.id)}
+                  onSelect={() => option !== automaticIdle && playing.has(option.id)
+                    ? onStop(option.id) : onChange(option.id)}
                   className="data-[playing=true]:bg-muted data-[playing=true]:text-foreground"
                 />
               ))}

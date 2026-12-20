@@ -1,4 +1,6 @@
+import { resolveBody, type BodyLibrary } from "./bodyLibrary.ts";
 import type { CharacterActionRole } from "../../shared/characterAssets";
+import { OperationRejected } from "../diagnostics/operationRejected.ts";
 import type {
   ActionPlayback,
   CharacterPackage,
@@ -79,12 +81,35 @@ export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePa
   return resolved;
 }
 
+// Keep the author's keys (including locomotion conventions) in their own namespace.
+export function withSharedActions(
+  base: RuntimeCharacterPackage,
+  shared: readonly RuntimeAssemblyAction[],
+): RuntimeCharacterPackage {
+  const actions = [...base.actions];
+  const keys = new Set(actions.map(a => a.key));
+  const ids = new Set(actions.map(a => a.id));
+  const grants = [...base.aiWhitelist.actions];
+  for (const action of shared) {
+    if (ids.has(action.id)) throw new OperationRejected("invalid-input", "共享动作标识重复。");
+    ids.add(action.id);
+    const key = disambiguateActionKey("shared-" + action.id, action.id, keys);
+    actions.push({ id: action.id, key, name: action.name, description: action.description,
+      playback: resolvePlayback(action.playback, action.resolvePath) });
+    grants.push(key);
+  }
+  if (actions.length > 288 || grants.length > 256)
+    throw new OperationRejected("operation-not-allowed", "动作数量或 AI 可调用动作已达上限，请先停用其他共享动作。");
+  return { ...base, actions, aiWhitelist: { actions: grants, expressions: base.aiWhitelist.expressions } };
+}
+
 export function assembleCharacterRuntimePackage(input: {
   characterId: string;
   modelId: string;
   modelVersion: string;
   modelPath: string;
   idleBaseAction: RuntimeAssemblyAction | null;
+  reservedKeys?: readonly string[];
   mountedActions: readonly {
     action: RuntimeAssemblyAction;
     role: CharacterActionRole;
@@ -103,7 +128,7 @@ export function assembleCharacterRuntimePackage(input: {
     orderedActions.push(mount.action);
   }
 
-  const usedKeys = new Set<string>();
+  const usedKeys = new Set(input.reservedKeys);
   const actions: RuntimeCharacterPackage["actions"] = orderedActions.map(
     (action) => ({
       id: action.id,
@@ -127,6 +152,8 @@ export function assembleCharacterRuntimePackage(input: {
     id: input.modelId,
     version: input.modelVersion,
     model: input.modelPath,
+    expressions: [],
+    aiWhitelist: { actions: [], expressions: [] },
     actions,
     idle: {
       ...(input.idleBaseAction ? { base: input.idleBaseAction.id } : {}),
@@ -139,12 +166,16 @@ export function assembleCharacterRuntimePackage(input: {
 export function createRuntimeCharacterPackage(
   pack: PackageContents,
   resolvePath: ResolvePath,
+  library?: BodyLibrary,
 ): RuntimeCharacterPackage {
-  const { manifest } = pack;
+  const { manifest, inherited, programActionIds } = resolveBody(pack, library);
   const actions = pack.actions.map(action => ({
     ...action,
     playback: resolvePlayback(action.playback, resolvePath),
   }));
+
+  for (const action of inherited)
+    actions.push({ ...action, playback: resolvePlayback(action.playback, path => path) });
 
   const actionId = (key: string) => {
     const action = actions.find(action => action.key === key);
@@ -164,7 +195,15 @@ export function createRuntimeCharacterPackage(
     id: pack.id,
     version: manifest.version,
     model,
-    ...(manifest.capabilities ? { useCapabilities: true, capabilities: manifest.capabilities } : {}),
+    ...(manifest.model.endsWith(".prefab.bundle") ? { prefab: true } : {}),
+    ...(pack.manifest.bodyType ? { bodyType: pack.manifest.bodyType } : {}),
+    // resolveBody removes the release metadata. Send the validated package's own
+    // motion table as JSON so Unity can preserve optional fields and reject unknowns.
+    ...(pack.manifest.native?.motion ? { originalMotionJson: JSON.stringify(pack.manifest.native.motion) } : {}),
+    ...(manifest.entrance ? { entrance: actionId(manifest.entrance) } : {}),
+    ...(programActionIds ? { programActionIds } : {}),
+    expressions: manifest.expressions,
+    aiWhitelist: manifest.aiWhitelist,
     ...(manifest.body ? { body: manifest.body } : {}),
     actions,
     idle: {

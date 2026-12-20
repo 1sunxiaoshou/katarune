@@ -15,58 +15,6 @@ namespace Katarune.Avatar.Tests
     public sealed class CharacterPrefabTests
     {
         [UnityTest]
-        public IEnumerator CompiledNativeBindsFaceToInstanceAndRestoresAuthoredDefaults()
-        {
-            var path = Path.GetFullPath(Path.Combine(Application.dataPath,
-                "../../../.test-dist/character-prefabs/klee.prefab.bundle"));
-            if (!File.Exists(path)) Assert.Ignore("Run npm run build:characters -- --prefabs klee first.");
-            var package = new AvatarCharacterPackage {
-                id = "compiled-native", model = path, body = new AvatarPackageBody { height = 1.3f, radius = .21f },
-                actions = Array.Empty<AvatarPackageAction>()
-            };
-            var host = new GameObject("Native test");
-            try
-            {
-                var visuals = host.AddComponent<AvatarVisualController>();
-                visuals.Configure();
-                var motions = host.AddComponent<AvatarMotionController>();
-                motions.Configure();
-                var loader = new UniVrmAvatarLoader(visuals, motions);
-                var loading = loader.LoadPackageAsync(package, new AvatarPresentationSettings(false), CancellationToken.None);
-                while (!loading.IsCompleted) yield return null;
-                using var candidate = loading.GetAwaiter().GetResult();
-                var model = candidate.Model;
-                var config = model.RootTransform.GetComponent<KataruneCharacter>();
-                Assert.That(config.bindings.All(b => b.renderer.transform.IsChildOf(model.RootTransform)), Is.True);
-                Assert.That(model.Capabilities.SupportsAffect(AvatarAffectPreset.Happy), Is.True);
-                Assert.That(model.Capabilities.SupportsAffect(AvatarAffectPreset.Relaxed), Is.False);
-                model.Show();
-                float Weight(string name)
-                {
-                    var mesh = config.bindings.First(b => b.shape == name).renderer;
-                    return mesh.GetBlendShapeWeight(mesh.sharedMesh.GetBlendShapeIndex(name));
-                }
-                model.Driver.Apply(new AvatarPoseFrame { Happy = .5f, Blink = .75f });
-                yield return null;
-                Assert.That(Weight("Brow_Smily_L"), Is.EqualTo(50));
-                Assert.That(Weight("Mouth_Smile01"), Is.EqualTo(50));
-                Assert.That(Weight("Eye_Default"), Is.EqualTo(25));
-                Assert.That(Weight("Eye_WinkA_L"), Is.EqualTo(75));
-                Assert.That(Weight("Eye_WinkA_R"), Is.EqualTo(75));
-                model.Driver.Apply(new AvatarPoseFrame { Aa = .75f });
-                yield return null;
-                Assert.That(Weight("Mouth_A01"), Is.EqualTo(75));
-                Assert.That(Weight("Mouth_Default"), Is.EqualTo(25));
-                Assert.That(Weight("Mouth_Smile01"), Is.Zero);
-                model.Driver.ResetPose();
-                Assert.That(Weight("Mouth_Default"), Is.EqualTo(100));
-                Assert.That(Weight("Mouth_A01"), Is.Zero);
-                Assert.That(Weight("Eye_Default"), Is.EqualTo(100));
-            }
-            finally { Object.Destroy(host); }
-        }
-
-        [UnityTest]
         public IEnumerator CompiledDefaultRetainsFaceAndSpringsAndReleasesItsBundle()
         {
             var path = Path.GetFullPath(Path.Combine(Application.dataPath,
@@ -74,6 +22,8 @@ namespace Katarune.Avatar.Tests
             if (!File.Exists(path)) Assert.Ignore("Run npm run build:characters -- --prefabs default first.");
             var package = new AvatarCharacterPackage {
                 id = "compiled-default", model = path, body = new AvatarPackageBody { height = 1.4f, radius = .21f },
+                expressions = new[] { new AvatarExpressionDeclaration { key = "happy", name = "开心", description = "微笑", source = "happy" } },
+                aiWhitelist = new() { expressions = new[] { "happy" } },
                 actions = Array.Empty<AvatarPackageAction>()
             };
             var host = new GameObject("Prefab test");
@@ -95,8 +45,7 @@ namespace Katarune.Avatar.Tests
                 Assert.That(vrm, Is.Not.Null);
                 Assert.That(root.GetComponents<Animator>(), Has.Length.EqualTo(1));
                 Assert.That(root.GetComponent<PrefabPoseDriver>().SupportsKaze, Is.False);
-                Assert.That(root.GetComponent<PrefabSpringProfile>(), Is.Null);
-                Assert.That(model.Driver.SupportsAffect(AvatarAffectPreset.Happy), Is.True);
+                Assert.That(model.Capabilities.SupportsExpression("happy", true), Is.True);
                 Assert.That(((IAvatarGazeGeometryProvider)model.Driver).TryGetGazeGeometry(out _), Is.True);
                 model.Show();
                 var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>();

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UniGLTF;
+using UniGLTF.Utils;
 using UniGLTF.Extensions.VRMC_vrm_animation;
 using UniVRM10;
 using UnityEngine;
@@ -21,13 +22,59 @@ namespace Katarune.Avatar
     internal sealed class AvatarVrmAnimationTracks
     {
         internal readonly Dictionary<ExpressionKey, float> Expressions = new(ExpressionKey.Comparer);
+        internal readonly Dictionary<string, float> Shapes = new(StringComparer.Ordinal);
+        internal bool AuthoredGaze;
         internal Vector2? LookAt;
-        internal void Clear() { Expressions.Clear(); LookAt = null; }
+        internal void Clear() { Expressions.Clear(); Shapes.Clear(); AuthoredGaze = false; LookAt = null; }
     }
 
-    // Imported legacy animation is sampled on its hidden source rig. The existing
-    // motion controller owns time, transitions and cancellation and writes the
-    // normalized target rig once, before the existing behavior/VRM processing.
+    // Only VRMA needs a T-pose. The prefab can be saved in an animated pose,
+    // so prefer the authored Avatar calibration captured by the package builder.
+    internal sealed class OriginalVrmaTarget : INormalizedPoseApplicable, ITPoseProvider
+    {
+        private readonly Transform _root;
+        private readonly Dictionary<HumanBodyBones, (Transform bone, EuclideanTransform rest, Quaternion basis)> _bones = new();
+
+        internal OriginalVrmaTarget(OriginalAvatarBinding original)
+        {
+            _root = original.transform;
+            var reference = original.vrmaPose?.ToDictionary(b => b.id);
+            var human = original.GetComponent<UniHumanoid.Humanoid>();
+            foreach (var (bone, id) in reference is { Count: > 0 } ? OriginalAvatarBinding.VrmaBones(human) : human.BoneMap)
+            {
+                if (!bone || id is HumanBodyBones.LeftEye or HumanBodyBones.RightEye or HumanBodyBones.Jaw) continue;
+                if (reference != null && reference.TryGetValue(id, out var pose))
+                {
+                    _bones[id] = (bone, new EuclideanTransform(pose.rootRotation, pose.rootPosition),
+                        pose.localRotation * Quaternion.Inverse(pose.rootRotation));
+                    continue;
+                }
+                // Legacy packages only provided their prefab pose.
+                var rotation = Quaternion.Inverse(_root.rotation) * bone.rotation;
+                var rest = new EuclideanTransform(rotation, _root.InverseTransformPoint(bone.position));
+                _bones[id] = (bone, rest, bone.localRotation * Quaternion.Inverse(rotation));
+            }
+        }
+
+        public EuclideanTransform? GetWorldTransform(HumanBodyBones id) =>
+            _bones.TryGetValue(id, out var entry) ? entry.rest : null;
+
+        public void SetNormalizedLocalRotation(HumanBodyBones id, Quaternion rotation)
+        {
+            var entry = _bones[id];
+            if (!float.IsFinite(Quaternion.Dot(rotation, rotation)))
+                throw new InvalidDataException("共享动画产生无效旋转。");
+            entry.bone.localRotation = entry.basis * rotation * entry.rest.Rotation;
+        }
+
+        public void SetRawHipsPosition(Vector3 position)
+        {
+            if (!float.IsFinite(position.sqrMagnitude)) throw new InvalidDataException("共享动画产生无效位置。");
+            _bones[HumanBodyBones.Hips].bone.position = _root.TransformPoint(position);
+        }
+    }
+
+    // VRMA is sampled on its hidden source rig, then applied to the selected model.
     internal sealed class VrmaSource : IPackageMotionSource
     {
         private readonly GameObject _root;
@@ -35,6 +82,7 @@ namespace Katarune.Avatar
         private readonly AnimationState _state;
         private readonly InitRotationPoseProvider _pose;
         private readonly VrmaPoseProvider _normalizedPose;
+        private readonly OriginalVrmaTarget _original;
         private readonly UnityEngine.Avatar _avatar;
         private readonly Dictionary<ExpressionKey, Transform> _expressions;
         private readonly Transform _lookAt;
@@ -43,8 +91,9 @@ namespace Katarune.Avatar
         public float Duration => _state.length;
         private VrmaSource(GameObject root, Animation animation, AnimationState state, InitRotationPoseProvider pose,
             UnityEngine.Avatar avatar, Dictionary<ExpressionKey, Transform> expressions, Transform lookAt,
-            (Transform Left, Transform Right) legacyEyes, VrmaPoseProvider normalizedPose)
+            (Transform Left, Transform Right) legacyEyes, VrmaPoseProvider normalizedPose, OriginalVrmaTarget original)
         {
+            _original = original;
             _root = root; _animation = animation; _state = state; _pose = pose; _avatar = avatar;
             _expressions = expressions; _lookAt = lookAt; _normalizedPose = normalizedPose;
             _legacyEyes = legacyEyes;
@@ -52,7 +101,7 @@ namespace Katarune.Avatar
                 _legacyEyeRest = (legacyEyes.Left.localRotation, legacyEyes.Right.localRotation);
         }
 
-        public static async Task<VrmaSource> LoadAsync(string path, CancellationToken token)
+        public static async Task<VrmaSource> LoadAsync(string path, CancellationToken token, OriginalVrmaTarget original = null)
         {
             token.ThrowIfCancellationRequested();
             var bytes = await Task.Run(() => File.ReadAllBytes(path), token);
@@ -110,7 +159,7 @@ namespace Katarune.Avatar
                     expressionNodes.ToDictionary(pair => pair.Key, pair => importer.Nodes[pair.Value], ExpressionKey.Comparer),
                     extension.LookAt?.Node is int gaze ? importer.Nodes[gaze] : null,
                     legacyEyes.HasValue ? (importer.Nodes[legacyEyes.Value.Left], importer.Nodes[legacyEyes.Value.Right]) : default,
-                    normalizedPose);
+                    normalizedPose, original);
             }
             catch { Destroy(avatar); Destroy(source.Root); throw; }
         }
@@ -280,6 +329,11 @@ namespace Katarune.Avatar
                         _legacyEyes.Right.localRotation, _legacyEyeRest.Right);
             }
             if (_pose == null) return;
+            if (_original != null)
+            {
+                Vrm10Retarget.Retarget((_normalizedPose, _pose), (_original, _original));
+                return;
+            }
             Vrm10Retarget.Retarget((_normalizedPose, _pose), (target, target));
             var hips = target.GetBoneTransform(HumanBodyBones.Hips);
             if (hips == null || !float.IsFinite(hips.position.x) || !float.IsFinite(hips.position.y) || !float.IsFinite(hips.position.z)) throw new InvalidDataException("动画重定向产生无效姿态。");
@@ -328,16 +382,58 @@ namespace Katarune.Avatar
             public PackageActionPhase Phase;
         }
         private readonly Vrm10RuntimeControlRig _target;
+        private readonly OriginalAvatarBinding _original;
+        private readonly OriginalVrmaTarget _vrmaTarget;
+        private readonly Dictionary<HumanBodyBones, Transform> _authoredBones = new();
+        private readonly Dictionary<HumanBodyBones, Vector3> _rest = new();
         private readonly Dictionary<string, IPackageMotionSource> _files = new(StringComparer.Ordinal);
         private NativePackageMotionSampler _nativeSampler;
         private readonly Dictionary<string, IPackageMotionSource> _movementClips = new();
         private IPackageMotionSource _transition;
         private string _previousGait;
         private float _transitionTime;
+        private float? _landingPhase;
+        internal bool UsesOriginalAvatar => _original;
         private bool _braking;
         private float _brakeFade;
+        private float _brakeEnd = float.PositiveInfinity;
         internal float TransitionTime => _transitionTime;
+        internal bool EnteringTransition => _transition != null &&
+            _transitionTime + .000001f < Mathf.Min(_transitionBlendIn, _transition.Duration * .5f);
         private bool _holdFall;
+        private float _transitionBlendIn, _transitionBlendOut;
+        private float MovementBlend(string from, string to) => _original ? MotionDefaults.Current.BlendSeconds(from, to) : 0f;
+        private AirPose _airFrom;
+        internal readonly struct AirPose
+        {
+            internal readonly string Key;
+            internal readonly IPackageMotionSource Source;
+            internal readonly float Time;
+            internal readonly bool Mirror, Loop;
+            internal AirPose(string key, IPackageMotionSource source, float time, bool mirror, bool loop)
+                => (Key, Source, Time, Mirror, Loop) = (key, source, time, mirror, loop);
+        }
+
+        // Jump has no authored apex exit. Reserve only the final overlap for a long fall.
+        internal bool JumpStillPlaying(string jump, float dt)
+        {
+            if (jump == null || jump != _controller.CurrentActionId) return false;
+            var remaining = _clips[jump].Main.Duration - _controller.Time;
+            // Present runs before Tick. Resolve even a zero-frame cut before the one-shot expires.
+            return remaining > dt && remaining > MovementBlend(BodyActionKey, "fall-loop");
+        }
+
+        internal AirPose CaptureAirPose(string jump)
+        {
+            if (MovementTransition is "land-low" or "land-high")
+                return new AirPose(MovementTransition, EnteringTransition ? null : _transition, _transitionTime, false, false);
+            // An interrupted overlap is already in the body cache.
+            if (MovementTransition == "fall-loop")
+                return new AirPose("fall-loop", _transitionTime >= _transitionBlendIn && !_holdFall ? _transition : null,
+                    _transitionTime, false, true);
+            return jump != null && _controller.CurrentActionId == jump
+                ? new AirPose(BodyActionKey, BodyBlend >= 1f ? Selected(BodyActionKey, _clips[jump].Main) : null, _controller.Time, _mirrorBody, false) : default;
+        }
         internal string MovementTransition { get; private set; }
         private float _transitionMarker, _exitMarker;
         internal event Action<string, bool> MovementMarker;
@@ -352,17 +448,160 @@ namespace Katarune.Avatar
         }
 
         internal string SprintStartId { get; private set; }
-        private bool _mirrorBody, _mirrorTransition;
-        internal bool LeftFootBehind
+        // The two layers use the same selector, including all children of Cline.
+        internal enum MirrorParameter
+        {
+            Walk, Run, Sprint, SprintBS, WalkToRun, RunToWalk, SprintToRun,
+            WalkToIdle, RunToIdle, SprintToIdle, Jump, JumpForWalk, JumpForRun, JumpForSprint, FallToGroundRun, FallToGroundSprint
+        }
+        private readonly bool[] _parameters = new bool[Enum.GetValues(typeof(MirrorParameter)).Length];
+        internal bool Parameter(MirrorParameter parameter) => _parameters[(int)parameter];
+        internal static MirrorParameter? Selector(string key) => key switch
+        {
+            "walk" or "walk-rise" or "walk-descent" or "walk-uphill" or "walk-downhill" => MirrorParameter.Walk,
+            "run" or "run-rise" or "run-descent" or "run-uphill" or "run-downhill" => MirrorParameter.Run,
+            "sprint" => MirrorParameter.Sprint,
+            "sprint-start" => MirrorParameter.SprintBS,
+            "run-start" => MirrorParameter.WalkToRun,
+            "run-to-walk" => MirrorParameter.RunToWalk,
+            "sprint-to-run" => MirrorParameter.SprintToRun,
+            "walk-stop-left" or "walk-stop-right" => MirrorParameter.WalkToIdle,
+            "run-stop-left" or "run-stop-right" => MirrorParameter.RunToIdle,
+            "sprint-stop-left" or "sprint-stop-right" => MirrorParameter.SprintToIdle,
+            "jump" => MirrorParameter.Jump,
+            "land-run" => MirrorParameter.FallToGroundRun,
+            "land-sprint" => MirrorParameter.FallToGroundSprint,
+            "jump-walk" => MirrorParameter.JumpForWalk,
+            "jump-run" => MirrorParameter.JumpForRun,
+            "jump-sprint" => MirrorParameter.JumpForSprint,
+            _ => null
+        };
+        private void Assign(string key, bool mirrored)
+        {
+            if (mirrored && _original && NativePackageMotionSampler.AuthoredMirror(ResolveMotion(key)) == null)
+                mirrored = false;
+            if (_original && Selector(key) is MirrorParameter parameter)
+                _parameters[(int)parameter] = mirrored;
+        }
+        internal bool Mirrored(string key) => Selector(key) is MirrorParameter parameter && Parameter(parameter);
+        private IPackageMotionSource Selected(string key, IPackageMotionSource source) =>
+            Mirrored(key) ? NativePackageMotionSampler.AuthoredMirror(source)
+                ?? throw new InvalidDataException("缺少配套镜像 " + key) : source;
+
+        private bool _mirrorBody, _mirrorTransition, _authoredSprint;
+        internal bool UsesAuthoredMirror { get; private set; }
+        private IPackageMotionSource SprintSource(IPackageMotionSource clip) =>
+            _authoredSprint ? NativePackageMotionSampler.AuthoredMirror(clip) ?? clip : clip;
+        internal bool LeftFootBehind => FootLead < 0f;
+
+        internal float? FootLead
         {
             get
             {
                 var left = ControlBone(HumanBodyBones.LeftFoot);
                 var right = ControlBone(HumanBodyBones.RightFoot);
-                return left && right && Vector3.Dot(left.position - right.position,
-                    ControlBone(HumanBodyBones.Hips).parent.forward) < 0f;
+                var hips = ControlBone(HumanBodyBones.Hips);
+                if (!left || !right || !hips || !hips.parent) return null;
+                return Vector3.Dot(left.position - right.position, hips.parent.forward);
             }
         }
+
+        private readonly OriginalMotionSettings _timing;
+        internal OriginalMotionSettings.AirSettings Air => _timing?.air;
+        internal bool SprintMirrored => _original ? Mirrored("sprint") : _authoredSprint;
+        internal GroundAnimator Ground { get; private set; }
+        private bool GroundActive => Ground?.Active == true;
+
+        internal PrefabLocomotion.Form BodyForm { get; private set; }
+
+        private void ValidateOriginalBinding(string bodyType)
+        {
+            if (_original.bodyType != bodyType || !Enum.TryParse<PrefabLocomotion.Form>(bodyType, true, out var form)
+                || !string.Equals(form.ToString(), bodyType, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("人物包与骨架体型不一致，请重新打包。");
+            BodyForm = form;
+            if (_original.runStart == null || _original.sprintStart == null)
+                throw new InvalidDataException("人物包缺少起步曲线。");
+            _original.runStart.Validate();
+            _original.sprintStart.Validate();
+            foreach (var (key, _) in LocomotionController.States)
+            {
+                var source = ResolveMotion(key);
+                if (source == null) throw new InvalidDataException("缺少动作 " + key);
+                if (Selector(key) == null) continue;
+                var pair = Array.Find(_original.pairs, p => p.action == key);
+                var mirror = NativePackageMotionSampler.AuthoredMirror(source);
+                // Some replacement clips ship only a single take. The Animator
+                // still requires every auxiliary slot actually referenced by its graph.
+                if (mirror == null && pair.replacement && !Array.Exists(_original.pairs, p => p.action == key + "+Mirror")) continue;
+                if (mirror == null)
+                    throw new InvalidDataException("缺少或不匹配的镜像 " + key);
+            }
+        }
+
+        private LocomotionController _locomotion;
+        internal (float body, float auxiliary) MovementWeights(int port) => GroundActive
+            ? (Ground.Weight(0, port == 1), Ground.Weight(1, port == 1))
+            : _nativeSampler.PortWeights(port);
+        internal string AnimatorMovement => Ground?.Key ?? _locomotion?.Key;
+        internal float AnimatorTargetWeight => GroundActive
+            ? Ground.Weight(0, Ground.Progress < 1f) : _locomotion.TargetWeight;
+        private IPackageMotionSource ResolveMotion(string key)
+        {
+            if (key == "idle") return _idle;
+            if (_movementClips.TryGetValue(key, out var source)) return source;
+            var action = _actions.FirstOrDefault(a => a.Key == key);
+            return action.Id != null && _clips.TryGetValue(action.Id, out var pair) ? pair.Main : null;
+        }
+
+        internal void FollowGround()
+        {
+            var key = Ground.Key;
+            var transition = key is "idle" or "walk" or "run" or "sprint" ? null : key;
+            if (transition != MovementTransition || transition != null && Ground.Mirror != _mirrorTransition)
+                PlayMovementTransition(transition, Ground.Mirror);
+            _landingPhase = null;
+            _transitionTime = Ground.Seconds;
+            Assign(key, Ground.Mirror);
+            if (transition == null && Gait != null)
+                _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(Ground.Seconds / GaitDuration);
+        }
+
+        internal void LeaveGround()
+        {
+            if (!GroundActive) return;
+            _locomotion.Evaluate(Ground.Key, Ground.Mirror, Ground.Seconds, 0, true);
+            Ground.Reset();
+        }
+
+        internal bool? JumpMirror(string gait, float phase) => _timing?.air.leftJump.Mirror(gait, phase);
+        private IPackageMotionSource _outgoing;
+        private float _outgoingTime, _sampledBodyTime;
+        private bool _outgoingOneShot;
+        private bool _timedBlend;
+        // Evaluate the outgoing clip throughout the overlap, including its auxiliary tracks.
+        private bool MixTimed(IPackageMotionSource next, float seconds)
+        {
+            if (!_timedBlend || _outgoing == null || _nativeSampler == null) return false;
+            var body = _layers[0];
+            if (body.Time >= body.Seconds) { _outgoing = null; return false; }
+            var t = Mathf.SmoothStep(0f, 1f, body.Time / body.Seconds);
+            var time = _outgoingTime + body.Time;
+            if (_outgoingOneShot) time = Mathf.Min(time, _outgoing.Duration);
+            else time %= _outgoing.Duration;
+            NativePackageMotionSampler.SampleFace(_outgoing, AnimationTracks, time, 1f - t);
+            NativePackageMotionSampler.SampleFace(next, AnimationTracks, seconds, t);
+            _nativeSampler.BeginMix();
+            AddBodyInput(_outgoing, time, 1 - t);
+            if (_mirrorBody && t > 0f) return _nativeSampler.EvaluateMix(_target, next, seconds, t);
+            if (!_mirrorBody) AddBodyInput(next, seconds, t);
+            return _nativeSampler.EvaluateMix(_target, null, 0, 0);
+        }
+
+        private bool CanMirrorSprint => SprintStartId != null
+            && NativePackageMotionSampler.AuthoredMirror(_clips[SprintStartId].Main) != null
+            && _profile?.SprintActionId is string loopId && _clips.TryGetValue(loopId, out var loop)
+            && NativePackageMotionSampler.AuthoredMirror(loop.Main) != null;
 
         internal void StartSprint(bool mirror)
         {
@@ -373,15 +612,22 @@ namespace Katarune.Avatar
             }
             RequestAction(SprintStartId);
             if (_controller.CurrentActionId != SprintStartId) return;
-            _layers[0].Seconds = .065f;
-            _mirrorBody = mirror;
-            PlayMovementTransition("sprint-start");
+            if (_timing == null) _layers[0].Seconds = .065f;
+            _mirrorBody = !_original && mirror;
+            _authoredSprint = mirror && CanMirrorSprint;
+            PlayMovementTransition("sprint-start", _authoredSprint);
         }
 
-        internal void StartJump(string id, bool mirror)
+        internal void StartJump(string id, bool mirror, string from = null)
         {
+            from ??= MovementTransition ?? BodyActionKey;
             RequestAction(id);
-            _mirrorBody = mirror && _controller.CurrentActionId == id;
+            if (_controller.CurrentActionId != id) return;
+            Assign(BodyActionKey, mirror);
+            _mirrorBody = !_original && mirror;
+            if (_nativeSampler == null) return;
+            _layers[0].Seconds = MovementBlend(from, BodyActionKey);
+            _outgoing = null;
         }
 
         internal void MatchSprintStride(bool mirror, float phase)
@@ -392,13 +638,15 @@ namespace Katarune.Avatar
 
         internal void StartFalling(string jumpAction)
         {
-            PlayMovementTransition("fall-loop");
+            var air = _locomotion == null ? CaptureAirPose(jumpAction) : default;
+            PlayMovementTransition("fall-loop", air: air);
+            _outgoing = null;
             if (_transition != null || _nativeSampler == null) return;
-            // No authored loop. Sample the descending end of the corresponding
+            // Only non-original avatars may omit the authored loop. Sample the descending end of the corresponding
             // jump once and hold it. Never repeat the takeoff or a ground stride.
             if (jumpAction != null && _clips.TryGetValue(jumpAction, out var jump))
             {
-                _transition = jump.Main;
+                _transition = Selected(BodyActionKey, jump.Main);
                 _mirrorTransition = _mirrorBody;
             }
             else if (!_movementClips.TryGetValue("jump", out _transition)) return;
@@ -406,13 +654,19 @@ namespace Katarune.Avatar
             MovementTransition = "fall-loop";
         }
 
+        internal void ResumeRun(float phase)
+        {
+            PlayMovementTransition(null);
+            _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(phase);
+        }
+
         internal void ReturnToRun(PrefabLocomotion.Preset preset, bool fromBurst, bool mirror, float sprintPhase)
         {
-            if (preset != null && !fromBurst) mirror = sprintPhase >= .5f;
+            if (preset != null && !fromBurst) mirror = (sprintPhase >= .5f) ^ _authoredSprint;
             PlayMovementTransition("sprint-to-run", mirror);
         }
 
-        internal void SyncBrake(PrefabLocomotion.Preset preset, float seconds, float blendSeconds, float playback)
+        internal void SyncBrake(PrefabLocomotion.Preset preset, float seconds, float brakeDuration, float blendSeconds, float playback)
         {
             // A rendered frame may span the last two physics steps. Release the
             // clip clock even when we missed the final sample.
@@ -425,34 +679,102 @@ namespace Katarune.Avatar
             if (!_braking)
             {
                 _previousGait = null;
-                _layers[0].Seconds = blendSeconds;
+                _layers[0].Seconds = _timing == null ? blendSeconds : _transitionBlendIn;
             }
+            _landingPhase = null; // Physics owns the playback clock during braking.
             _braking = true;
-            _brakeFade = blendSeconds * playback;
+            _brakeFade = (_timing == null ? blendSeconds : _transitionBlendOut) * playback;
+            // A replacement can have several seconds of settling after braking.
+            // Keep the authored lead-in, then blend back to the target pose
+            // when physical braking ends. A direct preview still plays in full.
+            _brakeEnd = _locomotion != null ? brakeDuration : brakeDuration + _brakeFade;
             _transitionTime = seconds;
+            if (MovementTransition == "sprint-to-run" && Gait != null && !(Gait.stride?.cycleMeters > 0f))
+            {
+                // The floating transition ends with a full copy of the run
+                // loop. Align its first frame and let the loop take over.
+                var cycle = _clips[_controller.CurrentActionId].Main.Duration;
+                var handoff = _transition.Duration - cycle;
+                if (handoff >= brakeDuration)
+                {
+                    _brakeEnd = handoff + _brakeFade;
+                    _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(
+                        Mathf.Repeat((seconds - handoff) / cycle + (_mirrorTransition ? .5f : 0f), 1f));
+                }
+            }
             if (MovementTransition == "sprint-to-run" && Gait?.stride?.cycleMeters > 0f)
             {
                 float end = preset.RunExitPhase + (_mirrorTransition ? .5f : 0f);
                 float remaining = (_transition.Duration - _transitionTime) / playback;
                 _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(
-                    Mathf.Repeat(end - remaining * preset.Run / Gait.stride.cycleMeters, 1f));
+                    Mathf.Repeat(end - remaining / _clips[_controller.CurrentActionId].Main.Duration, 1f));
             }
         }
 
-        internal void PlayMovementTransition(string key, bool mirror = false)
+        internal void PlayMovementTransition(string key, bool mirror = false, AirPose air = default)
         {
+            var from = air.Key ?? MovementTransition ?? AnimatorMovement ?? BodyActionKey;
             _braking = false;
             _holdFall = false;
-            if (key != null && !_movementClips.ContainsKey(key) &&
+            // Shared right stops contain only the body. Prefer the character's
+            // paired mirror so skirt, hair and ribbons follow the same clock.
+            var clipKey = key;
+            if (_original && key is ("walk-stop-right" or "run-stop-right" or "sprint-stop-right"))
+            {
+                var left = key.Replace("-right", "-left");
+                clipKey = left;
+                mirror = !mirror;
+            }
+            if (clipKey == key && key != null && (!_original || key == "turn-right") && !_movementClips.ContainsKey(key) &&
                 (key is "turn-right" or "walk-stop-right" or "run-stop-right" or "sprint-stop-right"))
             {
-                key = key.Substring(0, key.Length - "right".Length) + "left";
+                clipKey = key = key.Substring(0, key.Length - "right".Length) + "left";
                 mirror = true;
             }
+            Assign(key, mirror);
+            if (_original && Selector(key) != null) mirror = Mirrored(key);
             _mirrorTransition = mirror;
+            _brakeEnd = float.PositiveInfinity;
             _transitionTime = 0f;
-            _transition = _nativeSampler != null && key != null && _movementClips.TryGetValue(key, out var source) ? source : null;
+            _transition = _nativeSampler != null && clipKey != null && _movementClips.TryGetValue(clipKey, out var source) ? source : null;
+            if (_locomotion != null && key != null && _transition == null)
+                throw new InvalidDataException("缺少角色移动片段 " + key);
+            UsesAuthoredMirror = mirror && NativePackageMotionSampler.AuthoredMirror(_transition) != null;
+            if (UsesAuthoredMirror) _transition = NativePackageMotionSampler.AuthoredMirror(_transition);
             MovementTransition = _transition == null ? null : key;
+            if (_transition != null)
+            {
+                _transitionBlendIn = MovementBlend(from, key);
+                _transitionBlendOut = MovementBlend(key, BodyActionKey);
+            }
+            if (_original && key is ("run-start" or "land-run" or "land-sprint"))
+                Assign(key == "land-sprint" ? "sprint" : "run", Mirrored(key));
+            _airFrom = _transition == null || _locomotion != null ? default : air;
+            if (_airFrom.Key != null)
+            {
+                _outgoing = null;
+                _layers[0].Seconds = _airFrom.Source == null ? _transitionBlendIn : 0f;
+            }
+            _landingPhase = null;
+            if (_original && _transition != null && Gait != null &&
+                (Gait.action == "run" && key == "land-run" || Gait.action == "sprint" && key == "land-sprint"))
+                _landingPhase = key == "land-run" ? _timing.air.landingPhase.run : _timing.air.landingPhase.sprint;
+            // A scheduled gait-to-idle crossfade must not consume the opening of a stop clip.
+            if (MovementTransition is "walk-stop-left" or "walk-stop-right" or "run-stop-left" or "run-stop-right")
+                _outgoing = null;
+            if (_timing != null)
+            {
+                var rule = _timing.EventsFor(key);
+                var duration = _transition != null ? _transition.Duration : 0f;
+                // Cap long replacement clips (e.g. trailing run loops) to the 30 Hz reference window.
+                _transitionMarker = rule != null
+                    ? Mathf.Min((float)rule.transition / rule.frames, duration > 0f ? rule.transition / (30f * duration) : 1f)
+                    : float.PositiveInfinity;
+                _exitMarker = rule?.release is int release
+                    ? Mathf.Min((float)release / rule.frames, duration > 0f ? release / (30f * duration) : 1f)
+                    : float.PositiveInfinity;
+                return;
+            }
             // Normalized marker positions from the reference clips. Never dispatch arbitrary
             // AnimationEvent function names from imported assets.
             _transitionMarker = key switch
@@ -475,6 +797,29 @@ namespace Katarune.Avatar
             };
         }
 
+        // These are the same inputs that drive the body mixer. A null source
+        // represents the independent character idle, never a shared action.
+        internal readonly List<(AvatarSourceTracks tracks, float time, float weight)> AccessorySamples = new(6);
+        internal float AccessoryBlend { get; private set; }
+        internal int AccessoryChange { get; private set; }
+
+        private void AddAccessory(IPackageMotionSource source, float seconds, float weight)
+        {
+            if (weight <= 0 || DanceActive) return;
+            if (source == _idle && _controller.CurrentActionId == null)
+            {
+                if (_accessoryPeriod > 0f) AccessorySamples.Add((null, (float)(_idleTime % _accessoryPeriod), weight));
+            }
+            else if (NativePackageMotionSampler.TracksFor(source) is { } tracks)
+                AccessorySamples.Add((tracks, seconds, weight));
+        }
+
+        private void AddBodyInput(IPackageMotionSource source, float seconds, float weight)
+        {
+            _nativeSampler.AddInput(source, seconds, weight);
+            AddAccessory(source, seconds, weight);
+        }
+
         private float _incline;
         internal float GroundGrade { get; set; }
 
@@ -489,22 +834,124 @@ namespace Katarune.Avatar
             if (gait is not ("walk" or "run") || Mathf.Abs(_incline) < .001f ||
                 !_movementClips.TryGetValue(gait + (up ? "-uphill" : "-downhill"), out var steep))
             {
-                _nativeSampler.AddInput(source, time, weight * flatBlend);
+                AddBodyInput(source, time, weight * flatBlend);
                 return 0f;
             }
             var degrees = Mathf.Abs(_incline) * 60f;
             var pivot = !up && gait == "run" ? 50f : 5f;
             var phase = time / source.Duration;
             var hasMiddle = _movementClips.TryGetValue(gait + (up ? "-rise" : "-descent"), out var middle);
+            if (NativePackageMotionSampler.IsMirror(source))
+            {
+                steep = NativePackageMotionSampler.AuthoredMirror(steep);
+                if (hasMiddle) middle = NativePackageMotionSampler.AuthoredMirror(middle);
+            }
             var steepWeight = weight * Mathf.InverseLerp(hasMiddle ? pivot : 0f, 60f, degrees);
             var flatWeight = weight * (1f - Mathf.Clamp01(degrees / (hasMiddle ? pivot : 60f)));
-            _nativeSampler.AddInput(source, time, flatWeight * flatBlend);
-            if (hasMiddle) _nativeSampler.AddInput(middle, phase * middle.Duration, weight - flatWeight - steepWeight);
-            _nativeSampler.AddInput(steep, phase * steep.Duration, steepWeight);
+            AddBodyInput(source, time, flatWeight * flatBlend);
+            if (hasMiddle) AddBodyInput(middle, phase * middle.Duration, weight - flatWeight - steepWeight);
+            AddBodyInput(steep, phase * steep.Duration, steepWeight);
             return weight - flatWeight;
         }
 
-        private bool MixMovement(IPackageMotionSource source, float time, float dt)
+        private void DispatchMovementMarkers(float duration)
+        {
+            if (_transitionTime >= duration * _exitMarker)
+            {
+                _exitMarker = float.PositiveInfinity;
+                MovementMarker?.Invoke(MovementTransition, false);
+            }
+            if (_transitionTime >= duration * _transitionMarker)
+            {
+                _transitionMarker = float.PositiveInfinity;
+                MovementMarker?.Invoke(MovementTransition, true);
+            }
+        }
+
+        private IPackageMotionSource _pivot;
+        private float _pivotTime, _pivotWeight;
+        internal string PivotClip { get; private set; }
+
+        internal void SetPivot(float angle, float phase, float elapsed)
+        {
+            _pivot = null;
+            PivotClip = null;
+            if (Mathf.Abs(angle) < 40f) return;
+            var key = angle < 0f ? "turn-left" : "turn-right";
+            if (!_movementClips.TryGetValue(key, out _pivot)) return;
+            PivotClip = key;
+            // Play at authored speed and follow actual yaw progress, without a second timer.
+            _pivotTime = Mathf.Min(_pivot.Duration, elapsed);
+            _pivotWeight = Mathf.Sin(Mathf.PI * phase);
+        }
+
+        private float _turnWeight;
+
+        private void SampleGround(float dt)
+        {
+            _sampledBodyTime = Ground.Seconds;
+            _turnWeight = _pivot != null && Ground.Key is ("idle" or "walk" or "run" or "run-start" or
+                "walk-stop-left" or "run-stop-left") ? _pivotWeight : 0f;
+            _nativeSampler.BeginMix();
+            Ground.Visit(SampleGroundTrack);
+            if (_turnWeight > 0f) AddBodyInput(_pivot, _pivotTime, _turnWeight);
+            if (_nativeSampler.EvaluateMix(_target, null, 0, 0, dt, Ground.Key)) return;
+            _nativeSampler.ApplyGround(dt, Ground.Key);
+        }
+
+        private void SampleGroundTrack(string key, bool mirror, float seconds, float weight)
+        {
+            var source = ResolveMotion(key);
+            if (mirror) source = NativePackageMotionSampler.AuthoredMirror(source);
+            AddLocomotionSample(key, source, seconds, weight);
+        }
+
+        private void SampleLocomotion(float dt)
+        {
+            var sample = BodyActionKey == null ? (float)(_idleTime % _idlePeriod) : _controller.Time;
+            if (_transition != null)
+            {
+                if (MovementTransition == "sprint-start") _transitionTime = sample;
+                else if (!_braking)
+                    _transitionTime += dt;
+                var duration = _transition.Duration;
+                DispatchMovementMarkers(duration);
+                var remaining = Mathf.Min(_brakeEnd, duration) - _transitionTime;
+                if (_landingPhase != null && _transitionTime >= duration * .5f && Gait != null)
+                {
+                    var reflected = _mirrorTransition != Mirrored(Gait.action);
+                    sample = Mathf.Repeat((_landingPhase.Value + (reflected ? .5f : 0f)) * GaitDuration - remaining, GaitDuration);
+                    _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(sample / GaitDuration);
+                    _landingPhase = null;
+                }
+                var handoffLead = MovementTransition is "run-start" or "land-run" or "land-sprint" && _transitionBlendOut > 0f
+                    ? Mathf.Min(_transitionBlendOut, duration * .45f) : 0f;
+                if (remaining <= handoffLead + .000001f && MovementTransition is not ("fall-loop" or "sprint-start"))
+                    PlayMovementTransition(null);
+            }
+            _sampledBodyTime = sample;
+            var key = MovementTransition ?? BodyActionKey ?? "idle";
+            var seconds = _transition == null ? sample : MovementTransition == "fall-loop"
+                ? Mathf.Repeat(_transitionTime, _transition.Duration) : Mathf.Min(_transitionTime, _transition.Duration);
+            _locomotion.Evaluate(key, Mirrored(key), seconds, dt, false);
+            _turnWeight = _pivot != null && (Gait != null || _controller.CurrentActionId == null) &&
+                MovementTransition is (null or "run-start" or "walk-stop-left" or "walk-stop-right" or "run-stop-left" or "run-stop-right")
+                ? _pivotWeight : 0f;
+            _nativeSampler.BeginMix();
+            _locomotion.Sample();
+            if (_turnWeight > 0f) AddBodyInput(_pivot, _pivotTime, _turnWeight);
+            if (!_nativeSampler.EvaluateMix(_target, null, 0, 0, dt, key))
+                throw new InvalidDataException("Animator 未输出有效的角色动作 " + key);
+        }
+
+        private void AddLocomotionSample(string key, IPackageMotionSource source, float time, float weight)
+        {
+            weight *= 1f - _turnWeight;
+            NativePackageMotionSampler.SampleFace(source, AnimationTracks, time, weight);
+            InclineWeight += AddGait(source, key, time, weight, 1f);
+        }
+
+        private bool MixIndependentMotion(IPackageMotionSource source, float time, float dt)
         {
             if (DanceActive) return false;
             float transitionWeight = 0f, sampleTime = 0f;
@@ -515,48 +962,64 @@ namespace Katarune.Avatar
                 else if (!_braking) _transitionTime += dt;
                 var duration = _transition.Duration;
                 var loop = MovementTransition == "fall-loop";
-                if (_transitionTime >= duration * _exitMarker)
-                {
-                    _exitMarker = float.PositiveInfinity;
-                    MovementMarker?.Invoke(MovementTransition, false);
-                }
-                if (_transitionTime >= duration * _transitionMarker)
-                {
-                    _transitionMarker = float.PositiveInfinity;
-                    MovementMarker?.Invoke(MovementTransition, true);
-                }
+                DispatchMovementMarkers(duration);
                 // SprintBS owns the body lane. Never mix the same playable into itself.
                 if (mainClip || _nativeSampler == null) return false;
-                var remaining = loop ? duration : duration - _transitionTime;
+                var remaining = loop ? duration : Mathf.Min(_brakeEnd, duration) - _transitionTime;
                 if (remaining <= 0f) PlayMovementTransition(null);
                 else
                 {
-                    var fade = Mathf.Min(_braking ? _brakeFade : .1f, duration * .25f);
-                    transitionWeight = Mathf.SmoothStep(0f, 1f, (_braking ? remaining : Mathf.Min(_transitionTime, remaining)) / fade);
+                    var air = loop || MovementTransition is "land-low" or "land-high" or "land-run" or "land-sprint" or "roll";
+                    var fade = _braking ? _brakeFade : _timing == null && !air ? .1f : _transitionBlendOut;
+                    fade = Mathf.Min(fade, duration * (air || _timing != null ? .5f : .25f));
+                    var enter = loop ? _transitionBlendIn : Mathf.Min(_transitionBlendIn, duration * .5f);
+                    if (!air && _timing == null) enter = fade;
+                    var inWeight = _braking || enter <= 0f ? 1f : _transitionTime / enter;
+                    var outWeight = loop || fade <= 0f ? 1f : remaining / fade;
+                    transitionWeight = Mathf.SmoothStep(0f, 1f, Mathf.Min(inWeight, outWeight));
                     sampleTime = _holdFall ? duration : _transitionTime % duration;
                 }
             }
             var change = _previousGait != null && BodyBlend < 1f;
-            if (_nativeSampler == null || (_transition == null && !change &&
+            var pivot = _pivot != null && (Gait != null || _controller.CurrentActionId == null) &&
+                MovementTransition is (null or "run-start" or "walk-stop-left" or "walk-stop-right" or "run-stop-left" or "run-stop-right")
+                ? _pivotWeight : 0f;
+            if (_nativeSampler == null || (pivot <= 0f && _transition == null && !change &&
                 (Gait?.action is not ("walk" or "run") || Mathf.Abs(_incline) < .001f))) return false;
 
             _nativeSampler.BeginMix();
+            // Keep the takeoff side even when the body lane has already changed to idle or a gait.
+            if (_airFrom.Source is { } from && transitionWeight < 1f &&
+                (MovementTransition == "fall-loop" || _transitionTime < _transition.Duration * .5f))
+            {
+                var elapsed = _airFrom.Time + _transitionTime;
+                var t = _airFrom.Loop ? elapsed % from.Duration : Mathf.Min(elapsed, from.Duration);
+                if (!_airFrom.Mirror) AddBodyInput(from, t, 1f - transitionWeight);
+                AddBodyInput(_transition, sampleTime, transitionWeight);
+                return _nativeSampler.EvaluateMix(_target, _airFrom.Mirror ? from : null, t, 1f - transitionWeight);
+            }
             // A level-ground gait transition replaces the flat part of the tree.
             // Keep the terrain contribution even during a full-length RunBS.
             var gaitTransition = MovementTransition is "run-start" or "run-to-walk" or "sprint-to-run";
-            var baseWeight = gaitTransition ? 1f : 1f - transitionWeight;
+            var baseWeight = (gaitTransition ? 1f : 1f - transitionWeight) * (1f - pivot);
             var flatBlend = gaitTransition ? 1f - transitionWeight : 1f;
             var previousWeight = change ? baseWeight * (1f - BodyBlend) : 0f;
             var incline = AddGait(source, Gait?.action, time, baseWeight - previousWeight, flatBlend);
             if (change)
             {
                 var previous = _clips[_previousGait].Main;
+                var previousTime = GaitPhase * previous.Duration;
                 incline += AddGait(previous, _profile.Gait(_previousGait).action,
-                    GaitPhase * previous.Duration, previousWeight, flatBlend);
+                    previousTime, previousWeight, flatBlend);
             }
             if (gaitTransition) transitionWeight *= Mathf.Clamp01(1f - incline);
-            var mirror = _mirrorTransition && transitionWeight > 0f;
-            if (!mirror) _nativeSampler.AddInput(_transition, sampleTime, transitionWeight);
+            var mirror = _mirrorTransition && !UsesAuthoredMirror && transitionWeight > 0f;
+            if (pivot > 0f)
+            {
+                AddBodyInput(_pivot, _pivotTime, pivot);
+                transitionWeight *= 1f - pivot;
+            }
+            if (!mirror) AddBodyInput(_transition, sampleTime, transitionWeight);
             if (!_nativeSampler.EvaluateMix(_target, mirror ? _transition : null, sampleTime, transitionWeight))
                 return false;
             InclineWeight = incline;
@@ -566,6 +1029,8 @@ namespace Katarune.Avatar
         private readonly Dictionary<string, AvatarPackagePlayback> _dances = new(StringComparer.Ordinal);
         private readonly List<AvatarActionInfo> _actions = new();
         private readonly List<string> _variations = new();
+        private string _entrance;
+        private bool _speaking;
         private readonly List<Transform> _bones = new();
         private readonly List<HumanBodyBones> _boneIds = new();
         private readonly List<Quaternion> _fromRotations = new();
@@ -574,7 +1039,17 @@ namespace Katarune.Avatar
         private readonly LayerBlend[] _layers = new LayerBlend[3];
         private IPackageMotionSource _idle;
         private AdaptiveIdlePlayback _generatedIdle;
-        private float _idleTime, _untilVariation;
+        private double _idleTime;
+        private float _idlePeriod, _accessoryPeriod, _untilVariation;
+
+        internal void MatchStandbyPeriod(AvatarSourceTracks.Part standby)
+        {
+            _accessoryPeriod = standby.StandbyPeriod();
+            if (_idle != null && _accessoryPeriod < standby.seconds &&
+                (Mathf.Abs(_idle.Duration - standby.times[^1]) < .0001f ||
+                 Mathf.Abs(_idle.Duration - standby.seconds) < .0001f))
+                _idlePeriod = _accessoryPeriod;
+        }
         private bool _disposed;
         private string _danceId;
         private float _danceTime, _danceBlendTime, _danceWeight, _danceEndWeight;
@@ -583,27 +1058,24 @@ namespace Katarune.Avatar
         private Quaternion[] _danceBaseRotations;
         private Vector3[] _danceBasePositions;
         private AvatarBodyProfile _profile;
-        private AvatarPackageWalk _measuredGait;
-        private float _measuredDistance;
+        internal bool FreeArms => !DanceActive && (_controller.ActiveCount == 0 || (Gait != null && _controller.ActiveCount == 1));
+        internal string BodyActionKey { get; private set; }
+        internal float BodyActionSeconds => GroundActive ? Ground.Seconds : _controller.Time;
         internal AvatarBodyProfile BodyProfile => _profile;
         internal AvatarPackageBody Body => _profile?.Body;
         internal AvatarPackageGrounding Grounding => _profile?.Grounding;
         internal bool CanMove => _profile?.CanMove == true;
         internal AvatarPackageWalk Gait => DanceActive ? null : _profile?.Gait(_controller.CurrentActionId);
         internal AvatarPackageStance Stance => DanceActive ? null : _profile?.Stance(_controller.CurrentActionId);
-        internal float GaitPhase => Gait == null ? 0f : _controller.Time / _clips[_controller.CurrentActionId].Main.Duration;
-        internal float BodyBlend => _layers[0].Seconds > 0f ? Mathf.Clamp01(_layers[0].Time / _layers[0].Seconds) : 1f;
+        internal float GaitDuration => Gait == null ? 0f : _clips[_controller.CurrentActionId].Main.Duration;
+        internal float GaitPhase => Gait == null ? 0f : BodyActionSeconds / GaitDuration;
+        internal float BodyBlend => GroundActive ? Ground.Progress : AnimatorMovement != null ? _locomotion.Progress :
+            _layers[0].Seconds > 0f ? Mathf.Clamp01(_layers[0].Time / _layers[0].Seconds) : 1f;
 
-        internal Transform ControlBone(HumanBodyBones bone) => _target.GetBoneTransform(bone);
+        internal Transform ControlBone(HumanBodyBones bone) => _original
+            ? (_authoredBones.TryGetValue(bone, out var t) ? t : null) : _target.GetBoneTransform(bone);
         internal Vector3 RestOffset(HumanBodyBones parent, HumanBodyBones child) =>
-            _target.Bones[child].InitialTargetGlobalPosition - _target.Bones[parent].InitialTargetGlobalPosition;
-
-        // One sample per simulation frame, consumed only by the matching body loop.
-        internal void SetTravel(AvatarPackageWalk gait, float distance)
-        {
-            _measuredGait = gait;
-            _measuredDistance = distance;
-        }
+            _original ? _rest[child] - _rest[parent] : _target.Bones[child].InitialTargetGlobalPosition - _target.Bones[parent].InitialTargetGlobalPosition;
 
         public bool DanceActive => _danceId != null;
         public string DanceError { get; private set; }
@@ -612,7 +1084,33 @@ namespace Katarune.Avatar
         public bool HasAuthoredBodyPose => !_disposed;
         public float ProceduralBodyWeight => HasAuthoredBodyPose ? 0f : 1f;
         public float ProceduralArmWeight => HasAuthoredBodyPose ? 0f : 1f;
-        public string CurrentActionId => _danceId ?? (_variations.Contains(_controller.CurrentActionId) ? null : _controller.CurrentActionId);
+        private string _automaticAction;
+        private bool Automatic => _automaticAction != null && _automaticAction == _controller.CurrentActionId;
+
+        private void RequestAutomatic(string id)
+        {
+            _automaticAction = id;
+            _controller.Request(id);
+        }
+        public string CurrentActionId => _danceId ?? (Automatic ? null : _controller.CurrentActionId);
+
+        internal void BeginEntrance()
+        {
+            if (!_disposed && !_speaking && !DanceActive && _controller.ActiveCount == 0 && _entrance != null)
+                RequestAutomatic(_entrance);
+        }
+
+        internal void InterruptAutomatic()
+        {
+            _untilVariation = UnityEngine.Random.Range(20f, 40f);
+            if (Automatic) _controller.CancelAction(_controller.CurrentActionId);
+        }
+
+        internal void SetSpeaking(bool speaking)
+        {
+            _speaking = speaking;
+            if (speaking) InterruptAutomatic();
+        }
         public string CurrentInstanceId => _controller.CurrentInstanceId;
         public AvatarPresetAction? CurrentAction => null;
         public ulong ActionSequence => _controller.ActionSequence;
@@ -622,11 +1120,31 @@ namespace Katarune.Avatar
         public int QueuedPerformanceCount => _controller.QueuedCount;
         public string PerformanceDiagnostics => _controller.Diagnostics + (_danceId == null ? "" : $"; dance[action={_danceId}; time={_danceTime.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}; exiting={_danceEnding}]");
         public event Action Changed;
-        private PackageMotionInstance(Vrm10RuntimeControlRig target)
+        private PackageMotionInstance(Vrm10RuntimeControlRig target, OriginalAvatarBinding original, OriginalMotionSettings timing)
         {
-            _target = target ?? throw new ArgumentNullException(nameof(target));
+            _target = target;
+            _original = original;
+            if (original)
+            {
+                _timing = timing;
+                _vrmaTarget = new OriginalVrmaTarget(original);
+                foreach (var (t, id) in original.GetComponent<UniHumanoid.Humanoid>().BoneMap)
+                {
+                    if (!t) continue;
+                    _authoredBones[id] = t;
+                    _rest[id] = t.position;
+                }
+            }
+            else if (target == null) throw new ArgumentNullException(nameof(target));
             for (var bone = 0; bone < (int)HumanBodyBones.LastBone; bone++)
-            { var transform = target.GetBoneTransform((HumanBodyBones)bone); if (transform != null) { _bones.Add(transform); _boneIds.Add((HumanBodyBones)bone); } }
+            { var transform = ControlBone((HumanBodyBones)bone); if (transform != null) { _bones.Add(transform); _boneIds.Add((HumanBodyBones)bone); } }
+            // Blend authored secondary bones with the same weight as the body.
+            if (original)
+                foreach (var path in original.paths)
+                {
+                    _bones.Add(original.skeleton.Find(path));
+                    _boneIds.Add(HumanBodyBones.LastBone);
+                }
             foreach (var bone in _bones) { _fromRotations.Add(bone.localRotation); _fromPositions.Add(bone.localPosition); }
             _danceBaseRotations = new Quaternion[_bones.Count]; _danceBasePositions = new Vector3[_bones.Count];
             for (var i = 0; i < _layers.Length; i++) _layers[i] = new LayerBlend { From = _fromRotations.ToArray(), Cache = _fromRotations.ToArray(), Positions = _fromPositions.ToArray(), FromPositions = _fromPositions.ToArray() };
@@ -636,10 +1154,18 @@ namespace Katarune.Avatar
         private void OnLayerChanged(PackageActionLayer layer)
         {
             var state = _layers[(int)layer]; var lane = _controller.Lane(layer);
+            var previousKey = BodyActionKey;
+            var interrupted = MovementTransition;
+            var previousId = state.ActionId;
+            var previousOneShot = previousId != null && state.Phase == PackageActionPhase.OneShot;
             var continuous = state.ActionId == lane.CurrentActionId && (state.Phase == lane.Phase
                 || (state.Phase == PackageActionPhase.Enter && lane.Phase == PackageActionPhase.Loop));
             if (layer == PackageActionLayer.Body && !continuous)
             {
+                AccessoryChange++;
+                BodyActionKey = lane.CurrentActionId == null ? null : _actions.FirstOrDefault(a => a.Id == lane.CurrentActionId).Key;
+                if (BodyActionKey != "sprint" || previousKey != "sprint-start") _authoredSprint = false;
+                if (BodyActionKey is "walk" or "run") Assign(BodyActionKey, false);
                 _mirrorBody = false;
                 // A jump may finish before contact. Preserve the airborne pose
                 // until the motor reports landing or another action takes over.
@@ -660,6 +1186,17 @@ namespace Katarune.Avatar
                     for (var i = 0; i < _bones.Count; i++) state.Cache[i] = additive ? Quaternion.identity : _bones[i].localRotation;
                 state.Additive = additive; state.Seconds = lane.BlendSeconds;
             }
+            if (layer == PackageActionLayer.Body && _timing != null)
+            {
+                var from = interrupted ?? previousKey;
+                state.Seconds = MotionDefaults.Current.BlendSeconds(from, BodyActionKey);
+                // Package-only performances (sitting, showcases) remain on the action lane.
+                _timedBlend = !(_locomotion.Contains(from) && _locomotion.Contains(BodyActionKey)) &&
+                    MotionDefaults.Current.TryBlend(from, BodyActionKey, out _) && state.Seconds > 0f;
+                _outgoing = _timedBlend ? previousId == null ? _idle : _clips[previousId].Main : null;
+                _outgoingOneShot = previousOneShot;
+                _outgoingTime = _sampledBodyTime;
+            }
             Array.Copy(state.Cache, state.From, state.Cache.Length); state.Time = 0f;
             Array.Copy(state.Positions, state.FromPositions, state.Positions.Length);
             _untilVariation = UnityEngine.Random.Range(20f, 40f); Changed?.Invoke();
@@ -667,13 +1204,13 @@ namespace Katarune.Avatar
         public static Task<PackageMotionInstance> PrepareAsync(Vrm10Instance model, AvatarCharacterPackage package, byte[] modelBytes, CancellationToken token)
             => PrepareRigAsync(model.Runtime.ControlRig, package, token, model, modelBytes);
 
-        internal static async Task<PackageMotionInstance> PrepareRigAsync(Vrm10RuntimeControlRig rig,
-            AvatarCharacterPackage package, CancellationToken token, Vrm10Instance model = null, byte[] modelBytes = null)
+        private static async Task AddActionAsync(PackageMotionInstance instance, AvatarCharacterPackage package,
+            AvatarPackageAction action, CancellationToken token, bool live = false)
         {
-            if (package == null || package.formatVersion != 3 || string.IsNullOrWhiteSpace(package.id)) throw new InvalidDataException("角色包描述无效。");
-            var instance = new PackageMotionInstance(rig);
+            var rig = instance._target;
             async Task<IPackageMotionSource> Read(string path)
             {
+                token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(path)) throw new InvalidDataException("动作片段缺少资源。");
                 if (instance._files.TryGetValue(path, out var shared)) return shared;
                 var native = await Task.Run(() => {
@@ -690,98 +1227,189 @@ namespace Katarune.Avatar
                 {
                     // The sampler reconstructs the saved rest pose, independent of
                     // earlier additive-reference samples during package preparation.
-                    instance._nativeSampler ??= new NativePackageMotionSampler(rig);
+                    token.ThrowIfCancellationRequested();
+                    if (instance._disposed) throw new ObjectDisposedException(nameof(PackageMotionInstance));
+                    instance._nativeSampler ??= new NativePackageMotionSampler(rig, instance._original);
                     var lease = await NativeMotionClipLease.LoadAsync(path, token);
-                    try { source = instance._nativeSampler.Create(lease); }
+                    try { source = instance._nativeSampler.Create(lease, path == action.playback.motion ? action.key : null); }
                     catch { lease.Dispose(); throw; }
                 }
-                else source = await VrmaSource.LoadAsync(path, token);
+                else
+                {
+                    source = await VrmaSource.LoadAsync(path, token, instance._vrmaTarget);
+                }
+                if (instance._disposed) { source.Dispose(); throw new ObjectDisposedException(nameof(PackageMotionInstance)); }
                 instance._files.Add(path, source); return source;
             }
-            async Task Add(AvatarPackageAction action)
+            // Finish asynchronous reads before sampling the live rig.
+            if (action == null || !AvatarActionIds.IsValid(action.id) || instance._clips.ContainsKey(action.id)
+                || !Guid.TryParse(action.id, out _))
+                throw new InvalidDataException("动作 ID 无效或重复。");
+            var playback = action.playback ?? throw new InvalidDataException("动作缺少播放定义。");
+            if (playback.kind != "oneShot" && playback.kind != "loop" && playback.kind != "performance") throw new InvalidDataException("动作播放类型无效。");
+            var loop = playback.kind == "loop";
+            var dance = playback.kind == "performance";
+            var layer = playback.layer switch { null or "" or "body" => PackageActionLayer.Body, "upperBody" => PackageActionLayer.UpperBody, "head" => PackageActionLayer.Head, _ => throw new InvalidDataException("动作通道无效。") };
+            var blending = string.IsNullOrEmpty(playback.blending) ? (layer == PackageActionLayer.Head ? "additive" : "override") : playback.blending;
+            if ((blending != "override" && blending != "additive") || (layer == PackageActionLayer.Body && blending == "additive") || (!string.IsNullOrEmpty(playback.reference) && blending != "additive"))
+                throw new InvalidDataException("动作混合定义无效。");
+            if (!loop && (!string.IsNullOrEmpty(playback.enter) || !string.IsNullOrEmpty(playback.exit)))
+                throw new InvalidDataException("一次性动作不能包含循环片段。");
+            if (dance && (layer != PackageActionLayer.Body || blending != "override" || !string.IsNullOrEmpty(playback.reference)))
+                throw new InvalidDataException("舞蹈使用全身覆盖播放。");
+            if (!dance && (!string.IsNullOrEmpty(playback.audio) || !string.IsNullOrEmpty(playback.subtitles) || playback.HasCamera))
+                throw new InvalidDataException("伴奏、字幕和镜头仅用于舞蹈。");
+            var clips = new Clips { Main = await Read(playback.motion), Additive = blending == "additive" };
+            if (dance)
             {
-                if (action == null || !AvatarActionIds.IsValid(action.id) || instance._clips.ContainsKey(action.id)
-                    || !Guid.TryParse(action.id, out _))
-                    throw new InvalidDataException("动作 ID 无效或重复。");
-                var playback = action.playback ?? throw new InvalidDataException("动作缺少播放定义。");
-                if (playback.kind != "oneShot" && playback.kind != "loop" && playback.kind != "performance") throw new InvalidDataException("动作播放类型无效。");
-                var loop = playback.kind == "loop";
-                var dance = playback.kind == "performance";
-                var layer = playback.layer switch { null or "" or "body" => PackageActionLayer.Body, "upperBody" => PackageActionLayer.UpperBody, "head" => PackageActionLayer.Head, _ => throw new InvalidDataException("动作通道无效。") };
-                var blending = string.IsNullOrEmpty(playback.blending) ? (layer == PackageActionLayer.Head ? "additive" : "override") : playback.blending;
-                if ((blending != "override" && blending != "additive") || (layer == PackageActionLayer.Body && blending == "additive") || (!string.IsNullOrEmpty(playback.reference) && blending != "additive"))
-                    throw new InvalidDataException("动作混合定义无效。");
-                if (!loop && (!string.IsNullOrEmpty(playback.enter) || !string.IsNullOrEmpty(playback.exit)))
-                    throw new InvalidDataException("一次性动作不能包含循环片段。");
-                if (dance && (layer != PackageActionLayer.Body || blending != "override" || !string.IsNullOrEmpty(playback.reference)))
-                    throw new InvalidDataException("舞蹈使用全身覆盖播放。");
-                if (!dance && (!string.IsNullOrEmpty(playback.audio) || !string.IsNullOrEmpty(playback.subtitles) || playback.HasCamera))
-                    throw new InvalidDataException("伴奏、字幕和镜头仅用于舞蹈。");
-                var clips = new Clips { Main = await Read(playback.motion), Additive = blending == "additive" };
-                if (dance)
+                if (playback.HasCamera && playback.camera.kind != "track" && playback.camera.kind != "presets") throw new InvalidDataException("镜头配置类型无效。");
+                if (playback.camera?.kind == "presets" && (!string.IsNullOrEmpty(playback.camera.file) || (playback.camera.keys?.Length ?? 0) == 0)) throw new InvalidDataException("预设镜头配置无效。");
+                if (playback.camera?.kind == "track")
                 {
-                    if (playback.HasCamera && playback.camera.kind != "track" && playback.camera.kind != "presets") throw new InvalidDataException("镜头配置类型无效。");
-                    if (playback.camera?.kind == "presets" && (!string.IsNullOrEmpty(playback.camera.file) || (playback.camera.keys?.Length ?? 0) == 0)) throw new InvalidDataException("预设镜头配置无效。");
-                    if (playback.camera?.kind == "track")
-                    {
-                        if ((playback.camera.keys?.Length ?? 0) > 0) throw new InvalidDataException("镜头轨道与预设镜头不能同时配置。");
-                        var track = await Task.Run(() => AvatarDanceCameraTrack.Read(playback.camera.file, playback.camera), token);
-                        track.ValidateDuration(clips.Main.Duration);
-                    }
-                    if ((playback.camera?.keys?.Length ?? 0) > 64) throw new InvalidDataException("舞蹈镜头提示过多。");
-                    var previous = -1f;
-                    foreach (var cue in playback.camera?.keys ?? Array.Empty<AvatarDanceCameraCue>())
-                    {
-                        if (cue == null || !float.IsFinite(cue.at) || cue.at < 0 || cue.at <= previous || cue.at > clips.Main.Duration
-                            || !AvatarCameraViews.IsSupported(cue.view))
-                            throw new InvalidDataException("舞蹈镜头提示无效。");
-                        previous = cue.at;
-                    }
-                    if (!string.IsNullOrEmpty(playback.audio))
-                    {
-                        AudioClip audio = null;
-                        try
-                        {
-                            audio = await AvatarAudioClipLoader.LoadAsync(playback.audio, token);
-                            if (audio.length > 3600f) throw new InvalidDataException("舞蹈伴奏不能超过一小时。");
-                            if (audio.length + .05f < clips.Main.Duration) throw new InvalidDataException("舞蹈伴奏短于动作。");
-                        }
-                        finally { AvatarAudioClipLoader.Release(audio); }
-                    }
-                    if (!string.IsNullOrEmpty(playback.subtitles))
-                    {
-                        var subtitles = await Task.Run(() => AvatarDanceSubtitles.Read(playback.subtitles), token);
-                        subtitles.ValidateDuration(clips.Main.Duration);
-                    }
-                    instance._dances.Add(action.id, playback);
+                    if ((playback.camera.keys?.Length ?? 0) > 0) throw new InvalidDataException("镜头轨道与预设镜头不能同时配置。");
+                    var track = await Task.Run(() => AvatarDanceCameraTrack.Read(playback.camera.file, playback.camera), token);
+                    track.ValidateDuration(clips.Main.Duration);
                 }
-                if (loop && !string.IsNullOrEmpty(playback.enter)) clips.Enter = await Read(playback.enter);
-                if (loop && !string.IsNullOrEmpty(playback.exit)) clips.Exit = await Read(playback.exit);
-                if (clips.Additive)
+                if ((playback.camera?.keys?.Length ?? 0) > 64) throw new InvalidDataException("舞蹈镜头提示过多。");
+                var previous = -1f;
+                foreach (var cue in playback.camera?.keys ?? Array.Empty<AvatarDanceCameraCue>())
                 {
-                    var reference = string.IsNullOrEmpty(playback.reference) ? clips.Enter ?? clips.Main : await Read(playback.reference);
-                    reference.Sample(0f, instance._target); clips.Reference = instance._bones.Select(b => b.localRotation).ToArray();
+                    if (cue == null || !float.IsFinite(cue.at) || cue.at < 0 || cue.at <= previous || cue.at > clips.Main.Duration
+                        || !AvatarCameraViews.IsSupported(cue.view))
+                        throw new InvalidDataException("舞蹈镜头提示无效。");
+                    previous = cue.at;
                 }
-                instance._clips.Add(action.id, clips);
-                if (layer == PackageActionLayer.Body && !clips.Additive &&
-                    (playback.kind == "oneShot" || (loop && (action.key is "fall-loop" or "walk-rise" or "walk-descent" or "run-rise" or "run-descent" or
-                        "walk-uphill" or "walk-downhill" or "run-uphill" or "run-downhill"))))
+                if (!string.IsNullOrEmpty(playback.audio))
                 {
-                    instance._movementClips.Add(action.key, clips.Main);
-                    if (action.key == "sprint-start") instance.SprintStartId = action.id;
+                    AudioClip audio = null;
+                    try
+                    {
+                        audio = await AvatarAudioClipLoader.LoadAsync(playback.audio, token);
+                        if (audio.length > 3600f) throw new InvalidDataException("舞蹈伴奏不能超过一小时。");
+                        if (audio.length + .05f < clips.Main.Duration) throw new InvalidDataException("舞蹈伴奏短于动作。");
+                    }
+                    finally { AvatarAudioClipLoader.Release(audio); }
                 }
-                instance._controller.Add(new PackageActionDefinition(action.id, loop, clips.Main.Duration,
-                    clips.Enter?.Duration ?? 0f, clips.Exit?.Duration ?? 0f, playback.blendSeconds, layer));
-                instance._actions.Add(new AvatarActionInfo(action.id, action.name, loop ? 0f : clips.Main.Duration,
-                    action.description, playback.kind, action.key, package.bindings?.FirstOrDefault(b => b.actionId == action.id)?.role, layer == PackageActionLayer.Head ? "head" : layer == PackageActionLayer.UpperBody ? "upperBody" : "body", package.idle?.@base == action.id || (package.idle?.variations?.Contains(action.id) ?? false)));
+                if (!string.IsNullOrEmpty(playback.subtitles))
+                {
+                    var subtitles = await Task.Run(() => AvatarDanceSubtitles.Read(playback.subtitles), token);
+                    subtitles.ValidateDuration(clips.Main.Duration);
+                }
             }
+            if (loop && !string.IsNullOrEmpty(playback.enter)) clips.Enter = await Read(playback.enter);
+            if (loop && !string.IsNullOrEmpty(playback.exit)) clips.Exit = await Read(playback.exit);
+            var reference = !clips.Additive ? null : string.IsNullOrEmpty(playback.reference)
+                ? clips.Enter ?? clips.Main : await Read(playback.reference);
+            token.ThrowIfCancellationRequested();
+            if (instance._disposed) throw new ObjectDisposedException(nameof(PackageMotionInstance));
+            var pose = live ? instance._bones.Select(b => (b.localPosition, b.localRotation)).ToArray() : null;
+            try
+            {
+                if (live)
+                    foreach (var source in new[] { clips.Main, clips.Enter, clips.Exit, reference }.Where(s => s != null).Distinct())
+                    {
+                        source.Sample(0f, rig);
+                        source.Sample(source.Duration * .5f, rig);
+                    }
+                if (reference != null)
+                {
+                    reference.Sample(0f, rig);
+                    clips.Reference = instance._bones.Select(b => b.localRotation).ToArray();
+                }
+            }
+            finally
+            {
+                if (pose != null)
+                    for (var i = 0; i < pose.Length; i++)
+                        instance._bones[i].SetLocalPositionAndRotation(pose[i].localPosition, pose[i].localRotation);
+            }
+            if (dance) instance._dances.Add(action.id, playback);
+            instance._clips.Add(action.id, clips);
+            if (!action.key.StartsWith("shared-" + action.id, StringComparison.Ordinal) && layer == PackageActionLayer.Body && !clips.Additive &&
+                (playback.kind == "oneShot" || (loop && (action.key is "fall-loop" or "walk-rise" or "walk-descent" or "run-rise" or "run-descent" or
+                    "walk-uphill" or "walk-downhill" or "run-uphill" or "run-downhill"))))
+            {
+                instance._movementClips.Add(action.key, clips.Main);
+                if (action.key == "sprint-start") instance.SprintStartId = action.id;
+            }
+            // A one-shot can begin its authored exit while its remaining
+            // samples continue to play on the outgoing side of the mix.
+            var scheduled = playback.kind == "oneShot" && instance._timing != null
+                ? clips.Main.Duration * MotionDefaults.Current.ExitFraction(action.key) : clips.Main.Duration;
+            instance._controller.Add(new PackageActionDefinition(action.id, loop, scheduled,
+                clips.Enter?.Duration ?? 0f, clips.Exit?.Duration ?? 0f, playback.blendSeconds, layer));
+            instance._actions.Add(new AvatarActionInfo(action.id, action.name, loop ? 0f : scheduled,
+                action.description, playback.kind, action.key, package.bindings?.FirstOrDefault(b => b.actionId == action.id)?.role, layer == PackageActionLayer.Head ? "head" : layer == PackageActionLayer.UpperBody ? "upperBody" : "body", package.entrance == action.id || package.idle?.@base == action.id || (package.idle?.variations?.Contains(action.id) ?? false)));
+        }
+
+        internal async Task UpdateSharedActionAsync(AvatarCharacterPackage package, AvatarSharedActionChange change, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_disposed || change == null || package.id != change.packageId || !Guid.TryParse(change.actionId, out _))
+                throw new InvalidDataException("共享动作与当前形象不匹配。");
+            var id = change.actionId;
+            var actions = package.actions ?? Array.Empty<AvatarPackageAction>();
+            var grants = package.aiWhitelist.actions;
+            var existing = actions.FirstOrDefault(a => a.id == id);
+            var action = change.enabled ? change.action : existing;
+            if (action == null || action.id != id || !AvatarCapabilityDeclaration.ValidKey(action.key) ||
+                !(action.key == "shared-" + id || action.key.StartsWith("shared-" + id + "-", StringComparison.Ordinal)))
+                throw new InvalidDataException("共享动作标识无效。");
+            if (change.enabled)
+            {
+                if (existing != null || actions.Length >= 288 || grants.Length >= 256 || actions.Any(a => a.key == action.key))
+                    throw new InvalidDataException("共享动作重复或超过数量上限。");
+                try { await AddActionAsync(this, package, action, token, live: true); }
+                catch { ReleaseUnusedSources(actions); throw; }
+                package.actions = actions.Append(action).ToArray();
+                package.aiWhitelist.actions = grants.Append(action.key).ToArray();
+            }
+            else
+            {
+                if (!grants.Contains(action.key) || package.bindings?.Any(b => b.actionId == id) == true)
+                    throw new InvalidDataException("无法移除包内动作。");
+                if (_danceId == id) EndDance(true);
+                _controller.Remove(id);
+                _actions.RemoveAll(a => a.Id == id);
+                _dances.Remove(id);
+                _clips.Remove(id);
+                package.actions = actions.Where(a => a.id != id).ToArray();
+                package.aiWhitelist.actions = grants.Where(key => key != action.key).ToArray();
+                ReleaseUnusedSources(package.actions);
+            }
+            Changed?.Invoke();
+        }
+
+        private void ReleaseUnusedSources(IEnumerable<AvatarPackageAction> actions)
+        {
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var action in actions)
+            {
+                var p = action.playback;
+                used.Add(p.motion); used.Add(p.enter); used.Add(p.exit); used.Add(p.reference);
+            }
+            foreach (var path in _files.Keys.Where(path => !used.Contains(path)).ToArray())
+            {
+                _files[path].Dispose();
+                _files.Remove(path);
+            }
+        }
+
+        internal static async Task<PackageMotionInstance> PrepareRigAsync(Vrm10RuntimeControlRig rig,
+            AvatarCharacterPackage package, CancellationToken token, Vrm10Instance model = null, byte[] modelBytes = null, OriginalAvatarBinding original = null)
+        {
+            if (package == null || package.formatVersion != 3 || string.IsNullOrWhiteSpace(package.id)) throw new InvalidDataException("角色包描述无效。");
+            if (!original && !string.IsNullOrEmpty(package.originalMotionJson))
+                throw new InvalidDataException("原生动作配置需要对应的原始骨架。");
+            var timing = original ? OriginalMotionSettings.Parse(package.originalMotionJson) : null;
+            var instance = new PackageMotionInstance(rig, original, timing);
             try
             {
                 var keys = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var action in package.actions ?? Array.Empty<AvatarPackageAction>())
                 {
                     if (action == null || string.IsNullOrEmpty(action.key) || !keys.Add(action.key)) throw new InvalidDataException("动作标识无效或重复。");
-                    await Add(action);
+                    await AddActionAsync(instance, package, action, token);
                 }
                 AvatarPackageAction IdleAction(string id, string kind)
                 {
@@ -794,6 +1422,7 @@ namespace Katarune.Avatar
                     var idle = IdleAction(package.idle.@base, "loop");
                     if (!string.IsNullOrEmpty(idle.playback.enter) || !string.IsNullOrEmpty(idle.playback.exit)) throw new InvalidDataException("基础待机只包含循环主体。");
                     instance._idle = instance._clips[idle.id].Main;
+                    instance._idlePeriod = instance._idle.Duration;
                 }
                 foreach (var id in package.idle?.variations ?? Array.Empty<string>())
                 {
@@ -801,7 +1430,20 @@ namespace Katarune.Avatar
                     if (instance._variations.Contains(variation.id)) throw new InvalidDataException("待机变化重复。");
                     instance._variations.Add(variation.id);
                 }
+                if (!string.IsNullOrEmpty(package.entrance))
+                {
+                    var entrance = IdleAction(package.entrance, "oneShot");
+                    if (instance._variations.Contains(entrance.id)) throw new InvalidDataException("入场动作不能重复用作待机变化。");
+                    instance._entrance = entrance.id;
+                }
                 instance._profile = new AvatarBodyProfile(package);
+                if (original) instance.ValidateOriginalBinding(package.bodyType);
+                if (original)
+                {
+                    instance._locomotion = new LocomotionController(instance.ResolveMotion, instance.AddLocomotionSample);
+                    instance.Ground = new GroundAnimator(package.bodyType, instance._nativeSampler,
+                        original, instance.ResolveMotion);
+                }
                 if (model != null)
                 {
                     instance.AddLocalMovementClip("dash", "Dash");
@@ -815,6 +1457,7 @@ namespace Katarune.Avatar
                 if (instance._idle != null) instance._idle.Sample(0f, instance._target);
                 else
                 {
+                    if (original) throw new InvalidDataException("原始 Avatar 缺少基础待机。");
                     FixedIdlePose.Default.Apply(instance._target);
                     if (model != null)
                     {
@@ -836,6 +1479,8 @@ namespace Katarune.Avatar
                 return new AvatarActionRequestResult(AvatarActionRequestOutcome.Unavailable, "当前角色包没有该动作。");
             if (DanceActive) return new AvatarActionRequestResult(AvatarActionRequestOutcome.Unavailable, "舞蹈正在播放。");
             if (_dances.ContainsKey(actionId)) return new AvatarActionRequestResult(AvatarActionRequestOutcome.Unavailable, "舞蹈需要独立播放入口。");
+            if (_controller.CurrentActionId != actionId) InterruptAutomatic();
+            _automaticAction = null;
             // Match foot contacts across clips of different lengths. Authored
             // entry and exit phases still run on their own clocks.
             var carryPhase = Gait != null && _profile.Gait(actionId) != null &&
@@ -871,40 +1516,64 @@ namespace Katarune.Avatar
         {
             if (_disposed) return;
             AnimationTracks.Clear();
+            AccessorySamples.Clear();
             deltaTime = Mathf.Max(0f, deltaTime); _idleTime += deltaTime;
-            float? bodyDelta = null;
-            if (_measuredGait?.stride?.cycleMeters > 0 && _measuredGait == Gait)
-                bodyDelta = _measuredDistance / _measuredGait.stride.cycleMeters * _clips[_controller.CurrentActionId].Main.Duration;
-            if (_braking && MovementTransition == "sprint-to-run") bodyDelta = 0f;
-            _measuredGait = null;
+            // SyncBrake positions the underlying loop explicitly during this handoff.
+            float? bodyDelta = GroundActive || (_braking && MovementTransition == "sprint-to-run") ? 0f : null;
             if (!DanceActive) _controller.Tick(deltaTime, bodyDelta);
-            if (!DanceActive && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
-                _controller.Request(_variations[UnityEngine.Random.Range(0, _variations.Count)]);
+            if (!_speaking && !DanceActive && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
+                RequestAutomatic(_variations[UnityEngine.Random.Range(0, _variations.Count)]);
             var target = Gait == null ? 0f : Mathf.Atan(GroundGrade) * Mathf.Rad2Deg / 60f;
             _incline = Mathf.MoveTowards(_incline, Mathf.Clamp(target, -1f, 1f), deltaTime * 4f);
             InclineWeight = 0f;
             var mixedGaits = false;
-            if (_controller.CurrentActionId != null)
+            if (_locomotion != null && !DanceActive && _locomotion.Contains(MovementTransition ?? BodyActionKey) &&
+                !(_timedBlend && _outgoing != null && BodyActionKey == null))
+            {
+                if (GroundActive) SampleGround(deltaTime);
+                else SampleLocomotion(deltaTime);
+                mixedGaits = true;
+            }
+            else if (_controller.CurrentActionId != null)
             {
                 var clips = _clips[_controller.CurrentActionId];
                 var source = _controller.Phase == PackageActionPhase.Enter ? clips.Enter : _controller.Phase == PackageActionPhase.Exit ? clips.Exit : clips.Main;
-                if (!MixMovement(source, _controller.Time, deltaTime))
+                if (_original) source = Selected(BodyActionKey, source);
+                else if (BodyActionKey is "sprint-start" or "sprint") source = SprintSource(source);
+                // Fade out the entry offset by the authored handoff. Phase must
+                // never change the duration or distance of a physical burst.
+                var sample = _controller.Time;
+                _sampledBodyTime = sample;
+                _locomotion?.Reset();
+                if (MixTimed(source, sample)) mixedGaits = true;
+                else if (!MixIndependentMotion(source, sample, deltaTime))
                 {
-                    if (!_mirrorBody || _nativeSampler == null || !_nativeSampler.SampleMirrored(source, _controller.Time, _target))
-                        source.Sample(_controller.Time, _target, AnimationTracks);
+                    AccessorySamples.Clear();
+                    if (!_mirrorBody) AddAccessory(source, sample, 1f);
+                    if (!_mirrorBody || _nativeSampler == null || !_nativeSampler.SampleMirrored(source, sample, _target))
+                        source.Sample(sample, _target, AnimationTracks);
                 }
                 // A live gait crossfade already includes its outgoing pose.
                 else mixedGaits = _previousGait != null;
             }
             else if (_idle != null)
             {
-                var time = _idleTime % _idle.Duration;
-                if (!MixMovement(_idle, time, deltaTime)) _idle.Sample(time, _target, AnimationTracks);
+                _locomotion?.Reset();
+                var time = (float)(_idleTime % _idlePeriod);
+                _sampledBodyTime = time;
+                if (MixTimed(_idle, time)) mixedGaits = true;
+                else if (!MixIndependentMotion(_idle, time, deltaTime))
+                {
+                    AccessorySamples.Clear();
+                    AddAccessory(_idle, time, 1f);
+                    _idle.Sample(time, _target, AnimationTracks);
+                }
             }
             else FixedIdlePose.Default.Apply(_target);
             _generatedIdle?.Tick(deltaTime, !DanceActive && _controller.ActiveCount == 0);
             var body = _layers[0]; body.Time = Mathf.Min(body.Seconds, body.Time + deltaTime);
-            var weight = !mixedGaits && body.Seconds > 0f ? body.Time / body.Seconds : 1f;
+            var weight = !mixedGaits && _airFrom.Source == null && body.Seconds > 0f ? body.Time / body.Seconds : 1f;
+            AccessoryBlend = weight;
             for (var i = 0; i < _bones.Count; i++)
             { var bone = _bones[i]; bone.localRotation = body.Cache[i] = Quaternion.Slerp(body.From[i], bone.localRotation, weight); bone.localPosition = Vector3.Lerp(body.FromPositions[i], bone.localPosition, weight); body.Positions[i] = bone.localPosition; }
             ApplyLayer(PackageActionLayer.UpperBody, deltaTime);
@@ -915,6 +1584,7 @@ namespace Katarune.Avatar
         public void BeginDance(string actionId)
         {
             if (_disposed || DanceActive || !_dances.ContainsKey(actionId)) throw new InvalidOperationException("舞蹈不可用或已有舞蹈在播放。");
+            InterruptAutomatic();
             _danceId = actionId; _danceTime = _danceBlendTime = _danceWeight = 0f; _danceEnding = false; DanceError = null;
             _danceRevision++; Changed?.Invoke();
         }
@@ -956,6 +1626,7 @@ namespace Katarune.Avatar
         internal static bool ContainsBone(PackageActionLayer layer, HumanBodyBones bone)
         {
             if (layer == PackageActionLayer.Body) return true;
+            if (bone == HumanBodyBones.LastBone) return false;
             if (layer == PackageActionLayer.Head) return bone == HumanBodyBones.Neck || bone == HumanBodyBones.Head;
             return bone != HumanBodyBones.Hips && bone != HumanBodyBones.LeftUpperLeg && bone != HumanBodyBones.RightUpperLeg
                 && bone != HumanBodyBones.LeftLowerLeg && bone != HumanBodyBones.RightLowerLeg && bone != HumanBodyBones.LeftFoot && bone != HumanBodyBones.RightFoot
@@ -992,6 +1663,8 @@ namespace Katarune.Avatar
         {
             if (_disposed) return; EndDance(true); _disposed = true; _controller.Cancel(); _controller.LayerChanged -= OnLayerChanged;
             foreach (var source in _files.Values) source.Dispose(); _files.Clear(); _clips.Clear(); _variations.Clear();
+            Ground?.Dispose();
+            _locomotion?.Dispose();
             _nativeSampler?.Dispose();
             if (_generatedIdle != null) UnityEngine.Object.Destroy(_generatedIdle);
         }

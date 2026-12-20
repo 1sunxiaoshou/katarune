@@ -9,6 +9,7 @@ import type { CharacterPackageService } from "../characters/characterPackageServ
 import type { DatabaseRuntime } from "../database/database";
 import { diagnosticIpcMain } from "../diagnostics/ipc";
 import { OperationRejected, parseRequest } from "../diagnostics/operationRejected";
+import { registerActionLibraryHandlers } from "./actionLibraryHandlers";
 
 export function registerCharacterAssetHandlers(
   service: CharacterPackageService,
@@ -172,4 +173,5 @@ export function registerCharacterAssetHandlers(
       return { canceled: false };
     },
   );
+  registerActionLibraryHandlers(service, owners);
 }

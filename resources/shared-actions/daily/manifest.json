@@ -1,0 +1,58 @@
+{
+  "formatVersion": 3,
+  "kind": "actions",
+  "name": "日常交流",
+  "version": "1.0.0",
+  "actions": [
+    {
+      "key": "greet",
+      "name": "问候",
+      "description": "问候动作。",
+      "playback": {
+        "kind": "oneShot",
+        "layer": "upperBody",
+        "motion": "actions/greet/motion.bundle"
+      }
+    },
+    {
+      "key": "nod",
+      "name": "点头",
+      "description": "点头动作。",
+      "playback": {
+        "kind": "oneShot",
+        "layer": "head",
+        "motion": "actions/nod/motion.bundle"
+      }
+    },
+    {
+      "key": "shake-head",
+      "name": "摇头",
+      "description": "摇头动作。",
+      "playback": {
+        "kind": "oneShot",
+        "layer": "head",
+        "motion": "actions/shake-head/motion.bundle"
+      }
+    },
+    {
+      "key": "talk-gesture",
+      "name": "说话手势",
+      "description": "说话手势动作。",
+      "playback": {
+        "kind": "oneShot",
+        "layer": "upperBody",
+        "motion": "actions/talk-gesture/motion.bundle"
+      }
+    },
+    {
+      "key": "clap",
+      "name": "鼓掌",
+      "description": "鼓掌动作。",
+      "playback": {
+        "kind": "oneShot",
+        "layer": "upperBody",
+        "motion": "actions/clap/motion.bundle"
+      }
+    }
+  ]
+}

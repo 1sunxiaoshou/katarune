@@ -77,7 +77,6 @@ export const avatarCapabilitiesSchema = z.object({
         description: z.optional(z.string().check(z.maxLength(2000))),
         kind: z.optional(z.enum(["oneShot", "loop", "performance"])),
         idle: z.optional(z.boolean()),
-        allowAi: z.optional(z.boolean()),
         layer: z.optional(z.enum(["body", "upperBody", "head"])),
         key: optionalIdentifier,
         semantic: optionalIdentifier,
@@ -88,14 +87,12 @@ export const avatarCapabilitiesSchema = z.object({
     )
     .check(z.maxLength(288)),
   expressions: z.array(identifier).check(z.maxLength(129)),
-  declared: z.optional(z.boolean()),
   expressionOptions: z.optional(z.array(z.object({
-    key: identifier, name: identifier, description: z.string().check(z.maxLength(2000)), allowAi: z.boolean(),
+    key: identifier, name: identifier, description: z.string().check(z.maxLength(2000)),
   })).check(z.maxLength(128))),
 }).check(z.superRefine((caps, ctx) => {
   const keys = caps.expressionOptions?.map(item => item.key) ?? [];
-  if (new Set(keys).size !== keys.length || keys.some(key => !caps.expressions.includes(key)) ||
-      (keys.length && !caps.declared))
+  if (new Set(keys).size !== keys.length || keys.some(key => !caps.expressions.includes(key) || key === "neutral"))
     ctx.addIssue({ code: "custom", message: "人物表情声明不匹配。" });
 }));
 export type AvatarCapabilities = z.infer<typeof avatarCapabilitiesSchema>;
@@ -148,6 +145,8 @@ export const AVATAR_CHANNELS = {
   start: "avatar:start",
   stop: "avatar:stop",
   status: "avatar:status",
+  getVideo: "avatar:video:get",
+  setVideo: "avatar:video:set",
   changed: "avatar:changed",
   speechError: "avatar:speech-error",
   voiceState: "avatar:voice-state",

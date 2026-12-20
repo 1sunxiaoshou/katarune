@@ -71,10 +71,18 @@ namespace Katarune.Avatar.Editor
                 AssetDatabase.CreateAsset(library, path);
             }
             library.Configure(null, new[] { new AvatarActionDefinition(id, displayName, body) }, true);
-            Build(library, id, outputPath);
+            var tracks = SourceTrackBuilder.Keep(false)
+                ? SourceTrackBuilder.Save($"{SourceDirectory}/{id}-tracks.asset", AnimationUtility.GetAnimationClipSettings(clip).cycleOffset, clip)
+                : null;
+            if (tracks)
+            {
+                tracks.parts[0].bodySeconds = body.length;
+                EditorUtility.SetDirty(tracks);
+            }
+            Build(library, id, outputPath, tracks);
         }
 
-        public static void Build(AvatarMotionLibrary library, string id, string outputPath = null)
+        public static void Build(AvatarMotionLibrary library, string id, string outputPath = null, AvatarSourceTracks tracks = null)
         {
             if (library == null || !AvatarActionIds.IsValid(id)) throw new ArgumentException("The pack needs a valid ID.");
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64)
@@ -97,12 +105,7 @@ namespace Katarune.Avatar.Editor
             var filename = id + AvatarMotionPacks.Extension;
             var manifest = BuildPipeline.BuildAssetBundles(stage, new[]
             {
-                new AssetBundleBuild
-                {
-                    assetBundleName = filename,
-                    assetNames = new[] { sourcePath },
-                    addressableNames = new[] { AvatarMotionPacks.LibraryAssetName },
-                },
+                SourceTrackBuilder.Bundle(filename, sourcePath, tracks),
             }, BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode,
                 BuildTarget.StandaloneWindows64);
             if (manifest == null || manifest.GetAllDependencies(filename).Length != 0)

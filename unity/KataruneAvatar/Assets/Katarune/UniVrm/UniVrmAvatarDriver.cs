@@ -295,7 +295,7 @@ namespace Katarune.Avatar
             return result;
         }
 
-        // Also used by the Inspector. Reading the asset must not create a VRM runtime.
+        // The build-time model inventory must not create a VRM runtime.
         internal static HashSet<ExpressionKey> ReadExpressions(Vrm10Instance instance, out Dictionary<string, ExpressionKey> custom)
         {
             var keys = new HashSet<ExpressionKey>(ExpressionKey.Comparer);

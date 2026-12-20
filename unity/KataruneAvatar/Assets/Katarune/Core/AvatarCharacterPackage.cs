@@ -5,20 +5,19 @@ using System.Collections.Generic;
 
 namespace Katarune.Avatar
 {
-    [Serializable] public sealed class AvatarCharacterPackage
+    [Serializable] public sealed class AvatarCharacterPackage : AvatarCapabilityDeclaration
     {
         public int formatVersion = 3;
         public string id;
         public string version;
         public string model;
+        public bool prefab;
+        public string bodyType;
+        public string originalMotionJson;
+        public string entrance;
         public AvatarPackageBody body;
         public AvatarPackageIdle idle;
         public AvatarPackageAction[] actions;
-        // JsonUtility may materialize an omitted object as an empty instance.
-        public bool useCapabilities;
-        public AvatarCapabilityDeclaration capabilities;
-        public AvatarCapabilityDeclaration Declaration => useCapabilities
-            ? capabilities ?? throw new System.IO.InvalidDataException("缺少人物能力声明。") : null;
         public AvatarActionBinding[] bindings;
     }
     [Serializable] public sealed class AvatarPackageBody
@@ -47,6 +46,12 @@ namespace Katarune.Avatar
     {
         public string action;
         public float left, right;
+    }
+    [Serializable] public sealed class AvatarSharedActionChange
+    {
+        public string packageId, actionId;
+        public bool enabled;
+        public AvatarPackageAction action;
     }
     [Serializable] public sealed class AvatarPackageAction
     {
@@ -128,6 +133,7 @@ namespace Katarune.Avatar
     public interface IAvatarPackageRuntime
     {
         Task<AvatarLoadResult> LoadPackageAsync(AvatarCharacterPackage package, CancellationToken cancellationToken = default);
+        Task UpdateSharedActionAsync(AvatarSharedActionChange change, CancellationToken cancellationToken = default);
         Task ValidatePackageAsync(AvatarCharacterPackage package, CancellationToken cancellationToken = default);
     }
     public interface IAvatarMotionCatalog { IReadOnlyList<AvatarActionInfo> AvailableActions { get; } }

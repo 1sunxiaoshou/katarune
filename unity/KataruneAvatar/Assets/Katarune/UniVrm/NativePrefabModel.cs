@@ -10,7 +10,6 @@ using Object = UnityEngine.Object;
 
 namespace Katarune.Avatar
 {
-    // Developer-built Windows packages only. Public character imports remain VRM.
     internal sealed class NativePrefabModel : IAvatarPreparedModel
     {
         private sealed class Entry
@@ -69,10 +68,7 @@ namespace Katarune.Avatar
                 root.name = prefab.name;
                 UniVrmAvatarLoader.SetLayerRecursively(root, LayerMask.NameToLayer("Ignore Raycast"));
                 var human = root.GetComponent<Humanoid>();
-                var declaration = root.GetComponent<KataruneCharacter>()?.Declaration;
-                if (package.Declaration != null &&
-                    (declaration == null || JsonUtility.ToJson(package.Declaration) != JsonUtility.ToJson(declaration)))
-                    throw new InvalidDataException("清单与 Prefab 的能力声明不一致，请重新构建。");
+                package.Validate();
                 var height = package.body?.height ?? 0f;
                 if (height < .4f || height > 2.5f || !float.IsFinite(height))
                     throw new InvalidDataException("原生人物包需要有效的身高。");
@@ -80,11 +76,10 @@ namespace Katarune.Avatar
                     new Vector3(.55f * height,height,.4f * height));
                 model.PortraitTarget = human.Head.position;
                 model._vrm = root.GetComponent<Vrm10Instance>();
-                if (!model._vrm) root.AddComponent<Animator>();
-                // Editor-imported VRMs do not create a normalized rig. All Prefabs
-                // use the same pose writeback, before UniVRM processes expressions and springs.
+                var original = root.GetComponent<OriginalAvatarBinding>();
+                if (!model._vrm && !original) root.AddComponent<Animator>();
                 model._pose = root.AddComponent<PrefabPoseDriver>();
-                model._pose.Initialize(human, settings.SoftOutlineEnabled);
+                model._pose.Initialize(human, settings.SoftOutlineEnabled, package);
                 model.Driver = model._pose;
                 model.Visual = model._pose;
                 if (model._vrm)
@@ -95,15 +90,17 @@ namespace Katarune.Avatar
                     // UniVRM resolves active renderers and clones instance materials.
                     // Do this synchronously, before yielding or showing the candidate.
                     root.SetActive(true);
-                    model.Driver = new UniVrmAvatarDriver(model._vrm, model._pose.Rig, declaration);
+                    model.Driver = new UniVrmAvatarDriver(model._vrm, model._pose.Rig, package);
                     model.Visual = visuals.Prepare(root, settings);
                     root.SetActive(false);
                 }
-                var motion = await PackageMotionInstance.PrepareRigAsync(model._pose.Rig, package, token);
+                var motion = await PackageMotionInstance.PrepareRigAsync(model._pose.Rig, package, token, original: original);
+                if (root.TryGetComponent<PrefabAccessoryMotion>(out var accessories))
+                    motion.MatchStandbyPeriod(accessories.standby.parts[0]);
                 model.Motion = model._pose.Motion = motion;
                 if (model.Driver is UniVrmAvatarDriver vrmDriver) vrmDriver.AttachMotion(motion);
                 token.ThrowIfCancellationRequested();
-                model.Capabilities = UniVrmAvatarLoader.ReadCapabilities(model.Driver, model.Motion, declaration);
+                model.Capabilities = UniVrmAvatarLoader.ReadCapabilities(model.Driver, model.Motion, package);
                 return new AvatarLoadCandidate(model);
             }
             catch { model.Dispose(); throw; }

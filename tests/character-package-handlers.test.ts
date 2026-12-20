@@ -1,7 +1,9 @@
 import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerCharacterPackageHandlers } from "../src/main/ipc/characterPackageHandlers";
+import { registerActionLibraryHandlers } from "../src/main/ipc/actionLibraryHandlers";
 import { PACKAGE_CHANNELS } from "../src/shared/characterPackages";
+import { CHARACTER_ASSET_CHANNELS } from "../src/shared/characterAssets";
 import type { CharacterPackageService } from "../src/main/characters/characterPackageService";
 import type { AvatarService } from "../src/main/avatar/avatarService";
 import type { DatabaseRuntime } from "../src/main/database/database";
@@ -28,11 +30,14 @@ function setup() {
   const release = vi.fn(),
     service = {
       runtime: vi.fn((id) => ({ id })),
+      checkSelection: vi.fn(),
       runtimeForCharacter: vi.fn(() => ({ id: "previous-custom-assembly" })),
       legacyRuntime: vi.fn(() => ({ id: "saved-combination" })),
       retain: vi.fn(() => release),
       cancel: vi.fn(),
       import: vi.fn(),
+      importActionPack: vi.fn(),
+      importSingleAction: vi.fn(),
       list: vi.fn(),
       detail: vi.fn(),
       remove: vi.fn(),
@@ -40,8 +45,13 @@ function setup() {
   const db = {
     fetchCharacter: vi.fn(() => ({ packageId: "builtin:default" })),
     bindCharacterPackage: vi.fn(),
+    setSharedAction: vi.fn(),
   };
-  const avatar = { switchPackage: vi.fn(async () => {}) };
+  const avatar = { updateSharedAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}), status: { binding: { characterId } }, stop: vi.fn() };
+  registerActionLibraryHandlers(
+    service as unknown as CharacterPackageService,
+    new Map(),
+  );
   registerCharacterPackageHandlers(
     service as unknown as CharacterPackageService,
     db as unknown as DatabaseRuntime,
@@ -64,6 +74,61 @@ function setup() {
   };
 }
 describe("character package IPC transactions", () => {
+  it("imports once from the picking window without mounting or revealing a path", async () => {
+    const { invoke, service, event } = setup();
+    fixture.picker.mockResolvedValue({ canceled: false, filePaths: ["motions/wave.vrma"] });
+    const channels = CHARACTER_ASSET_CHANNELS;
+    const picked = await invoke(channels.pickActionFile, "motion");
+    expect(picked).toEqual({ canceled: false, token: expect.any(String), fileName: "wave.vrma" });
+    const input = { requestId, characterId, name: "挥手", description: "见面打招呼", kind: "oneShot", motionToken: picked.token };
+    const other = Object.assign(new EventEmitter(), { id: 9 });
+    await expect(fixture.handlers.get(channels.importSingleAction)!({ sender: other }, input)).rejects.toThrow(/失效/);
+    await expect(invoke(channels.importSingleAction, { ...input, audioToken: picked.token })).rejects.toThrow(/失效/);
+    expect(service.importSingleAction).not.toHaveBeenCalled();
+    await invoke(channels.importSingleAction, input);
+    expect(service.importSingleAction).toHaveBeenCalledWith(expect.objectContaining({
+      mountToCharacter: false, motionPath: "motions/wave.vrma",
+    }), expect.any(Function));
+    await expect(invoke(channels.importSingleAction, input)).rejects.toThrow(/失效/);
+    expect(event.sender.listenerCount("destroyed")).toBe(0);
+  });
+
+  it("imports an action pack once from the picking window via packToken", async () => {
+    const { invoke, service } = setup();
+    fixture.picker.mockResolvedValue({ canceled: false, filePaths: ["packs/daily.zip"] });
+    const channels = CHARACTER_ASSET_CHANNELS;
+    const picked = await invoke(channels.pickActionFile, "pack");
+    expect(picked).toEqual({ canceled: false, token: expect.any(String), fileName: "daily.zip" });
+    service.importActionPack.mockResolvedValueOnce([]);
+    await invoke(channels.importActionPack, { requestId, packToken: picked.token });
+    expect(service.importActionPack).toHaveBeenCalledWith("packs/daily.zip", requestId, null, expect.any(Function));
+    await expect(invoke(channels.importActionPack, { requestId, packToken: picked.token })).rejects.toThrow(/失效/);
+  });
+
+  it("keeps the old actions on rejection and restores their grants on commit failure", async () => {
+    const { invoke, avatar, db, service, release } = setup();
+    const change = { characterId, packageId, actionId: requestId, enabled: true };
+    avatar.updateSharedAction.mockRejectedValueOnce(new Error("unplayable"));
+    await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, change)).rejects.toThrow();
+    expect(db.setSharedAction).not.toHaveBeenCalled();
+    expect(service.runtime).toHaveBeenCalledWith(packageId, characterId, change);
+    db.setSharedAction.mockImplementationOnce(() => { throw new Error("cannot save"); });
+    await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, change)).rejects.toThrow();
+    expect(avatar.switchPackage).not.toHaveBeenCalled();
+    expect(avatar.updateSharedAction).toHaveBeenLastCalledWith(characterId, expect.anything(), { id: "previous-custom-assembly" }, requestId);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes the affected Player if both saving and restoring the prior grants fail", async () => {
+    const { invoke, avatar, db } = setup();
+    db.setSharedAction.mockImplementationOnce(() => { throw new Error("cannot save"); });
+    avatar.updateSharedAction.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("cannot restore"));
+    await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, {
+      characterId, packageId, actionId: requestId, enabled: true,
+    })).rejects.toThrow();
+    expect(avatar.stop).toHaveBeenCalledOnce();
+  });
+
   it("saves only after Unity accepts and releases both resource leases", async () => {
     const { invoke, avatar, db, release } = setup();
     await invoke(PACKAGE_CHANNELS.bind, { characterId, packageId });

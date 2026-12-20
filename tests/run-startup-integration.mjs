@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { parseActionPackManifest } from "../src/main/characters/packageArchive.ts";
+import { writeArchive } from "../scripts/build-character-packs.mjs";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { resolve, join } from "node:path";
 import electronPath from "electron";
@@ -10,6 +13,13 @@ const directory = mkdtempSync(join(output, "run-"));
 mkdirSync(join(directory, "session-data"));
 const { ELECTRON_RENDERER_URL: _devUrl, ...environment } = process.env;
 const development = process.argv.includes("--dev");
+if (!process.argv.includes("--backgrounds")) {
+  for (const key of ["interaction", "dance"]) {
+    const folder = join(root, "resources/shared-actions", key);
+    const pack = parseActionPackManifest(await readFile(join(folder, "manifest.json"), "utf8"));
+    await writeArchive(pack, file => join(folder, file), join(directory, key + ".zip"));
+  }
+}
 const entry = join(root, "tests", "startup.integration.mjs");
 const child = spawn(
   development ? process.execPath : electronPath,
@@ -19,7 +29,7 @@ const child = spawn(
     cwd: root,
     windowsHide: true,
     stdio: "inherit",
-    env: { ...environment, KATARUNE_STARTUP_TEST_DIR: directory, KATARUNE_STARTUP_TEST_SCENARIO: process.argv.includes("--backgrounds") ? "backgrounds" : "all" },
+    env: { ...environment, KATARUNE_STARTUP_TEST_DIR: directory, KATARUNE_STARTUP_TEST_SCENARIO: process.argv.includes("--backgrounds") ? "backgrounds" : process.argv.includes("--actions") ? "actions" : "all" },
   },
 );
 child.once("error", (error) => {

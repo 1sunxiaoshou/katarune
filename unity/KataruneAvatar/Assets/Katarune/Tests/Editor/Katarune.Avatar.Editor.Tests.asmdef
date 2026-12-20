@@ -9,6 +9,7 @@
     "Katarune.Avatar.Runtime",
     "Katarune.Avatar.UniVrm",
     "Unity.Animation.Rigging",
+    "UniHumanoid",
     "VRM10",
     "VRM10.MToon10"
   ],

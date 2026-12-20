@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { avatarVideoSchema, defaultAvatarVideo } from "../src/shared/avatarVideo";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -234,6 +235,7 @@ function messageKey(threadId, characterId) {
 }
 
 const deliveredFiles = [];
+let sharedEnabled = false;
 function registerMockHandlers() {
   ipcMain.handle(AGENT_TOOL_CHANNELS.file, (_event, request) => {
     deliveredFiles.push(request);
@@ -331,6 +333,9 @@ function registerMockHandlers() {
     if (text) event.sender.send('asr:progress', { requestId: request.requestId });
     return { status: 'success', text, complete: !!text, speech: false };
   });
+  let video = defaultAvatarVideo;
+  ipcMain.handle("avatar:video:get", () => video);
+  ipcMain.handle("avatar:video:set", (_event, value) => video = avatarVideoSchema.parse(value));
   ipcMain.handle("avatar:status", () => avatarStatus);
   ipcMain.handle("avatar:start", (event, binding) => {
     avatarStatus = { phase: "ready", binding, error: null, voice: { desired: true, phase: "preparing", error: null } };
@@ -1082,6 +1087,31 @@ function registerMockHandlers() {
   const listPackages = () => packages.map(pack => ({ ...pack,
     referenceCount: characters.filter(c => c.packageId === pack.id).length }));
   ipcMain.handle("character-packages:list", listPackages);
+  const pickedMotion = "00000000-0000-4000-8000-000000000082";
+  let libraryAction;
+  ipcMain.handle("character-assets:pick-action-file", (_event, kind) => {
+    assert.equal(kind, "motion");
+    return { canceled: false, token: pickedMotion, fileName: "共享挥手.vrma" };
+  });
+  ipcMain.handle("character-assets:import-single-action", (_event, request) => {
+    assert.equal(request.motionToken, pickedMotion);
+    assert.equal(request.description, "见面打招呼");
+    libraryAction = {
+      ...packageActions[0], id: "00000000-0000-4000-8000-000000000081", name: request.name,
+      builtin: false, sourceLabel: "手动导入", referenceCount: 0,
+    };
+    return libraryAction;
+  });
+  ipcMain.handle("character-assets:list-actions", () => libraryAction ? [{
+    ...libraryAction, enabled: sharedEnabled, available: true,
+    usedBy: sharedEnabled ? ["当前伙伴 · 新安装人物包"] : [], referenceCount: Number(sharedEnabled),
+  }] : []);
+  ipcMain.handle("character-assets:toggle-action", (_event, request) => {
+    assert.equal(request.characterId, character.id);
+    assert.equal(request.packageId, character.packageId);
+    sharedEnabled = request.enabled;
+    return { success: true };
+  });
   ipcMain.handle("character-packages:detail", (_event, request) => listPackages().find(pack => pack.id === request.id));
   ipcMain.handle("character-packages:import", () => {
     const installed = {
@@ -1476,6 +1506,23 @@ async function run() {
       } finally {
         characters = originalCharacters;
       }
+    });
+
+    await runStep("video settings", async () => {
+      const click = selector => clickSelector(window, selector);
+      await click('[data-testid="settings-launcher"]');
+      await click('[data-testid="settings-tab-video"]');
+      await waitForSelector(window, '[data-testid="video-hdr"][aria-checked="true"]');
+      await click('[data-testid="video-bloom"]');
+      await waitForSelector(window, '[data-testid="video-bloom"][aria-checked="false"]');
+      await click('[data-testid="video-hdr"]');
+      await waitForSelector(window, '[data-testid="video-compression"][data-disabled]');
+      await click('[data-testid="settings-tab-general"]');
+      await click('[data-testid="settings-tab-video"]');
+      await waitForSelector(window, '[data-testid="video-hdr"][aria-checked="false"]');
+      await click('[data-testid="video-reset"]');
+      await waitForSelector(window, '[data-testid="video-bloom"][aria-checked="true"]');
+      await click('[data-testid="settings-back"]');
     });
 
     await runStep("about settings reflect update actions", async () => {
@@ -3079,6 +3126,26 @@ async function run() {
       assert.equal(character.systemPrompt, beforeInstall.systemPrompt);
       assert.equal(await window.webContents.executeJavaScript(`document.querySelector('${removePack}').disabled`), true);
       await snap(window, 'character-package-tabs.png');
+      await clickSelector(window, '[data-testid="character-tab-actions"]');
+      await clickSelector(window, '[data-testid="import-avatar-action"]');
+      await clickSelector(window, '[data-testid="avatar-action-import-pick-motion"]');
+      await waitForText(window, '[data-testid="avatar-action-import-dialog"]', "共享挥手.vrma");
+      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="avatar-action-import-description"]').focus()`);
+      await window.webContents.insertText("见面打招呼");
+      await snap(window, "character-action-import.png");
+      await clickSelector(window, '[data-testid="avatar-action-import-submit"]');
+      const enableWave = '[aria-label="启用 共享挥手"]';
+      await waitForSelector(window, enableWave);
+      assert.equal(sharedEnabled, false);
+      await clickSelector(window, enableWave);
+      await waitForSelector(window, `${enableWave}[aria-checked="true"]`);
+      assert.equal(sharedEnabled, true);
+      await snap(window, 'character-action-library.png');
+      await clickSelector(window, enableWave);
+      await waitForSelector(window, `${enableWave}[aria-checked="false"]`);
+      assert.equal(sharedEnabled, false);
+      await clickSelector(window, '[data-testid="character-tab-appearance"]');
+      await waitForSelector(window, installedRow);
       await clickSelector(window, '[data-testid="body-package-item-builtin:default"] button[aria-pressed]');
       await waitUntil("builtin rebound", () => character.packageId === "builtin:default");
       await waitUntil("unused package can be removed", () => window.webContents.executeJavaScript(`!document.querySelector('${removePack}').disabled`));

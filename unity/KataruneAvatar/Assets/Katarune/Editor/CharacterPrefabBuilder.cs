@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using UniGLTF;
 using UniVRM10;
 using UnityEditor;
@@ -14,26 +15,6 @@ namespace Katarune.Avatar.Editor
     public static class CharacterPrefabBuilder
     {
         private const string Staging = "Assets/KataruneLocal/CharacterPrefabs";
-        private const string CreateMenu = "Assets/Katarune/创建可编辑人物";
-
-        [MenuItem(CreateMenu, true)]
-        private static bool CanCreate()
-        {
-            if (EditorApplication.isPlayingOrWillChangePlaymode || Selection.activeObject is not GameObject asset)
-                return false;
-            var path = AssetDatabase.GetAssetPath(asset);
-            return path.StartsWith("Assets/", StringComparison.Ordinal) && AssetDatabase.IsMainAsset(asset) &&
-                (path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase));
-        }
-
-        [MenuItem(CreateMenu)]
-        private static void Create()
-        {
-            var source = AssetDatabase.GetAssetPath(Selection.activeObject);
-            var destination = AssetDatabase.GenerateUniqueAssetPath(source[..source.LastIndexOf('.')] + ".character.prefab");
-            Selection.activeObject = PrepareVariant(source, destination, config => config.useCapabilities = true);
-            EditorGUIUtility.PingObject(Selection.activeObject);
-        }
 
         // Only the import step depends on the source format. Keep the original VRM outside Assets.
         private static string ImportDefault()
@@ -146,9 +127,30 @@ namespace Katarune.Avatar.Editor
             foreach (var build in builds)
             {
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(build.assetNames[0]);
-                CharacterManifest.WritePrefabManifest(output, Path.GetFileNameWithoutExtension(build.assetNames[0]),
-                    prefab.GetComponent<KataruneCharacter>());
+                WriteModelInfo(output, build.assetBundleName, prefab);
             }
+        }
+
+        // Derived from the model only. No action list, expression semantics or grants are baked here.
+        internal static void WriteModelInfo(string output, string filename, GameObject prefab)
+        {
+            var config = prefab.GetComponent<KataruneCharacter>();
+            var vrm = prefab.GetComponent<Vrm10Instance>();
+            var sources = vrm
+                ? UniVrmAvatarDriver.ReadExpressions(vrm, out _).Where(UniVrmAvatarDriver.CanDeclare)
+                    .GroupBy(e => e.Name).Where(g => g.Count() == 1).Select(g => g.Key)
+                : config.ExpressionSources().Keys.AsEnumerable();
+            var channels = vrm
+                ? UniVrmAvatarDriver.ReadExpressions(vrm, out _).Where(e => e.IsProcedual).Select(e => e.Name)
+                : config.bindings.Select(b => b.channel.ToString());
+            using var stream = File.OpenRead(Path.Combine(output, filename));
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var data = new JObject {
+                ["sha256"] = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant(),
+                ["sources"] = new JArray(sources.OrderBy(s => s, StringComparer.Ordinal)),
+                ["channels"] = new JArray(channels.Distinct().OrderBy(s => s, StringComparer.Ordinal))
+            };
+            File.WriteAllText(Path.Combine(output, filename + ".info.json"), data.ToString());
         }
     }
 }

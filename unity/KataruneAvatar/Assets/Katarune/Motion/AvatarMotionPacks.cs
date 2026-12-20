@@ -121,6 +121,20 @@ namespace Katarune.Avatar
             return action.Clip;
         }
 
+        internal const string MirrorAssetName = "motion-mirror";
+
+        internal static void ValidateMirror(AnimationClip clip, AnimationClip mirror)
+        {
+            ValidateClip(mirror);
+            // Loli RunStopL has an authored final frame on the mirrored side, also present in its auxiliary track.
+            var extraStopFrame = clip.name == "Ani_Avatar_Loli_RunStopL" && mirror.name == clip.name + "+Mirror" &&
+                clip.frameRate == 60f && Mathf.Abs((mirror.length - clip.length) * 60 - 1) < .01f &&
+                // Editor includes the trailing sample. The built bundle exposes the playback window.
+                (Mathf.Abs(clip.length * 60 - 75) < .01f || Mathf.Abs(clip.length * 60 - 76) < .01f);
+            if ((!extraStopFrame && Mathf.Abs(mirror.length - clip.length) > .001f) || mirror.frameRate != clip.frameRate)
+                throw new InvalidDataException("原始镜像与人体主片段的时间轴不一致。");
+        }
+
         private static void ValidateClip(AnimationClip clip)
         {
             if (clip == null || clip.legacy || !clip.isHumanMotion || !(clip.length > 0f)

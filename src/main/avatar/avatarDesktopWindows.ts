@@ -1,3 +1,4 @@
+import { avatarVideoSchema, defaultAvatarVideo, type AvatarVideo } from "../../shared/avatarVideo";
 import { DESKTOP_CHANNELS } from "../../shared/avatarDesktopChannels";
 import {
   BrowserWindow,
@@ -41,6 +42,7 @@ type Preferences = {
   gaze: AvatarGazeTrackingMode;
   backgroundId: AvatarBackground;
   outline: boolean;
+  video: AvatarVideo;
   microphoneEnabled: boolean;
 };
 const CAPSULE_WIDTH = 240;
@@ -104,6 +106,7 @@ export class AvatarDesktopWindows {
         this.prefs = {
           version: 3, role: saved.role, capsule: saved.capsule,
           yaw: saved.yaw, pitch: saved.pitch,
+          video: avatarVideoSchema.safeParse(saved.video).data ?? defaultAvatarVideo,
           gaze: saved.gaze, outline: saved.outline, backgroundId: saved.backgroundId,
           microphoneEnabled: saved.microphoneEnabled === true,
         };
@@ -112,9 +115,27 @@ export class AvatarDesktopWindows {
     } catch {
       /* First launch or an interrupted/invalid preference file uses defaults. */
     }
+    avatar.videoSettings = this.prefs.video;
     this.reconcileDisplays();
     avatar.onDesktopChanged = () => this.changed();
     avatar.onWindowState = (state) => this.windowReport(state);
+    const checkSettingsWindow = (event: Electron.IpcMainInvokeEvent) => {
+      if (event.sender !== this.chatWindow()?.webContents || event.senderFrame !== event.sender.mainFrame)
+        throw new Error("仅主窗口可访问视频设置。");
+    };
+    ipcMain.handle(AVATAR_CHANNELS.getVideo, event => {
+      checkSettingsWindow(event);
+      return this.prefs.video;
+    });
+    ipcMain.handle(AVATAR_CHANNELS.setVideo, async (event, input: unknown) => {
+      checkSettingsWindow(event);
+      const video = avatarVideoSchema.parse(input);
+      if (this.avatar.status.phase === "ready")
+        await this.avatar.desktopCommand("video-settings", JSON.stringify(video));
+      this.avatar.videoSettings = this.prefs.video = video;
+      this.saveSoon();
+      return video;
+    });
     ipcMain.handle(DESKTOP_CHANNELS.get, (event) => {
       const surface = this.surfaceFor(event.sender);
       return this.snapshot(surface);
@@ -224,6 +245,7 @@ export class AvatarDesktopWindows {
       gaze: "none",
       backgroundId: DEFAULT_AVATAR_BACKGROUND,
       outline: false,
+      video: defaultAvatarVideo,
       microphoneEnabled: false,
     };
   }
@@ -450,7 +472,7 @@ export class AvatarDesktopWindows {
     ) {
       this.initialized = true;
       if (!this.hasSavedLayout) {
-        this.prefs = { ...this.defaults(this.display()), microphoneEnabled: this.prefs.microphoneEnabled };
+        this.prefs = { ...this.defaults(this.display()), video: this.prefs.video, microphoneEnabled: this.prefs.microphoneEnabled };
         const capsule = this.windows.get("capsule");
         if (capsule) {
           capsule.setBounds(this.capsuleBounds());
@@ -459,6 +481,8 @@ export class AvatarDesktopWindows {
         this.hasSavedLayout = true;
       }
       this.sendLayout();
+      void this.avatar.desktopCommand("video-settings", JSON.stringify(this.prefs.video))
+        .catch((e) => this.operationError(e));
       void this.avatar
         .desktopCommand("gaze", this.prefs.gaze)
         .catch((e) => this.operationError(e));
@@ -924,6 +948,8 @@ export class AvatarDesktopWindows {
     this.closeWindows();
     this.avatar.onDesktopChanged = undefined;
     this.avatar.onWindowState = undefined;
+    ipcMain.removeHandler(AVATAR_CHANNELS.getVideo);
+    ipcMain.removeHandler(AVATAR_CHANNELS.setVideo);
     ipcMain.removeHandler(DESKTOP_CHANNELS.get);
     ipcMain.removeHandler(DESKTOP_CHANNELS.command);
     ipcMain.removeHandler(DESKTOP_CHANNELS.submitText);

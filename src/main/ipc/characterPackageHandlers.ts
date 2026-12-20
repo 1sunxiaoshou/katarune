@@ -6,10 +6,12 @@ import {
   packageIdRequestSchema,
   packageImportRequestSchema,
   packageBindSchema,
+  type RuntimeCharacterPackage,
 } from "../../shared/characterPackages";
 import type { CharacterPackageService } from "../characters/characterPackageService";
 import type { DatabaseRuntime } from "../database/database";
 import type { AvatarService } from "../avatar/avatarService";
+import { CHARACTER_ASSET_CHANNELS, actionScopeSchema, toggleActionSchema, avatarActionSchema } from "../../shared/characterAssets";
 
 export function registerCharacterPackageHandlers(
   service: CharacterPackageService,
@@ -18,6 +20,52 @@ export function registerCharacterPackageHandlers(
 ): void {
   const owners = new Map<string, { senderId: number; canceled: boolean }>();
   const binding = new Set<string>();
+  async function applySelection(
+    characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage,
+    commit: () => void, sharedActionId?: string,
+  ) {
+    const apply = (from: RuntimeCharacterPackage, to: RuntimeCharacterPackage) => sharedActionId
+      ? avatar.updateSharedAction(characterId, from, to, sharedActionId)
+      : avatar.switchPackage(characterId, to);
+    await apply(previous, candidate);
+    try {
+      commit();
+    } catch (error) {
+      try {
+        await apply(candidate, previous);
+      } catch {
+        // Never leave unsaved grants active if the previous assets also failed to load.
+        if (avatar.status.binding?.characterId === characterId) avatar.stop();
+      }
+      throw error;
+    }
+  }
+  diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.listActions, (_event, value: unknown) => {
+    const { characterId, packageId } = parseRequest(actionScopeSchema, value);
+    return service.actionLibrary(characterId, packageId);
+  });
+  diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.deleteAction, (_event, value: unknown) => {
+    service.deleteSharedAction(parseRequest(avatarActionSchema.shape.id, value));
+    return { success: true };
+  });
+  diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.toggleAction, async (_event, value: unknown) => {
+    const change = parseRequest(toggleActionSchema, value);
+    const { characterId, packageId, actionId, enabled } = change;
+    if (binding.has(characterId)) throw new OperationRejected("operation-in-progress");
+    service.checkSelection(characterId, packageId);
+    const release = service.retain(packageId);
+    binding.add(characterId);
+    try {
+      const previous = service.runtimeForCharacter(characterId);
+      const candidate = service.runtime(packageId, characterId, change);
+      await applySelection(characterId, previous, candidate,
+        () => db.setSharedAction(characterId, packageId, actionId, enabled), actionId);
+      return { success: true };
+    } finally {
+      binding.delete(characterId);
+      release();
+    }
+  });
   diagnosticIpcMain.handle(PACKAGE_CHANNELS.list, () => service.list());
   diagnosticIpcMain.handle(PACKAGE_CHANNELS.detail, (_event, value: unknown) =>
     service.detail(parseRequest(packageIdRequestSchema, value).id),
@@ -89,14 +137,9 @@ export function registerCharacterPackageHandlers(
       if (current.usesPackage !== false) releases.push(service.retain(current.packageId));
       if (packageId !== null) releases.push(service.retain(target));
       const previousRuntime = service.runtimeForCharacter(characterId);
-      const candidate = packageId === null ? service.legacyRuntime(characterId) : service.runtime(target);
-      await avatar.switchPackage(characterId, candidate);
-      try {
-        db.bindCharacterPackage(characterId, packageId);
-      } catch (error) {
-        await avatar.switchPackage(characterId, previousRuntime);
-        throw error;
-      }
+      const candidate = packageId === null ? service.legacyRuntime(characterId) : service.runtime(target, characterId);
+      await applySelection(characterId, previousRuntime, candidate,
+        () => db.bindCharacterPackage(characterId, packageId));
       return db.fetchCharacter(characterId);
     } finally {
       releases.forEach((release) => release());

@@ -23,6 +23,9 @@ namespace Katarune.Avatar.Tests
             return path;
         }
         static string VrmPath => AvatarDefaultAssets.EditorModelPath(Application.dataPath);
+        static string StockMotion(string key) => Path.Combine(
+            Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(VrmPath))),
+            "body-types", "stock", "girl", key + ".bundle");
         static string VrmaPath => Path.Combine(Fixtures(), "nod.vrma");
         static AvatarPackageAction Action(string key, string path, string kind = "oneShot", string layer = "body") => new AvatarPackageAction {
             id = Guid.NewGuid().ToString(), key = key, name = key,
@@ -37,7 +40,6 @@ namespace Katarune.Avatar.Tests
                 "sit-chat-start", "sit-chat-end", "sit-think-start", "sit-think-end", "sit-read-start", "sit-read-end", "sit-write-start", "sit-write-end",
                 "jump", "jump-walk", "jump-run", "jump-sprint", "land-low", "land-high", "land-run", "land-sprint",
                 "walk-stop-right", "run-stop-right", "sprint-stop-right" });
-            var root = Path.GetDirectoryName(Path.GetDirectoryName(VrmPath));
             var loading = Vrm10.LoadPathAsync(VrmPath);
             while (!loading.IsCompleted) yield return null;
             var target = loading.GetAwaiter().GetResult(); target.UpdateType = Vrm10Instance.UpdateTypes.None;
@@ -48,7 +50,7 @@ namespace Katarune.Avatar.Tests
                 var bones = rig.Bones.Values.Select(b => b.ControlBone).ToArray();
                 foreach (var key in keys)
                 {
-                    var load = NativeMotionClipLease.LoadAsync(Path.Combine(root, "actions", key, "motion.bundle"), CancellationToken.None);
+                    var load = NativeMotionClipLease.LoadAsync(StockMotion(key), CancellationToken.None);
                     while (!load.IsCompleted) yield return null;
                     using var source = sampler.Create(load.GetAwaiter().GetResult());
                     source.Sample(0, rig);
@@ -76,7 +78,6 @@ namespace Katarune.Avatar.Tests
         [UnityTest]
         public IEnumerator TurnVariantsDifferAndStoppingVariantsSwapLeadingFeet()
         {
-            var root = Path.GetDirectoryName(Path.GetDirectoryName(VrmPath));
             var loading = Vrm10.LoadPathAsync(VrmPath);
             while (!loading.IsCompleted) yield return null;
             var target = loading.GetAwaiter().GetResult(); target.UpdateType = Vrm10Instance.UpdateTypes.None;
@@ -86,11 +87,11 @@ namespace Katarune.Avatar.Tests
                 var rig = target.Runtime.ControlRig;
                 foreach (var pair in new[] { ("turn-left", "turn-right"), ("walk-stop-left", "walk-stop-right"), ("run-stop-left", "run-stop-right"), ("sprint-stop-left", "sprint-stop-right") })
                 {
-                    var load = NativeMotionClipLease.LoadAsync(Path.Combine(root, "actions", pair.Item1, "motion.bundle"), CancellationToken.None);
+                    var load = NativeMotionClipLease.LoadAsync(StockMotion(pair.Item1), CancellationToken.None);
                     while (!load.IsCompleted) yield return null;
                     var leftLease = load.GetAwaiter().GetResult();
                     using var left = sampler.Create(leftLease);
-                    load = NativeMotionClipLease.LoadAsync(Path.Combine(root, "actions", pair.Item2, "motion.bundle"), CancellationToken.None);
+                    load = NativeMotionClipLease.LoadAsync(StockMotion(pair.Item2), CancellationToken.None);
                     while (!load.IsCompleted) yield return null;
                     var rightLease = load.GetAwaiter().GetResult();
                     using var right = sampler.Create(rightLease);
@@ -125,7 +126,6 @@ namespace Katarune.Avatar.Tests
         [UnityTest]
         public IEnumerator DefaultLocomotionLoopsMoveFeetWithoutRootDriftOrWrapDiscontinuity()
         {
-            var packageRoot = Path.GetDirectoryName(Path.GetDirectoryName(VrmPath));
             var loading = Vrm10.LoadPathAsync(VrmPath);
             while (!loading.IsCompleted) yield return null;
             var target = loading.GetAwaiter().GetResult();
@@ -135,7 +135,7 @@ namespace Katarune.Avatar.Tests
             {
                 foreach (var key in new[] { "walk", "run", "sprint" })
                 {
-                    var load = NativeMotionClipLease.LoadAsync(Path.Combine(packageRoot, "actions", key, "motion.bundle"), CancellationToken.None);
+                    var load = NativeMotionClipLease.LoadAsync(StockMotion(key), CancellationToken.None);
                     while (!load.IsCompleted) yield return null;
                     using var source = sampler.Create(load.GetAwaiter().GetResult());
                     var rig = target.Runtime.ControlRig;

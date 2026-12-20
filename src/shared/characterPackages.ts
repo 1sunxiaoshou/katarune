@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { AVATAR_CAMERA_VIEWS } from "./avatarCamera";
-import { actionKeySchema, characterCapabilitiesSchema, packageText as text } from "./characterCapabilities";
-export { actionKeySchema, characterCapabilitiesSchema } from "./characterCapabilities";
+import { AVATAR_CAMERA_VIEWS } from "./avatarCamera.ts";
+import { actionKeySchema, characterDeclarationFields, validateWhitelist, packageText as text } from "./characterCapabilities.ts";
+export { actionKeySchema };
 
 export const DEFAULT_PACKAGE_ID = "builtin:default";
 export const packageIdSchema = z.union([
@@ -152,31 +152,104 @@ const groundingSchema = z.strictObject({
   maxPelvisOffset: z.number().min(0.01).max(0.25),
   poses: z.array(z.strictObject({ action: actionKey, left: unitWeight, right: unitWeight })).max(256).optional(),
 });
-export const characterPackageManifestSchema = z.strictObject({
-  ...manifestFields,
-  formatVersion: z.literal(3),
-  body: z.strictObject({
+export const bodyTypeSchema = z.enum(["girl", "loli", "lady"]);
+export type BodyType = z.infer<typeof bodyTypeSchema>;
+export const bodyProfileSchema = z.strictObject({
     standingRootY: z.number().min(-2).max(2),
     height: z.number().min(0.4).max(2.5),
     radius: z.number().min(0.08).max(0.5),
     walk: gaitSchema.extend({ metersPerSecond: z.number().min(0.1).max(3) }).optional(),
     gaits: z.array(gaitSchema).max(16).optional(),
     grounding: groundingSchema.optional(),
+});
+export function validateBodyProfile(
+  body: z.infer<typeof bodyProfileSchema>,
+  actions: ReadonlyMap<string, PackageAction>,
+  base: string | undefined,
+  allowInherited: boolean,
+  context: z.RefinementCtx,
+) {
+  if (body.radius * 2 >= body.height)
+    context.addIssue({ code: "custom", path: ["body", "radius"], message: "碰撞体直径必须小于高度。" });
+  const { walk, gaits, grounding } = body;
+  if (grounding?.toeLift !== undefined && grounding.toeLift >= grounding.ankleHeight)
+    context.addIssue({ code: "custom", path: ["body", "grounding", "toeLift"], message: "鞋尖上翘量须小于脚踝高度。" });
+  const configured = new Set<string>();
+  const checkBody = (key: string, path: (string | number)[], moving: boolean) => {
+    const clip = actions.get(key)?.playback;
+    // Type-owned gait/stance references are checked again against the resolved actions in main.
+    if (!clip && allowInherited && !configured.has(key)) {
+      configured.add(key);
+      return;
+    }
+    if (configured.has(key) || key === base || !clip || clip.kind === "performance" ||
+        (clip.layer ?? "body") !== "body" || clip.blending === "additive" ||
+        (moving && (clip.kind !== "loop" || clip.enter || clip.exit)))
+      context.addIssue({ code: "custom", path: ["body", ...path, "action"], message: moving
+        ? "每种步态须引用独立的全身循环动作，不含进退段。"
+        : "站姿须引用独立的全身普通动作。" });
+    configured.add(key);
+  };
+  if (walk) checkBody(walk.action, ["walk"], true);
+  gaits?.forEach((gait, i) => checkBody(gait.action, ["gaits", i], true));
+  grounding?.poses?.forEach((pose, i) => checkBody(pose.action, ["grounding", "poses", i], false));
+}
+
+const phase = z.number().min(0).lt(1);
+const leftJump = z.array(z.strictObject({ first: phase, end: z.number().positive().max(1) }))
+  .max(64).refine(windows => windows.every(({ first, end }, i) =>
+    first < end && first >= (windows[i - 1]?.end ?? 0)), "起跳区间必须有序且不重叠。");
+const originalMotionSchema = z.strictObject({
+  air: z.strictObject({
+    jumpBufferSeconds: z.number().positive().max(1),
+    stopAnimatorMoveTime: z.strictObject({
+      jump: z.number().positive().max(1), walk: z.number().positive().max(1),
+      run: z.number().positive().max(1), sprint: z.number().positive().max(1),
+    }),
+    leftJump: z.strictObject({ walk: leftJump, run: leftJump }),
+    walkAfter: phase, runAfter: phase,
+    landingPhase: z.strictObject({ run: phase, sprint: phase }),
+  }),
+  events: z.array(z.strictObject({
+    clip: z.enum(["land-low", "land-high", "roll"]),
+    frames: z.int().min(1).max(2000),
+    transition: z.int().positive(),
+    release: z.int().nonnegative().optional(),
+  }).refine(event => event.transition <= event.frames && (event.clip === "land-high"
+    ? event.release !== undefined && event.release < event.transition : event.release === undefined)))
+    .length(3).refine(events => new Set(events.map(event => event.clip)).size === 3),
+});
+
+export const characterPackageManifestSchema = z.strictObject({
+  ...manifestFields,
+  formatVersion: z.literal(3),
+  native: z.strictObject({
+    packageId: z.uuid(),
+    platform: z.literal("StandaloneWindows64"),
+    modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    standingRootY: z.number().min(0).max(.12).optional(),
+    motion: originalMotionSchema.optional(),
   }).optional(),
+  bodyType: bodyTypeSchema.optional(),
+  body: bodyProfileSchema.optional(),
+  entrance: actionKey.optional(),
   actions: z.array(packageActionSchema).max(256),
-  capabilities: characterCapabilitiesSchema.optional(),
+  ...characterDeclarationFields,
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
   bindings: actionBindingsSchema.optional(),
 }).superRefine((manifest, context) => {
+  if (manifest.native && (!manifest.bodyType || !manifest.model.endsWith(".prefab.bundle")))
+    context.addIssue({ code: "custom", path: ["native"], message: "原生角色需要体型和 Prefab 模型。" });
   const actions = new Map<string, typeof manifest.actions[number]>();
   manifest.actions.forEach((action, index) => {
     if (actions.has(action.key)) context.addIssue({ code: "custom", path: ["actions", index, "key"], message: "包内动作标识必须唯一。" });
     actions.set(action.key, action);
   });
-  manifest.capabilities?.actions.forEach((key, index) => {
-    if (!actions.has(key) || key === manifest.idle?.base || manifest.idle?.variations?.includes(key))
-      context.addIssue({ code: "custom", path: ["capabilities", "actions", index], message: "只能授权已定义的非待机动作或演出。" });
-  });
+  const eligible = new Set(actions.keys());
+  if (manifest.idle?.base) eligible.delete(manifest.idle.base);
+  manifest.idle?.variations?.forEach(key => eligible.delete(key));
+  if (manifest.entrance) eligible.delete(manifest.entrance);
+  validateWhitelist(manifest, eligible, context);
   const check = (key: string, path: (string | number)[], kind?: "oneShot" | "loop") => {
     const action = actions.get(key);
     if (!action) context.addIssue({ code: "custom", path, message: "引用的动作不存在。" });
@@ -185,28 +258,14 @@ export const characterPackageManifestSchema = z.strictObject({
     if (kind && action && ((action.playback.layer ?? "body") !== "body" || (action.playback.blending ?? "override") !== "override" || (action.playback.kind === "loop" && (action.playback.enter || action.playback.exit))))
       context.addIssue({ code: "custom", path, message: "自动待机使用全身覆盖，基础循环不包含进入或退出段。" });
   };
-  if (manifest.body) {
-    if (manifest.body.radius * 2 >= manifest.body.height)
-      context.addIssue({ code: "custom", path: ["body", "radius"], message: "碰撞体直径必须小于高度。" });
-    const { walk, gaits, grounding } = manifest.body;
-    if (grounding?.toeLift !== undefined && grounding.toeLift >= grounding.ankleHeight)
-      context.addIssue({ code: "custom", path: ["body", "grounding", "toeLift"], message: "鞋尖上翘量须小于脚踝高度。" });
-    const configured = new Set<string>();
-    const checkBody = (key: string, path: (string | number)[], moving: boolean) => {
-      const clip = actions.get(key)?.playback;
-      if (configured.has(key) || key === manifest.idle?.base || !clip || clip.kind === "performance" ||
-          (clip.layer ?? "body") !== "body" || clip.blending === "additive" ||
-          (moving && (clip.kind !== "loop" || clip.enter || clip.exit)))
-        context.addIssue({ code: "custom", path: ["body", ...path, "action"], message: moving
-          ? "每种步态须引用独立的全身循环动作，不含进退段。"
-          : "站姿须引用独立的全身普通动作。" });
-      configured.add(key);
-    };
-    if (walk) checkBody(walk.action, ["walk"], true);
-    gaits?.forEach((gait, i) => checkBody(gait.action, ["gaits", i], true));
-    grounding?.poses?.forEach((pose, i) => checkBody(pose.action, ["grounding", "poses", i], false));
+  if (manifest.body) validateBodyProfile(manifest.body, actions, manifest.idle?.base,
+    !!manifest.bodyType, context);
+  if (manifest.idle?.base && (!manifest.bodyType || actions.has(manifest.idle.base))) check(manifest.idle.base, ["idle", "base"], "loop");
+  if (manifest.entrance) {
+    check(manifest.entrance, ["entrance"], "oneShot");
+    if (manifest.idle?.variations?.includes(manifest.entrance))
+      context.addIssue({ code: "custom", path: ["entrance"], message: "入场动作不能同时作为待机变化。" });
   }
-  if (manifest.idle?.base) check(manifest.idle.base, ["idle", "base"], "loop");
   const variations = manifest.idle?.variations ?? [];
   if (new Set(variations).size !== variations.length) context.addIssue({ code: "custom", path: ["idle", "variations"], message: "待机变化不能重复引用。" });
   variations.forEach((key, i) => check(key, ["idle", "variations", i], "oneShot"));
@@ -285,11 +344,16 @@ export const PACKAGE_CHANNELS = {
 // Main -> Unity only. Paths are never passed to renderer.
 export interface RuntimeCharacterPackage {
   formatVersion: 3;
-  capabilities?: CharacterPackageManifest["capabilities"];
-  useCapabilities?: boolean;
+  expressions: CharacterPackageManifest["expressions"];
+  aiWhitelist: CharacterPackageManifest["aiWhitelist"];
   id: string;
   version: string;
   model: string;
+  prefab?: boolean;
+  bodyType?: BodyType;
+  originalMotionJson?: string;
+  entrance?: string;
+  programActionIds?: string[];
   body?: CharacterPackageManifest["body"];
   idle: { base?: string; variations: string[] };
   actions: CharacterPackage["actions"];

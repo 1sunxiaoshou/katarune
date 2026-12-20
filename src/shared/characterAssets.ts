@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { actionKeySchema, actionPlaybackSchema, type PackageProgress } from "./characterPackages";
+import { actionKeySchema, actionPlaybackSchema, packageIdSchema, type PackageProgress } from "./characterPackages";
 import type {
   Character,
   ExportCharacterResult,
@@ -108,7 +108,59 @@ export type CharacterAssetCharacterRequest = z.infer<typeof characterAssetCharac
 export type CharacterImportRequest = z.infer<typeof characterImportRequestSchema>;
 export type CharacterExportRequest = z.infer<typeof characterExportRequestSchema>;
 
+export const actionImportFileKindSchema = z.enum(["motion", "audio", "subtitles", "camera", "pack"]);
+export type ActionImportFileKind = z.infer<typeof actionImportFileKindSchema>;
+
+export const pickActionImportFileRequestSchema = z.strictObject({
+  kind: actionImportFileKindSchema,
+});
+
+export const pickActionImportFileResultSchema = z.strictObject({
+  canceled: z.boolean(),
+  token: z.uuid().nullable(),
+  fileName: z.string().nullable(),
+});
+
+export const importSingleActionRequestSchema = z.strictObject({
+  requestId: z.uuid(),
+  characterId: z.uuid(),
+  name: trimmedText(80),
+  description: trimmedText(1000, true),
+  kind: z.enum(["oneShot", "loop", "performance"]),
+  layer: z.enum(["body", "upperBody", "head"]).optional(),
+  blendSeconds: z.number().min(0).max(2).optional(),
+  motionToken: z.uuid(),
+  enterToken: z.uuid().nullable().optional(),
+  exitToken: z.uuid().nullable().optional(),
+  audioToken: z.uuid().nullable().optional(),
+  subtitlesToken: z.uuid().nullable().optional(),
+  cameraToken: z.uuid().nullable().optional(),
+});
+
+export const importActionPackRequestSchema = z.strictObject({
+  requestId: z.uuid(),
+  packToken: z.uuid(),
+});
+export type ImportActionPackRequest = z.infer<typeof importActionPackRequestSchema>;
+
+export const actionScopeSchema = z.strictObject({ characterId: z.uuid(), packageId: packageIdSchema });
+export const toggleActionSchema = actionScopeSchema.extend({ actionId: z.uuid(), enabled: z.boolean() });
+export const actionLibrarySchema = z.array(avatarActionSchema.extend({
+  enabled: z.boolean(), available: z.boolean(), usedBy: z.array(z.string()),
+}));
+export type ActionLibrary = z.infer<typeof actionLibrarySchema>;
+export type ActionScope = z.infer<typeof actionScopeSchema>;
+export type ToggleAction = z.infer<typeof toggleActionSchema>;
+export type PickActionImportFileResult = z.infer<typeof pickActionImportFileResultSchema>;
+export type ImportSingleActionRequest = z.infer<typeof importSingleActionRequestSchema>;
+
 export const CHARACTER_ASSET_CHANNELS = {
+  listActions: "character-assets:list-actions",
+  toggleAction: "character-assets:toggle-action",
+  deleteAction: "character-assets:delete-action",
+  pickActionFile: "character-assets:pick-action-file",
+  importSingleAction: "character-assets:import-single-action",
+  importActionPack: "character-assets:import-action-pack",
   replacePortrait: "character-assets:replace-portrait",
   clearPortrait: "character-assets:clear-portrait",
   replaceThumbnail: "character-assets:replace-thumbnail",
@@ -120,6 +172,12 @@ export const CHARACTER_ASSET_CHANNELS = {
 } as const;
 
 export interface CharacterAssetsApi {
+  listAvatarActions(scope: ActionScope): Promise<ActionLibrary>;
+  toggleAvatarAction(request: ToggleAction): Promise<{ success: true }>;
+  deleteAvatarAction(id: string): Promise<{ success: true }>;
+  pickActionImportFile(kind: ActionImportFileKind): Promise<PickActionImportFileResult>;
+  importSingleAvatarAction(request: ImportSingleActionRequest): Promise<AvatarAction>;
+  importAvatarActionPack(request: ImportActionPackRequest): Promise<AvatarAction[]>;
   replaceCharacterPortrait(request: CharacterAssetCharacterRequest): Promise<ReplaceCharacterImageResult>;
   clearCharacterPortrait(request: CharacterAssetCharacterRequest): Promise<Character>;
   replaceCharacterThumbnail(request: CharacterAssetCharacterRequest): Promise<ReplaceCharacterImageResult>;

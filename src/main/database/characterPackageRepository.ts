@@ -108,8 +108,10 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
     },
     registerCharacterPackage: (
       registration: PackageRegistration,
-    ): StoredCharacterPackage => {
-      db.transaction((tx) => {
+    ): string[] => {
+      return db.transaction((tx) => {
+        const previous = tx.select({ assetId: packageResources.assetId }).from(packageResources)
+          .where(eq(packageResources.packageId, registration.id)).all();
         const now = new Date();
         for (const asset of registration.newAssets)
           tx.insert(assets)
@@ -148,8 +150,8 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
           tx.insert(packageActions)
             .values({ ...action, file: primaryPlaybackFile(action.playback), packageId: row.id })
             .run();
+        return deleteUnreferencedAssets(tx, previous.map(row => row.assetId));
       });
-      return fetchCharacterPackage(registration.id);
     },
     bindCharacterPackage: (characterId: string, packageId: string | null): void => {
       const current = db.select().from(characters).where(eq(characters.id, characterId)).get();

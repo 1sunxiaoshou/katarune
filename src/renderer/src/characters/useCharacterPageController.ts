@@ -66,6 +66,14 @@ export function useCharacterPageController({
     if (mountedRef.current) setPackages(installed);
   }, []);
 
+  const refreshImportedPackage = useCallback(async (packageId?: string) => {
+    const [result] = await Promise.all([window.katarune.listCharacters(), refreshPackages()]);
+    if (!mountedRef.current) return;
+    setCharacters(result.characters);
+    if (packageId && activeCharacter.usesPackage && activeCharacter.packageId === packageId)
+      await setActiveCharacter(activeCharacter.id);
+  }, [activeCharacter, refreshPackages, setActiveCharacter]);
+
   const cancelPendingImport = useCallback(async () => {
     const task = pendingImport.current;
     if (!task) return;
@@ -381,9 +389,8 @@ export function useCharacterPageController({
         return;
       }
       const created = result.character;
-      setCharacters((current) => [...current, created]);
       setSelectedId(created.id);
-      await refreshPackages();
+      await refreshImportedPackage(created.packageId);
       notify({
         channel: "toast",
         level: "success",
@@ -395,7 +402,7 @@ export function useCharacterPageController({
     } finally {
       finishImport(outcome);
     }
-  }, [busyAssetMutation, finishImport, importTask, refreshPackages]);
+  }, [busyAssetMutation, finishImport, importTask, refreshImportedPackage]);
 
   const installPackage = useCallback(async () => {
     if (importTask !== null || busyAssetMutation) return;
@@ -411,11 +418,13 @@ export function useCharacterPageController({
         outcome = { kind: "cancelled" };
         return;
       }
-      await refreshPackages();
+      await refreshImportedPackage(result.package.id);
       notify({
         channel: "toast",
         level: "success",
-        message: "人物包「" + result.package.manifest.name + "」已安装，选择即可使用。",
+        message: result.package.referenceCount > 0
+          ? `人物包「${result.package.manifest.name}」已安装，绑定的伙伴将共用此包。`
+          : `人物包「${result.package.manifest.name}」已安装，选择即可使用。`,
         dedupeKey: "package-install:" + result.package.id,
       });
     } catch (error) {
@@ -423,7 +432,7 @@ export function useCharacterPageController({
     } finally {
       finishImport(outcome);
     }
-  }, [busyAssetMutation, finishImport, importTask, refreshPackages]);
+  }, [busyAssetMutation, finishImport, importTask, refreshImportedPackage]);
 
   const cancelImportCharacter = useCallback((): void => {
     const task = pendingImport.current;

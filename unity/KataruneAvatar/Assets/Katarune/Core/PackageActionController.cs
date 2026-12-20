@@ -61,6 +61,11 @@ namespace Katarune.Avatar
         public string Diagnostics => $"action={CurrentActionId ?? "idle"}; instance={CurrentInstanceId}; phase={Phase}; time={Time.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}; parent={ParentActionId}; active={ActiveCount}; next={_next?.Definition.Id}";
 
         public void Add(PackageActionDefinition definition) => _definitions.Add(definition.Id, definition);
+        public void Remove(string id)
+        {
+            while (CancelAction(id)) { }
+            _definitions.Remove(id);
+        }
         public PerformanceInstanceState? GetState(string instanceId) => instanceId != null && instanceId.StartsWith(_instancePrefix, StringComparison.Ordinal)
             ? _scheduler.Find(instanceId.Substring(_instancePrefix.Length))?.State : null;
         public bool Request(string id)
@@ -233,6 +238,12 @@ namespace Katarune.Avatar
         public int QueuedCount => _scheduler.QueuedInstances.Count;
         public string Diagnostics => $"body[{_lanes[0].Diagnostics}]; upperBody[{_lanes[1].Diagnostics}]; head[{_lanes[2].Diagnostics}]";
         public void Add(PackageActionDefinition definition) { _layers.Add(definition.Id, definition.Layer); Lane(definition.Layer).Add(definition); }
+        public void Remove(string id)
+        {
+            if (!_layers.TryGetValue(id, out var layer)) return;
+            Lane(layer).Remove(id);
+            _layers.Remove(id);
+        }
         public bool Request(string id) => _layers.TryGetValue(id, out var layer) && Lane(layer).Request(id);
         public bool Finish(string id, bool completeCycle = false) => _layers.TryGetValue(id, out var layer) && Lane(layer).Finish(id, completeCycle);
         public bool CancelAction(string id) => _layers.TryGetValue(id, out var layer) && Lane(layer).CancelAction(id);

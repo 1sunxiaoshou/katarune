@@ -3,11 +3,12 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { app, BrowserWindow, screen } from "electron";
+import { app, BrowserWindow, dialog, screen } from "electron";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const directory = process.env.KATARUNE_STARTUP_TEST_DIR;
+const actionsOnly = process.env.KATARUNE_STARTUP_TEST_SCENARIO === "actions";
 const backgroundsOnly = process.env.KATARUNE_STARTUP_TEST_SCENARIO === "backgrounds";
 assert.ok(directory, "An isolated startup test directory is required");
 app.setAppPath(process.cwd());
@@ -15,6 +16,28 @@ app.setPath("userData", join(directory, "user-data"));
 app.setPath("sessionData", join(directory, "session-data"));
 const gazePreferencesDirectory = join(directory, app.isPackaged ? "user-data" : "user-data-development");
 const gazePreferencesPath = join(gazePreferencesDirectory, "avatar-desktop-layout.json");
+
+// Fresh installs contain only the default character. Exercise the same import
+// and per-character activation route as the app, stubbing just the file picker.
+async function enableTestActions(window, character) {
+  const pick = dialog.showOpenDialog;
+  const scope = { characterId: character.id, packageId: character.packageId };
+  try {
+    for (const pack of ["interaction", "dance"]) {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [join(directory, pack + ".zip")] });
+      await window.webContents.executeJavaScript(`(async () => {
+        const api = window.katarune;
+        const { token } = await api.pickActionImportFile("pack");
+        const imported = await api.importAvatarActionPack({ requestId: crypto.randomUUID(), packToken: token });
+        for (const action of imported) {
+          await api.toggleAvatarAction({ ...${JSON.stringify(scope)}, actionId: action.id, enabled: true });
+        }
+      })()`);
+    }
+  } finally {
+    dialog.showOpenDialog = pick;
+  }
+}
 
 async function verifyBackgroundSelection(window, until, binding) {
   const surface = name => BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes(`surface=${name}`));
@@ -170,6 +193,12 @@ app.once("browser-window-created", async (_event, window) => {
     assert.equal(capsule.isFocused(), false);
     const capsuleBounds = capsule.getBounds();
     const clickMore = async (target) => {
+      if (actionsOnly) {
+        capsule.focus();
+        await until(() => capsule.isFocused(), "Capsule did not focus");
+        await panel.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'panel', value: 'more' })`);
+        return;
+      }
       capsule.moveTop();
       const button = target ?? await capsule.webContents.executeJavaScript(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
         const r = document.querySelector('button[aria-label="更多"]').getBoundingClientRect();
@@ -183,89 +212,91 @@ app.once("browser-window-created", async (_event, window) => {
       assert.ok(native.clicked, `The pointer did not hit the requested desktop window; no click was sent: ${JSON.stringify(native)}`);
     };
     const panelPainted = () => panel.webContents.executeJavaScript(`(() => { const element = document.querySelector('.desktop-panel'); return element?.dataset.phase === 'open' && Number(getComputedStyle(element).opacity) > .99; })()`);
-    // A hidden native window may stop delivering animation frames. Opening must
-    // depend on committed DOM, rather than waiting for an invisible paint.
-    await panel.webContents.executeJavaScript(`window.startupOriginalRaf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; void 0;`);
-    await clickMore();
-    await until(() => panel.isVisible(), "First click must open the panel without dragging the capsule");
-    await until(panelPainted, "Panel content must actually become visible after the first click");
-    await panel.webContents.executeJavaScript(`window.requestAnimationFrame = window.startupOriginalRaf; delete window.startupOriginalRaf;`);
-    assert.deepEqual(capsule.getBounds(), capsuleBounds);
-    assert.equal((await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).panelPhase, "open");
-    await panel.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: "close-panel" })`);
-    assert.equal(panel.isVisible(), false);
-    // The native canvas must stay put while its visible capsule animates.
-    const capsuleGeometryEvents = [];
-    const recordCapsuleGeometry = () => capsuleGeometryEvents.push(capsule.getBounds());
-    capsule.on("move", recordCapsuleGeometry);
-    capsule.on("resize", recordCapsuleGeometry);
-    const visibleCapsuleWidth = () => capsule.webContents.executeJavaScript(`document.querySelector('.capsule').getBoundingClientRect().width`);
-    const initialCapsuleWidth = await visibleCapsuleWidth();
-    const normalCapsuleWidth = async () => Math.abs(await visibleCapsuleWidth() - initialCapsuleWidth) < 1;
-    // Real input focus, IME guard, rejected send and draft recovery.
-    window.hide();
-    const textButton = await capsule.webContents.executeJavaScript(`(() => { const r = document.querySelector('button[aria-label="文本输入"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
-    await clickMore(textButton);
-    await until(async () => await visibleCapsuleWidth() > initialCapsuleWidth
-      && await capsule.webContents.executeJavaScript(`document.activeElement?.getAttribute('aria-label') === '桌宠消息'`), "Capsule must expand horizontally and focus its input");
-    await new Promise(resolve => setTimeout(resolve, 300));
-    await writeFile(join(directory, "desktop-input-empty.png"), (await capsule.capturePage()).toPNG());
-    assert.equal(window.isVisible(), false, "Text input must not show the chat window");
-    assert.deepEqual(capsule.getBounds(), capsuleBounds, "Opening input must preserve the native compositor surface");
-    const expandedBounds = capsule.getBounds();
-    const workArea = screen.getDisplayMatching(expandedBounds).workArea;
-    assert.ok(expandedBounds.x >= workArea.x && expandedBounds.x + expandedBounds.width <= workArea.x + workArea.width);
-    await capsule.webContents.executeJavaScript(`(() => {
-      const input = document.querySelector('input[aria-label="桌宠消息"]');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '胶囊输入测试');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    })()`);
-    await capsule.webContents.executeJavaScript(`document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))`);
-    assert.equal(await capsule.webContents.executeJavaScript(`document.querySelector('[role="alert"]') === null`), true);
-    await capsule.webContents.executeJavaScript(`document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
-    await until(() => capsule.webContents.executeJavaScript(`!!document.querySelector('[role="alert"]')`), "Missing model must report a send error inside the capsule");
-    assert.equal(await capsule.webContents.executeJavaScript(`document.querySelector('input').value`), "胶囊输入测试");
-    await writeFile(join(directory, "desktop-input.png"), (await capsule.capturePage()).toPNG());
-    capsule.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-    capsule.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
-    await until(async () => !(await capsule.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).inputOpen
-      && await normalCapsuleWidth(), "Escape must restore the visible capsule width");
-    assert.deepEqual(capsule.getBounds(), capsuleBounds, "Expansion must not overwrite the saved capsule anchor");
-    await capsule.webContents.executeJavaScript(`document.querySelector('button[aria-label="文本输入"]').click()`);
-    await until(() => capsule.webContents.executeJavaScript(`document.activeElement?.getAttribute('aria-label') === '桌宠消息'`), "Input must focus when reopened");
-    assert.equal(await capsule.webContents.executeJavaScript(`document.querySelector('input').value`), "胶囊输入测试");
-    await capsule.webContents.executeJavaScript(`document.querySelector('button[aria-label="关闭输入"]').click()`);
-    await until(normalCapsuleWidth, "Closing input must restore the visible capsule width");
-    // Reversing a transition must not move/resize the HWND or jump its anchor.
-    await capsule.webContents.executeJavaScript(`(() => {
-      window.capsuleSwitchFrames = [];
-      window.capsuleSwitchSampling = true;
-      const sample = () => {
-        const element = document.querySelector('.capsule'), r = element.getBoundingClientRect();
-        window.capsuleSwitchFrames.push({ width: r.width, anchor: element.dataset.inputAnchor === 'right' ? r.right : r.left });
-        if (window.capsuleSwitchSampling) requestAnimationFrame(sample);
-      };
-      sample();
-    })()`);
-    for (let index = 0; index < 6; index++) {
-      await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'input' })`);
-      await new Promise(resolve => setTimeout(resolve, 60));
+    if (!actionsOnly) {
+      // A hidden native window may stop delivering animation frames. Opening must
+      // depend on committed DOM, rather than waiting for an invisible paint.
+      await panel.webContents.executeJavaScript(`window.startupOriginalRaf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0; void 0;`);
+      await clickMore();
+      await until(() => panel.isVisible(), "First click must open the panel without dragging the capsule");
+      await until(panelPainted, "Panel content must actually become visible after the first click");
+      await panel.webContents.executeJavaScript(`window.requestAnimationFrame = window.startupOriginalRaf; delete window.startupOriginalRaf;`);
+      assert.deepEqual(capsule.getBounds(), capsuleBounds);
+      assert.equal((await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).panelPhase, "open");
+      await panel.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: "close-panel" })`);
+      assert.equal(panel.isVisible(), false);
+      // The native canvas must stay put while its visible capsule animates.
+      const capsuleGeometryEvents = [];
+      const recordCapsuleGeometry = () => capsuleGeometryEvents.push(capsule.getBounds());
+      capsule.on("move", recordCapsuleGeometry);
+      capsule.on("resize", recordCapsuleGeometry);
+      const visibleCapsuleWidth = () => capsule.webContents.executeJavaScript(`document.querySelector('.capsule').getBoundingClientRect().width`);
+      const initialCapsuleWidth = await visibleCapsuleWidth();
+      const normalCapsuleWidth = async () => Math.abs(await visibleCapsuleWidth() - initialCapsuleWidth) < 1;
+      // Real input focus, IME guard, rejected send and draft recovery.
+      window.hide();
+      const textButton = await capsule.webContents.executeJavaScript(`(() => { const r = document.querySelector('button[aria-label="文本输入"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+      await clickMore(textButton);
+      await until(async () => await visibleCapsuleWidth() > initialCapsuleWidth
+        && await capsule.webContents.executeJavaScript(`document.activeElement?.getAttribute('aria-label') === '桌宠消息'`), "Capsule must expand horizontally and focus its input");
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await writeFile(join(directory, "desktop-input-empty.png"), (await capsule.capturePage()).toPNG());
+      assert.equal(window.isVisible(), false, "Text input must not show the chat window");
+      assert.deepEqual(capsule.getBounds(), capsuleBounds, "Opening input must preserve the native compositor surface");
+      const expandedBounds = capsule.getBounds();
+      const workArea = screen.getDisplayMatching(expandedBounds).workArea;
+      assert.ok(expandedBounds.x >= workArea.x && expandedBounds.x + expandedBounds.width <= workArea.x + workArea.width);
+      await capsule.webContents.executeJavaScript(`(() => {
+        const input = document.querySelector('input[aria-label="桌宠消息"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '胶囊输入测试');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await capsule.webContents.executeJavaScript(`document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))`);
+      assert.equal(await capsule.webContents.executeJavaScript(`document.querySelector('[role="alert"]') === null`), true);
+      await capsule.webContents.executeJavaScript(`document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+      await until(() => capsule.webContents.executeJavaScript(`!!document.querySelector('[role="alert"]')`), "Missing model must report a send error inside the capsule");
+      assert.equal(await capsule.webContents.executeJavaScript(`document.querySelector('input').value`), "胶囊输入测试");
+      await writeFile(join(directory, "desktop-input.png"), (await capsule.capturePage()).toPNG());
+      capsule.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      capsule.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      await until(async () => !(await capsule.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).inputOpen
+        && await normalCapsuleWidth(), "Escape must restore the visible capsule width");
+      assert.deepEqual(capsule.getBounds(), capsuleBounds, "Expansion must not overwrite the saved capsule anchor");
+      await capsule.webContents.executeJavaScript(`document.querySelector('button[aria-label="文本输入"]').click()`);
+      await until(() => capsule.webContents.executeJavaScript(`document.activeElement?.getAttribute('aria-label') === '桌宠消息'`), "Input must focus when reopened");
+      assert.equal(await capsule.webContents.executeJavaScript(`document.querySelector('input').value`), "胶囊输入测试");
+      await capsule.webContents.executeJavaScript(`document.querySelector('button[aria-label="关闭输入"]').click()`);
+      await until(normalCapsuleWidth, "Closing input must restore the visible capsule width");
+      // Reversing a transition must not move/resize the HWND or jump its anchor.
+      await capsule.webContents.executeJavaScript(`(() => {
+        window.capsuleSwitchFrames = [];
+        window.capsuleSwitchSampling = true;
+        const sample = () => {
+          const element = document.querySelector('.capsule'), r = element.getBoundingClientRect();
+          window.capsuleSwitchFrames.push({ width: r.width, anchor: element.dataset.inputAnchor === 'right' ? r.right : r.left });
+          if (window.capsuleSwitchSampling) requestAnimationFrame(sample);
+        };
+        sample();
+      })()`);
+      for (let index = 0; index < 6; index++) {
+        await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'input' })`);
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
+      await until(normalCapsuleWidth, "Rapid toggles must settle at normal width");
+      await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'compact' })`);
+      await until(async () => await visibleCapsuleWidth() < initialCapsuleWidth - 1, "Compact mode must make the capsule narrower");
+      await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'compact' })`);
+      await until(normalCapsuleWidth, "Expanded controls must restore their visible width");
+      const switchFrames = await capsule.webContents.executeJavaScript(`window.capsuleSwitchSampling = false; window.capsuleSwitchFrames`);
+      assert.ok(switchFrames.length > 1);
+      assert.ok(switchFrames.every(frame => Math.abs(frame.anchor - switchFrames[0].anchor) < 1), "The visible capsule anchor must remain stable throughout transitions");
+      assert.deepEqual(capsuleGeometryEvents, [], "Input and compact transitions must never resize or move the transparent HWND");
+      capsule.removeListener("move", recordCapsuleGeometry);
+      capsule.removeListener("resize", recordCapsuleGeometry);
+      await writeFile(join(directory, "capsule-switch-frames.json"), JSON.stringify(switchFrames));
+      window.show();
+      window.focus();
+      await until(() => window.isFocused(), "The main window must finish focusing before clicking the capsule");
     }
-    await until(normalCapsuleWidth, "Rapid toggles must settle at normal width");
-    await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'compact' })`);
-    await until(async () => await visibleCapsuleWidth() < initialCapsuleWidth - 1, "Compact mode must make the capsule narrower");
-    await capsule.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: 'compact' })`);
-    await until(normalCapsuleWidth, "Expanded controls must restore their visible width");
-    const switchFrames = await capsule.webContents.executeJavaScript(`window.capsuleSwitchSampling = false; window.capsuleSwitchFrames`);
-    assert.ok(switchFrames.length > 1);
-    assert.ok(switchFrames.every(frame => Math.abs(frame.anchor - switchFrames[0].anchor) < 1), "The visible capsule anchor must remain stable throughout transitions");
-    assert.deepEqual(capsuleGeometryEvents, [], "Input and compact transitions must never resize or move the transparent HWND");
-    capsule.removeListener("move", recordCapsuleGeometry);
-    capsule.removeListener("resize", recordCapsuleGeometry);
-    await writeFile(join(directory, "capsule-switch-frames.json"), JSON.stringify(switchFrames));
-    window.show();
-    window.focus();
-    await until(() => window.isFocused(), "The main window must finish focusing before clicking the capsule");
     await clickMore();
     await until(() => panel.isVisible(), "Panel must reopen on the next click");
     await until(panelPainted, "Reopened panel content must paint");
@@ -285,6 +316,9 @@ app.once("browser-window-created", async (_event, window) => {
     assert.equal(gazePreferences.version, 3);
     assert.equal(gazePreferences.role.display, String(screen.getPrimaryDisplay().id));
     for (const [key, value] of Object.entries({ x: .78, y: .5, height: .65 })) assert.ok(Math.abs(gazePreferences.role[key] - value) < .001, `The gaze mode upgrade changed desktop placement ${key}`);
+    await enableTestActions(window, state.activeCharacter);
+    await until(async () => (await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`))
+      .capabilities.actions.filter(a => a.kind === "performance").length === 2, "Shared performances must reach the real Player");
     const actions = (await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).capabilities.actions;
     await writeFile(join(directory, "desktop-panel.png"), (await panel.capturePage()).toPNG());
     const normalPanelBounds = panel.getBounds();
@@ -315,7 +349,9 @@ app.once("browser-window-created", async (_event, window) => {
       for (const [label, kind] of [["单次", "oneShot"], ["循环", "loop"], ["演出", "performance"]]) {
         await filterActions(label);
         const items = await panel.webContents.executeJavaScript(`[...document.querySelectorAll('.desktop-action-content [cmdk-item]')].map(e => e.textContent)`);
-        assert.deepEqual(items, actions.filter(a => (a.kind ?? "oneShot") === kind).sort((a,b)=>Number(!!a.idle)-Number(!!b.idle)).map(a => a.label));
+        const labelsForKind = actions.filter(a => (a.kind ?? "oneShot") === kind)
+          .sort((a, b) => Number(!!a.idle) - Number(!!b.idle)).map(a => a.label);
+        assert.deepEqual(items, kind === "loop" ? ["自动待机", ...labelsForKind] : labelsForKind);
       }
       await filterActions("循环");
       await new Promise(resolve => setTimeout(resolve, 150));
@@ -342,7 +378,9 @@ app.once("browser-window-created", async (_event, window) => {
       await clickMore(); await until(panelPainted, "Panel must reopen without stale dropdowns");
     }
     panel.setBounds(normalPanelBounds);
-    const angel = actions.find(a => a.key === "redreaming-angel"), sadWater=actions.find(a => a.key === "sad-water"), thinking=actions.find(a=>a.key === "think");
+    const angel = actions.find(a => a.label === "复梦天使");
+    const sadWater = actions.find(a => a.label === "我的悲伤是水做的");
+    const thinking = actions.find(a => a.label === "思考");
     const actualAction = async id => (await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).presentation?.action === id;
     const verifyPlaying = async name => {
       await until(() => panel.webContents.executeJavaScript(`(() => {
@@ -360,17 +398,32 @@ app.once("browser-window-created", async (_event, window) => {
     await openActions(); await verifyPlaying("我的悲伤是水做的");
     await filterActions("循环"); await selectAction("思考");
     await until(() => actualAction(thinking.id), "A regular action must interrupt the dance and take over");
+    await openActions(); await verifyPlaying("思考"); await selectAction("自动待机");
+    await until(async () => !(await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).presentation?.playingActions?.length,
+      "Automatic idle must release manual actions");
+    await openActions(); await verifyPlaying("自动待机"); await selectAction("思考");
+    await until(() => actualAction(thinking.id), "Loop must remain available after automatic idle");
     await openActions(); await verifyPlaying("思考"); await selectAction("思考");
     await until(async () => !(await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).presentation?.action, "Clicking the selected loop must stop it and restore idle");
     await openActions(); await filterActions("演出");
     assert.equal(await panel.webContents.executeJavaScript(`document.querySelectorAll('.desktop-action-content [data-playing="true"]').length`), 0);
     await until(() => panel.webContents.executeJavaScript(`document.querySelector('[aria-label="动作"]').textContent === "自动待机"`), "After stopping, the trigger must show automatic idle");
     await selectAction("复梦天使"); await until(() => actualAction(angel.id), "Dance must remain playable after interruption");
+    await openActions(); await filterActions("循环"); await selectAction("自动待机");
+    await until(async () => !(await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).presentation?.action,
+      "Automatic idle must stop a dance");
+    await openActions(); await verifyPlaying("自动待机"); await filterActions("演出"); await selectAction("复梦天使");
+    await until(() => actualAction(angel.id), "Dance must replay after automatic idle");
     await openActions(); await selectAction("复梦天使");
     await until(async () => !(await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).presentation?.action, "Clicking the selected dance must stop it directly");
     assert.equal((await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`)).error, null);
     const openedPanel = await panel.webContents.executeJavaScript(`window.avatarDesktop.getState()`);
     assert.equal(openedPanel.presentation.gaze, "camera", "Dance switching and stopping must preserve the selected gaze mode");
+    if (actionsOnly) {
+      passed = true;
+      console.log("[actions] Loop and dance switching, manual idle and keyboard navigation passed");
+      return;
+    }
     window.focus();
     await until(() => !panel.isVisible(), "Clicking away must still dismiss the panel");
     await panel.webContents.executeJavaScript(`window.avatarDesktop.command({ operation: "panel-ready", value: ${JSON.stringify(String(openedPanel.panelRevision))} })`);

@@ -1,0 +1,17 @@
+{
+  "fps": 60,
+  "enableMovementBlend": true,
+  "movementBlendFrames": 8,
+  "enableAuxiliarySmoothing": true,
+  "auxiliarySmoothingMs": 120,
+  "blends": [
+    { "from": "idle", "to": "sit-down", "frames": 0 },
+    { "from": "sit-down", "to": "sit-idle", "frames": 15 },
+    { "from": "sit-idle", "to": "sit-up", "frames": 15 },
+    { "from": "sit-up", "to": "idle", "frames": 15 },
+    { "from": "idle", "to": "show-01", "frames": 12 },
+    { "from": "show-01", "to": "idle", "frames": 15, "exitNormalized": 0.99 },
+    { "from": "idle", "to": "show-02", "frames": 12 },
+    { "from": "show-02", "to": "idle", "frames": 15, "exitNormalized": 0.99 }
+  ]
+}

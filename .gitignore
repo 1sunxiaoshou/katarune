@@ -62,9 +62,13 @@ unity/**/*.bvh
 unity/**/*.fbx
 unity/KataruneAvatar/Assets/KataruneLocal/
 unity/KataruneAvatar/Assets/KataruneLocal.meta
+unity/KataruneAvatar/Assets/MagicaCloth2/
+unity/KataruneAvatar/Assets/MagicaCloth2.meta
 
 # Local, separately distributed Unity animation bundles
 unity/KataruneAvatar/MotionPacks/
+/resources/characters/body-types/current/
+/output/character-packs/
 resources/asr/silero-vad/
 # Downloaded, checksum-verified livestream runtime tools.
 /resources/live-media/

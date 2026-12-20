@@ -198,16 +198,17 @@ namespace Katarune.Avatar
         public AvatarActionCapabilities Actions { get; }
         public AvatarCapabilityDeclaration Declaration { get; }
 
-        public bool AllowsAction(AvatarActionInfo action) => !action.IsIdle &&
-            (Declaration == null || Array.IndexOf(Declaration.actions, action.Key) >= 0);
+        public bool AllowsAction(AvatarActionInfo action) => !action.IsIdle && Declaration != null &&
+            Array.IndexOf(Declaration.aiWhitelist.actions, action.Key) >= 0;
 
         public bool SupportsExpression(string key, bool ai)
         {
             if (Declaration == null)
-                return Enum.TryParse<AvatarAffectPreset>(key, true, out var preset) &&
+                return !ai && Enum.TryParse<AvatarAffectPreset>(key, true, out var preset) &&
                     Enum.IsDefined(typeof(AvatarAffectPreset), preset) && SupportsAffect(preset);
-            if (key == "neutral") return !ai || Array.Exists(Declaration.expressions, e => e.allowAi);
-            return Array.Exists(Declaration.expressions, e => e.key == key && (!ai || e.allowAi));
+            var allowed = Declaration.aiWhitelist.expressions;
+            if (key == "neutral") return !ai || allowed.Length > 0;
+            return (!ai || Array.IndexOf(allowed, key) >= 0) && Array.Exists(Declaration.expressions, e => e.key == key);
         }
 
         public AvatarBehaviorSettings SelectExpression(AvatarBehaviorSettings current, string key, bool ai)

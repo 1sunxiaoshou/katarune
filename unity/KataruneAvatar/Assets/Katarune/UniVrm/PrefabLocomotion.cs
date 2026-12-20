@@ -17,14 +17,21 @@ namespace Katarune.Avatar
         // The 300 ms gameplay cutoff is a tuning choice, not the clip duration.
         internal sealed class Preset
         {
-            // Keep stride, burst travel and walking independent of the faster run cadence.
-            internal const float Pace = 5.4f / 4.47f;
+            // Scales the project's reference travel speeds only. Clips play on their own clock.
+            internal const float TravelScale = 5.4f / 4.47f;
             internal float Walk { get; private set; }
             internal float Run { get; private set; }
             internal float Sprint { get; private set; }
             internal readonly float SprintPhase;
+            internal Preset WithSpeeds(AvatarBodyProfile profile)
+            {
+                var copy = (Preset)MemberwiseClone();
+                copy.Walk = profile.Gait(profile.WalkActionId)?.metersPerSecond ?? Walk;
+                copy.Run = profile.Gait(profile.RunActionId)?.metersPerSecond ?? Run;
+                copy.Sprint = profile.Gait(profile.SprintActionId)?.metersPerSecond ?? Sprint;
+                return copy;
+            }
 #if UNITY_EDITOR
-            internal Preset PracticeCopy() => (Preset)MemberwiseClone();
             internal void SetPracticeSpeeds(float walk, float run, float sprint)
             {
                 Walk = walk;
@@ -41,8 +48,8 @@ namespace Katarune.Avatar
                 int runFrame)
             {
                 Walk = walk;
-                Run = run * Pace;
-                Sprint = sprint * Pace;
+                Run = run * TravelScale;
+                Sprint = sprint * TravelScale;
                 // Nearest left/right foot pose in SprintCycle at the 300 ms handoff.
                 SprintPhase = phase;
                 _burst = burst;
@@ -58,6 +65,7 @@ namespace Katarune.Avatar
             }
 
             internal float Distance(float seconds) => Sample(_burst, seconds / BurstSeconds);
+
         }
 
         // Exit phase aligns the last SprintToRun foot pose with RunCycle.

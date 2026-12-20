@@ -52,8 +52,8 @@ namespace Katarune.Avatar.Editor
                 foreach (var axis in "xyz") known.Add(prefix + "T." + axis);
                 foreach (var axis in "xyzw") known.Add(prefix + "Q." + axis);
             }
-            // Native stopping clips also contain humanoid upper-leg translation DoF.
-            foreach (var side in new[] { "LeftHand", "RightHand", "LeftUpperLeg", "RightUpperLeg" })
+            // Some stopping and idle clips also carry upper-leg or upper-chest translation DoF.
+            foreach (var side in new[] { "LeftHand", "RightHand", "LeftUpperLeg", "RightUpperLeg", "UpperChest" })
                 foreach (var axis in "xyz") known.Add(side + "TDOF." + axis);
             var targets = new HashSet<string>(StringComparer.Ordinal);
             if (AnimationUtility.GetObjectReferenceCurveBindings(clip).Length != 0)

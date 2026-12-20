@@ -9,10 +9,12 @@ import {
 } from "react";
 import {
   BoxIcon,
+  ClapperboardIcon,
   SparklesIcon,
   UserRoundIcon,
 } from "lucide-react";
 import type { CharacterPackage } from "../../../shared/characterPackages";
+import { CharacterActionsPanel } from "./CharacterActionsPanel";
 import { CharacterAppearancePanel } from "./CharacterAppearancePanel";
 import { ProviderLogo } from "@/components/provider-logo";
 import { Textarea } from "@/components/ui/textarea";
@@ -63,7 +65,7 @@ type SaveState =
   | { readonly status: "saved"; readonly message: string }
   | { readonly status: "error"; readonly message: string };
 
-export type CharacterSectionTab = "basic" | "persona" | "appearance";
+export type CharacterSectionTab = "basic" | "persona" | "appearance" | "actions";
 
 const CHARACTER_TABS: readonly {
   readonly id: CharacterSectionTab;
@@ -73,6 +75,7 @@ const CHARACTER_TABS: readonly {
   { id: "basic", label: "基础", Icon: UserRoundIcon },
   { id: "persona", label: "人格", Icon: SparklesIcon },
   { id: "appearance", label: "形象", Icon: BoxIcon },
+  { id: "actions", label: "动作", Icon: ClapperboardIcon },
 ];
 
 interface CharacterEditorProps {
@@ -393,7 +396,8 @@ export function CharacterEditor({
     if (
       next === "basic" ||
       next === "persona" ||
-      next === "appearance"
+      next === "appearance" ||
+      next === "actions"
     ) {
       onTabChange(next);
     }
@@ -625,6 +629,17 @@ export function CharacterEditor({
           </p>
         </TabsContent>
 
+        <TabsContent
+          className="character-panel-content character-panel-content-fill"
+          data-testid="character-panel-actions"
+          value="actions"
+        >
+          {activeTab === "actions" && <CharacterActionsPanel
+            key={character.id + ":" + character.packageId}
+            characterId={character.id}
+            pack={character.usesPackage ? packages.find(p => p.id === character.packageId) : undefined}
+          />}
+        </TabsContent>
         <TabsContent
           className="character-panel-content character-panel-content-fill"
           data-testid="character-panel-appearance"

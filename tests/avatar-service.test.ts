@@ -47,16 +47,24 @@ it("owns the avatar during a livestream and restores the prior conversation and 
   expect(service.status.live).toBe(true); expect(service.status.voice?.desired).toBe(false);
   expect(service.captureBinding(binding)).toBeNull(); expect(service.captureBinding(liveBinding)).not.toBeNull();
   await expect(service.start(binding)).rejects.toThrow("直播");
-  await expect(service.switchPackage(binding.characterId, { formatVersion: 3, id: "builtin:default", version: "1.0.0", model: "model.vrm", idle: { variations: [] }, actions: [], bindings: [] })).rejects.toThrow("直播");
+  await expect(service.switchPackage(binding.characterId, { formatVersion: 3, id: "builtin:default", version: "1.0.0", model: "model.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] } })).rejects.toThrow("直播");
   const count = requests.length, stopping = service.releaseLive(true);
   await acknowledge("live-stop", count); await acknowledge("session-reset", count); await stopping;
   expect(service.status.live).toBe(false); expect(service.status.binding).toEqual(binding); expect(service.status.voice?.desired).toBe(true);
 });
 
 async function launch(capabilities: AvatarCapabilities = {
-  actions: [{ id: "wave", label: "挥手", durationSeconds: 2.4 }],
+  actions: [{ id: "wave", key: "wave", label: "挥手", durationSeconds: 2.4 }],
   expressions: ["neutral", "happy"],
-}, microphoneOnStartup?: () => boolean) {
+}, microphoneOnStartup?: () => boolean, whitelist?: { actions: string[]; expressions: string[] }, programActionIds?: string[]) {
+  const { actions, expressions } = capabilities;
+  const expressionOptions = capabilities.expressionOptions ?? expressions.filter(key => key !== "neutral")
+    .map(key => ({ key, name: key, description: key }));
+  capabilities = { ...capabilities, expressionOptions };
+  const aiWhitelist = whitelist ?? {
+    actions: actions.flatMap(a => a.key ? [a.key] : []),
+    expressions: expressionOptions.map(e => e.key),
+  };
   fixture.pipe = "";
   const service = new AvatarService(
     process.execPath,
@@ -64,6 +72,11 @@ async function launch(capabilities: AvatarCapabilities = {
     microphoneOnStartup,
   );
   instances.push(service);
+  service.configurePackages(() => ({
+    formatVersion: 3, id: "fixture", version: "1.0.0", model: "model.vrm",
+    idle: { variations: [] }, actions: [], bindings: [], aiWhitelist, ...(programActionIds && { programActionIds }),
+    expressions: expressionOptions.map(e => ({ ...e, source: e.key })),
+  }));
   const startup = service.start(binding);
   await vi.waitFor(() => expect(fixture.pipe).not.toBe(""));
   const socket = connect(`\\\\.\\pipe\\${fixture.pipe}`);
@@ -117,19 +130,21 @@ async function launch(capabilities: AvatarCapabilities = {
 describe("Unity local control bridge", () => {
   it("exposes only granted actions, performances and named expressions, including at execution", async () => {
     const { tools, invoke, socket, requests, service } = await launch({
-      declared: true,
       actions: [
-        { id: "1", key: "wave", label: "招手", allowAi: true },
-        { id: "2", key: "stop-left", label: "内部收步", allowAi: false },
-        { id: "3", key: "song", label: "歌曲", kind: "performance", allowAi: true },
+        { id: "1", key: "wave", label: "招手" },
+        { id: "2", key: "stop-left", label: "内部收步" },
+        { id: "3", key: "song", label: "歌曲", kind: "performance" },
         { id: "4", key: "secret", label: "隐藏演出", kind: "performance" },
       ],
       expressions: ["neutral", "shy", "secret-face"],
       expressionOptions: [
-        { key: "shy", name: "害羞", description: "受到表扬", allowAi: true },
-        { key: "secret-face", name: "隐藏表情", description: "私有", allowAi: false },
+        { key: "shy", name: "害羞", description: "受到表扬" },
+        { key: "secret-face", name: "隐藏表情", description: "私有" },
       ],
-    });
+    }, undefined, { actions: ["wave", "song"], expressions: ["shy"] }, ["2"]);
+    expect(service.desktopCapabilities?.actions.map(action => action.id)).toEqual(["1", "3", "4"]);
+    await expect(service.desktopCommand("desktop-action", "2")).rejects.toThrow("基础动作");
+    expect(requests).toHaveLength(0);
     expect(service.desktopCapabilities?.expressions).toContain("secret-face");
     expect(tools.avatar_perform!.description).toContain("受到表扬");
     expect(tools.avatar_play!.description).toContain("歌曲");
@@ -147,7 +162,7 @@ describe("Unity local control bridge", () => {
     socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
     await expect(run).resolves.toMatchObject({ status: "accepted" });
     socket.write(JSON.stringify({ type: "ready", capabilities: {
-      declared: true, actions: [], expressions: ["neutral"], expressionOptions: [],
+      actions: [], expressions: ["neutral"], expressionOptions: [],
     } }) + "\n");
     await vi.waitFor(() => expect(service.createTools(binding, new AbortController().signal)).toEqual({}));
     await expect(invoke("avatar_perform", { steps: [{ at: "start", expression: "shy" }] })).rejects.toThrow("连接已改变");
@@ -163,7 +178,7 @@ describe("Unity local control bridge", () => {
   it("separates dance acceptance from real startup and completion", async () => {
     const { service, socket, requests, tools, invoke } = await launch({ actions: [
       { id: "dance-one", key: "dance-one", label: "月光舞", kind: "performance", durationSeconds: 45 },
-      { id: "wave", label: "挥手", kind: "oneShot" },
+      { id: "wave", key: "wave", label: "挥手", kind: "oneShot" },
     ], expressions: ["neutral"] });
     expect(tools.avatar_play?.description).toContain("月光舞");
     expect(tools.avatar_perform?.description).not.toContain("月光舞");
@@ -350,7 +365,7 @@ describe("Unity local control bridge", () => {
     const { service, requests } = await launch();
     const active = fixture.child!;
     const controller = new AbortController();
-    const preparing = service.validatePackage({ formatVersion: 3, id: "import", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [] }, controller.signal);
+    const preparing = service.validatePackage({ formatVersion: 3, id: "import", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] } }, controller.signal);
     const rejected = expect(preparing).rejects.toThrow("cancelled import");
     await vi.waitFor(() => expect(fixture.child).not.toBe(active));
     const worker = fixture.child!;
@@ -365,34 +380,87 @@ describe("Unity local control bridge", () => {
   });
   it("replaces the action catalog on package switch and rejects tools captured from the old package", async () => {
     const { service, socket, requests, invoke } = await launch();
-    const pack = { formatVersion: 3 as const, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [] };
+    const pack = { formatVersion: 3 as const, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: ["greet"], expressions: [] } };
     const switching = service.switchPackage(binding.characterId, pack);
     await vi.waitFor(() => expect(requests.some(r => r.operation === "session-reset")).toBe(true));
     const reset = requests.find(r => r.operation === "session-reset")!;
     socket.write(JSON.stringify({ type: "result", id: reset.id, ok: true }) + "\n");
     await vi.waitFor(() => expect(requests.some(r => r.operation === "load-package")).toBe(true));
     const load = requests.find(r => r.operation === "load-package")!;
-    socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [{ id: "22222222-2222-4222-8222-222222222222", label: "招手", description: "问候与告别", durationSeconds: 2 }], expressions: ["neutral"] } }) + "\n");
+    socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [{ id: "22222222-2222-4222-8222-222222222222", key: "greet", label: "招手", description: "问候与告别", durationSeconds: 2 }], expressions: ["neutral"] } }) + "\n");
     socket.write(JSON.stringify({ type: "result", id: load.id, ok: true }) + "\n");
     await switching;
-    await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "wave" }] })).rejects.toThrow("连接已改变");
+    await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave" }] })).rejects.toThrow("连接已改变");
     const tools = service.createTools(binding, new AbortController().signal);
     expect(tools.avatar_perform!.description).toContain("问候与告别");
     expect(tools.avatar_perform!.description).not.toContain("wave");
   });
+  it("updates the active partner's grants without resetting the session or reloading the model", async () => {
+    const { service, socket, requests } = await launch({ actions: [], expressions: [] });
+    const base: import("../src/shared/characterPackages").RuntimeCharacterPackage = {
+      formatVersion: 3, id: "fixture", version: "1.0.0", model: "model.vrm",
+      idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] },
+    };
+    const id = "22222222-2222-4222-8222-222222222222";
+    const key = "shared-" + id;
+    const action = { id, key, name: "挥手", description: "", playback: { kind: "oneShot" as const, motion: "wave.vrma" } };
+    const candidate = { ...base, actions: [action], aiWhitelist: { actions: [key], expressions: [] } };
+    const update = service.updateSharedAction(binding.characterId, base, candidate, id);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]!.operation).toBe("update-shared-action");
+    expect(JSON.parse(requests[0]!.value)).toEqual({ packageId: base.id, actionId: id, enabled: true, action });
+    socket.write(JSON.stringify({ type: "ready", capabilities: {
+      actions: [{ id, key, label: action.name }], expressions: [],
+    } }) + "\n");
+    socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
+    await update;
+    expect(service.createTools(binding, new AbortController().signal).avatar_perform?.description).toContain(key);
+    service.configurePackages(() => candidate);
+    await service.start(binding);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("refreshes shared action and dance grants for another partner on the same package", async () => {
+    const { service, socket, requests, invoke, tools } = await launch({
+      actions: [{ id: "wave", key: "shared-wave", label: "挥手" },
+        { id: "dance", key: "shared-dance", label: "舞蹈", kind: "performance" }],
+      expressions: [],
+    });
+    expect(tools.avatar_play?.description).toContain("shared-dance");
+    expect(tools.avatar_perform?.description).toContain("shared-wave");
+    service.configurePackages(() => ({
+      formatVersion: 3, id: "fixture", version: "1.0.0", model: "model.vrm",
+      idle: { variations: [] }, actions: [], bindings: [], expressions: [],
+      aiWhitelist: { actions: [], expressions: [] },
+    }));
+    const other = { ...binding, characterId: "33333333-3333-4333-8333-333333333333" };
+    const switching = service.start(other);
+    for (const operation of ["session-reset", "load-package"]) {
+      await vi.waitFor(() => expect(requests.some(r => r.operation === operation)).toBe(true));
+      const request = requests.find(r => r.operation === operation)!;
+      if (operation === "load-package")
+        socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [], expressions: [] } }) + "\n");
+      socket.write(JSON.stringify({ type: "result", id: request.id, ok: true }) + "\n");
+    }
+    await switching;
+    expect(service.createTools(other, new AbortController().signal)).toEqual({});
+    await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:shared-wave" }] })).rejects.toThrow("连接已改变");
+    await expect(invoke("avatar_play", { action: "action:shared-dance" })).rejects.toThrow("连接已改变");
+  });
+
   it("intersects Player reports with the active package even when the Player overreports grants", async () => {
     const { service, socket, requests } = await launch();
     const switching = service.switchPackage(binding.characterId, {
       formatVersion: 3, id: "restricted", version: "1.0.0", model: "restricted.vrm",
       idle: { variations: [] }, actions: [], bindings: [],
-      useCapabilities: true, capabilities: { actions: [], expressions: [] },
+      expressions: [], aiWhitelist: { actions: [], expressions: [] },
     });
     for (const operation of ["session-reset", "load-package"]) {
       await vi.waitFor(() => expect(requests.some(r => r.operation === operation)).toBe(true));
       if (operation === "load-package") socket.write(JSON.stringify({ type: "ready", capabilities: {
-        actions: [{ id: "one", key: "wave", label: "挥手", allowAi: true }],
-        declared: true, expressions: ["neutral", "shy"],
-        expressionOptions: [{ key: "shy", name: "害羞", description: "害羞", allowAi: true }],
+        actions: [{ id: "one", key: "wave", label: "挥手" }],
+        expressions: ["neutral", "shy"],
+        expressionOptions: [{ key: "shy", name: "害羞", description: "害羞" }],
       } }) + "\n");
       socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === operation)!.id, ok: true }) + "\n");
     }
@@ -402,7 +470,7 @@ describe("Unity local control bridge", () => {
   });
   it("keeps the Player and old catalog ready when a package candidate fails", async () => {
     const { service, socket, requests } = await launch();
-    const switching = service.switchPackage(binding.characterId, { formatVersion: 3, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "bad.vrm", idle: { variations: [] }, actions: [], bindings: [] });
+    const switching = service.switchPackage(binding.characterId, { formatVersion: 3, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "bad.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] } });
     const rejected = expect(switching).rejects.toThrow("broken candidate");
     await vi.waitFor(() => expect(requests.some(r => r.operation === "session-reset")).toBe(true));
     socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === "session-reset")!.id, ok: true }) + "\n");
@@ -638,7 +706,7 @@ describe("Unity local control bridge", () => {
         type: "tool-input-available",
         toolCallId: "action",
         toolName: "avatar_perform",
-        input: { steps: [{ at: "start", action: "wave" }] },
+        input: { steps: [{ at: "start", action: "action:wave" }] },
       },
       {
         type: "tool-output-available",
@@ -712,7 +780,7 @@ describe("Unity local control bridge", () => {
     expect(Object.keys(tools)).toEqual(["avatar_perform", "avatar_control"]);
     const result = invoke("avatar_perform", { steps: [
       // An obsolete weight in a model's existing context cannot weaken the expression.
-      { at: "start", action: "wave", expression: "happy", intensity: .5, sentence: null },
+      { at: "start", action: "action:wave", expression: "happy", intensity: .5, sentence: null },
       { at: "after_action", action: null, expression: "neutral", intensity: null, sentence: null },
     ] });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
@@ -738,15 +806,15 @@ describe("Unity local control bridge", () => {
   });
 
   it("rejects invalid dependency graphs and unavailable capabilities before transport", async () => {
-    const { invoke, requests } = await launch({ actions: [{ id: "think", label: "思考", kind: "loop" }], expressions: ["happy"] });
+    const { invoke, requests } = await launch({ actions: [{ id: "think", key: "think", label: "思考", kind: "loop" }], expressions: ["happy"] });
     const invalid = [
       { steps: [{ at: "start" }] },
-      { steps: [{ at: "after_action", action: "think" }] },
+      { steps: [{ at: "after_action", action: "action:think" }] },
       { steps: [{ at: "sentence", expression: "happy" }] },
       { steps: [{ at: "start", expression: "happy", sentence: 2 }] },
       { steps: [{ at: "start", expression: "sad" }] },
       { steps: [{ at: "start", action: "missing" }] },
-      { steps: [{ at: "start", action: "think" }, { at: "after_action", expression: "happy" }] },
+      { steps: [{ at: "start", action: "action:think" }, { at: "after_action", expression: "happy" }] },
     ];
     for (const input of invalid) await expect(invoke("avatar_perform", input)).rejects.toThrow();
     expect(requests).toHaveLength(0);
@@ -754,7 +822,7 @@ describe("Unity local control bridge", () => {
 
   it("rejects a refused performance without returning an accepted handle", async () => {
     const { socket, requests, invoke } = await launch();
-    const result = invoke("avatar_perform", { steps: [{ at: "start", action: "wave" }] });
+    const result = invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave" }] });
     const failed = expect(result).rejects.toThrow("队列已满");
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: false, error: "队列已满" }) + "\n");

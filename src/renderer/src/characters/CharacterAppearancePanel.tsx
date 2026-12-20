@@ -113,10 +113,7 @@ export function CharacterAppearancePanel({
 
       <section className="character-asset-section character-asset-section-grow" aria-label="人物包">
         <div className="character-asset-heading-row">
-          <div className="flex items-center gap-2">
-            <h3 className="character-asset-heading">人物包</h3>
-            <span className="character-asset-count">{packages.length}</span>
-          </div>
+          <h3 className="character-asset-heading">人物包</h3>
           <Button
             type="button"
             variant="outline"

@@ -1680,10 +1680,29 @@ html[data-reduce-motion] *::after {
   color: var(--foreground);
 }
 
-.character-asset-count {
+.character-asset-empty {
+  display: flex;
+  flex: 1;
+  min-height: 160px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.character-asset-empty strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.character-asset-empty p {
+  max-width: 240px;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 
 .character-image-slot {

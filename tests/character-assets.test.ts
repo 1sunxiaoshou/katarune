@@ -12,6 +12,7 @@ import {
 import {
   assembleCharacterRuntimePackage,
   disambiguateActionKey,
+  withSharedActions,
 } from "../src/main/characters/runtimeCharacterPackage";
 import { readVrmMetadata } from "../src/main/characters/vrmMetadata";
 import { writePackageZip } from "../src/main/characters/zipWriter";
@@ -52,6 +53,24 @@ afterEach(async () => {
 });
 
 describe("character asset runtime assembly and zip export", () => {
+  it("keeps movement and author keys isolated and rejects an incomplete grant list", () => {
+    const runtime = assembleCharacterRuntimePackage({
+      characterId: "partner", modelId: "model", modelVersion: "1", modelPath: "model.vrm",
+      idleBaseAction: null, mountedActions: [],
+    });
+    const actions = Array.from({ length: 257 }, (_, index) => ({
+      id: "item-" + index, key: "jump", name: "跳跃", description: "",
+      playback: { kind: "oneShot" as const, motion: "jump.vrma" }, resolvePath: (file: string) => file,
+    }));
+    const full = withSharedActions(runtime, actions.slice(0, 256));
+    expect(full.aiWhitelist.actions).toHaveLength(256);
+    expect(full.aiWhitelist.actions).not.toContain("jump");
+    expect(() => withSharedActions(full, actions.slice(256))).toThrow(/上限/);
+    expect(() => withSharedActions(full, [actions[0]!])).toThrow(/重复/);
+    expect(withSharedActions({ ...full, aiWhitelist: runtime.aiWhitelist }, actions.slice(256)).actions).toHaveLength(257);
+    expect(runtime.actions).toEqual([]);
+  });
+
   it("disambiguates duplicate action keys deterministically and assembles mixed sources", () => {
     const used = new Set<string>();
     const firstKey = disambiguateActionKey("wave", "11111111-1111-4111-8111-111111111111", used);
@@ -302,7 +321,7 @@ describe("character asset runtime assembly and zip export", () => {
           ],
         }),
       ),
-    ).toThrow(/动作扩展包/);
+    ).toThrow(/动作包.*导入动作/);
     expect(() =>
       parseActionPackManifest(
         JSON.stringify({

@@ -30,13 +30,12 @@ namespace Katarune.Avatar
             public string RunId;
             public Request Command;
         }
-        [Serializable] private sealed class ActionInfo { public string id; public string label; public string description; public float durationSeconds; public string kind; public string key; public string semantic; public string layer; public bool idle, allowAi; }
-        [Serializable] private sealed class ExpressionInfo { public string key, name, description; public bool allowAi; }
+        [Serializable] private sealed class ActionInfo { public string id; public string label; public string description; public float durationSeconds; public string kind; public string key; public string semantic; public string layer; public bool idle; }
+        [Serializable] private sealed class ExpressionInfo { public string key, name, description; }
         [Serializable] private sealed class Capabilities
         {
             public ActionInfo[] actions;
             public string[] expressions;
-            public bool declared;
             public ExpressionInfo[] expressionOptions;
         }
         [Serializable] private sealed class Ready { public string type = "ready"; public Capabilities capabilities; }
@@ -305,6 +304,10 @@ namespace Katarune.Avatar
             // Output commands also work before the avatar is ready.
             switch (request?.operation)
             {
+                case "video-settings":
+                    _rig.ApplyVideo(AvatarVideoSettings.Parse(request.value));
+                    Reply(request);
+                    return;
                 case "live-start":
                     _liveOutput.Begin(request.value);
                     Reply(request);
@@ -339,10 +342,12 @@ namespace Katarune.Avatar
                     _rig?.ApplyRemoteMoveInput(request.value);
                     return;
                 case "run-start":
+                    (_runtime as AvatarRuntimeFacade)?.InterruptAutomatic();
                     if (_danceRequest != null && _danceRequest.runId != request.runId)
                         _chatOnlyRuns.Add(request.runId);
                     return;
                 case "user-subtitle":
+                    (_runtime as AvatarRuntimeFacade)?.InterruptAutomatic();
                     if (_runtime.Snapshot.RuntimeState == AvatarRuntimeState.Ready)
                         ShowUserSubtitle(request.text);
                     return;
@@ -410,6 +415,11 @@ namespace Katarune.Avatar
             if (_runtime.Snapshot.RuntimeState != AvatarRuntimeState.Ready)
                 throw new InvalidOperationException("角色尚未就绪。");
 
+            if (request.operation == "update-shared-action")
+            {
+                UpdateSharedAction(request);
+                return;
+            }
             DispatchReadyCommand(request);
         }
 
@@ -452,6 +462,7 @@ namespace Katarune.Avatar
                     StartDance(request);
                     break;
                 case "desktop-affect":
+                    (_runtime as AvatarRuntimeFacade)?.InterruptAutomatic();
                     _runtime.ApplyBehavior(_runtime.Snapshot.Capabilities.SelectExpression(_runtime.Snapshot.Behavior, request.value, false));
                     Reply(request);
                     break;
@@ -502,6 +513,11 @@ namespace Katarune.Avatar
                 case "background":
                     if (_rig == null) throw new InvalidOperationException("角色画面尚未就绪。");
                     _rig.SetBackground(request.value);
+                    Reply(request);
+                    break;
+                case "blink":
+                    (_runtime as AvatarRuntimeFacade)?.InterruptAutomatic();
+                    _runtime.RequestBlink();
                     Reply(request);
                     break;
                 case "gaze":
@@ -580,12 +596,10 @@ namespace Katarune.Avatar
                 var available = _runtime.Snapshot.Capabilities;
                 var declaration = available.Declaration;
                 var caps = new Ready { capabilities = new Capabilities {
-                    declared = declaration != null,
                     expressionOptions = declaration?.expressions.Select(e => new ExpressionInfo {
-                        key = e.key, name = e.name, description = e.description, allowAi = e.allowAi
+                        key = e.key, name = e.name, description = e.description
                     }).ToArray() ?? Array.Empty<ExpressionInfo>(),
                     actions = _runtime.AvailableActions.Select(a => new ActionInfo {
-                        allowAi = available.AllowsAction(a),
                         id = a.Id, label = a.DisplayName, description = a.Description, durationSeconds = a.DurationSeconds, kind = a.Kind, key = a.Key, semantic = a.Semantic, layer = a.Layer, idle = a.IsIdle
                     }).ToArray(),
                     expressions = declaration != null
@@ -728,6 +742,25 @@ namespace Katarune.Avatar
                 Reply(request, result.Outcome == AvatarLoadOutcome.Loaded ? null : result.Error ?? "模型加载失败。");
             } catch (Exception error) { Reply(request, error.Message); }
             finally { if (ReferenceEquals(_packageCancellation, cancellation)) _packageCancellation = null; cancellation.Dispose(); }
+        }
+
+        private async void UpdateSharedAction(Request request)
+        {
+            if (_packageCancellation != null) { Reply(request, "人物资源正在更新。"); return; }
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+            cancellation.CancelAfter(TimeSpan.FromSeconds(110));
+            _packageCancellation = cancellation;
+            try
+            {
+                var change = JsonUtility.FromJson<AvatarSharedActionChange>(request.value);
+                var runtime = _runtime as IAvatarPackageRuntime ?? throw new InvalidOperationException("Package runtime unavailable.");
+                await runtime.UpdateSharedActionAsync(change, cancellation.Token);
+                if (!change.enabled && _danceRequest?.value == change.actionId) CancelDance("演出已停用。");
+                SendCapabilities(force: true);
+                Reply(request);
+            }
+            catch (Exception error) { Reply(request, error.Message); }
+            finally { if (ReferenceEquals(_packageCancellation, cancellation)) _packageCancellation = null; }
         }
 
         private async void ValidatePackage(Request request)

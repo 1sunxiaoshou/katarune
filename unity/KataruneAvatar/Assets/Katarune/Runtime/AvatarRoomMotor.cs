@@ -9,14 +9,47 @@ namespace Katarune.Avatar
         internal readonly bool SlowWalk;
         internal readonly bool Jump;
         internal readonly bool Active;
+        internal readonly bool Navigation;
+        internal readonly Vector2 LocalDirection;
 
-        internal AvatarMoveCommand(Vector3 worldDirection, bool sprint, bool slowWalk, bool jump, bool active = true)
+        internal AvatarMoveCommand(Vector3 worldDirection, bool sprint, bool slowWalk, bool jump, bool active = true, bool navigation = false, Vector2 localDirection = default)
         {
             WorldDirection = worldDirection;
             Sprint = sprint;
             SlowWalk = slowWalk;
             Jump = jump;
             Active = active;
+            Navigation = navigation;
+            LocalDirection = localDirection.normalized;
+        }
+    }
+
+    // Physics-time intent, independent of render frequency. Never replay edge actions.
+    internal struct GroundMoveIntent
+    {
+        private AvatarMoveCommand _last;
+        private float _gap;
+
+        internal AvatarMoveCommand Resolve(AvatarMoveCommand raw, bool moving, bool dash, float dt, float grace)
+        {
+            if (!raw.Active || raw.Navigation || raw.Jump || dash)
+            {
+                this = default;
+                return raw;
+            }
+            if (raw.WorldDirection.sqrMagnitude > .0001f)
+            {
+                this = default;
+                _last = raw;
+                return raw;
+            }
+            _gap += dt;
+            if (moving && _last.Active && _gap <= grace + .000001f)
+            {
+                return _last;
+            }
+            this = default;
+            return raw;
         }
     }
 
@@ -26,11 +59,11 @@ namespace Katarune.Avatar
     [DisallowMultipleComponent]
     internal sealed class AvatarRoomMotor : MonoBehaviour
     {
-        private const float TurnDegreesPerSecond = 600f;
         private const float FallbackWalkSpeed = 1.1f;
         private const float FallbackRunSpeed = 3.8f;
         private const float FallbackSprintSpeed = 5.4f;
         private PackageMotionInstance _motion;
+        private GroundPhysicsProfile _groundPhysics;
         private RoomMovementProfile _profile;
         private PrefabLocomotion.Preset _gaits;
         private bool _ownsProfile;
@@ -38,6 +71,8 @@ namespace Katarune.Avatar
         private CapsuleCollider _capsule;
         private PhysicsMaterial _material;
         private PlayerMovementStateMachine _machine;
+        private GroundAnimator Ground => _motion?.Ground;
+        private OriginalFootPlacement _originalFeet;
         private AvatarMoveCommand _command;
         private bool _pendingJump, _pendingDash, _sprintHeld;
         private bool _startedJump, _landed;
@@ -56,9 +91,35 @@ namespace Katarune.Avatar
             if (_boundClip == key) _machine?.OnMarker(transition);
         }
 
-        private void PlayStateClip(string key)
+        private bool EntryMirror() => _motion.FootLead is float lead && Mathf.Abs(lead) > .03f
+            ? lead > 0f : _motion.LeftFootBehind;
+
+        private void FollowGround()
         {
-            _motion.PlayMovementTransition(key);
+            var desired = Ground.Key switch
+            {
+                "walk" or "run-to-walk" => SelectManualGait(false, true),
+                "run" or "run-start" or "sprint-to-run" => SelectManualGait(false, false),
+                "sprint" => SelectManualGait(true, false),
+                "sprint-start" => _motion.SprintStartId,
+                _ => null
+            };
+            if (desired == null) FinishManualGait();
+            else
+            {
+                if (_motion.CurrentActionId != desired) _motion.RequestAction(desired);
+                if (_motion.CurrentActionId != desired) { _motion.LeaveGround(); return; }
+                _manualGaitId = desired;
+            }
+            _motion.FollowGround();
+        }
+
+        private void PlayStateClip(string key, PackageMotionInstance.AirPose air = default)
+        {
+            var mirror = Ground != null && key is ("land-run" or "land-sprint") &&
+                (air.Key is "jump" or "jump-walk" or "jump-run" or "jump-sprint"
+                    ? _motion.Mirrored(air.Key) : EntryMirror());
+            _motion.PlayMovementTransition(key, mirror, air);
             _boundClip = _motion.MovementTransition;
             _machine.BindClip(_motion.TransitionDuration);
         }
@@ -111,16 +172,17 @@ namespace Katarune.Avatar
                 else _navigation.ToggleRoaming();
             }
             if (!Navigating) return command;
-            return new AvatarMoveCommand(_navigation.Advance(position, dt), false, true, false);
+            return new AvatarMoveCommand(_navigation.Advance(position, dt), false, true, false, navigation: true);
         }
         internal bool Sprinting { get; private set; }
         private string _manualGaitId;
         private string _jumpAction;
         private int _simulationFrame = -1;
+        private int _manualStepFrame = -1;
         internal PackageMotionInstance Motion => _motion;
 #if UNITY_EDITOR
         internal CapsuleCollider PracticeCapsule => _capsule;
-        internal Vector3 PracticeVelocity => _body.linearVelocity;
+        internal Vector3 PracticeVelocity => _machine?.Velocity ?? Vector3.zero;
         internal string PracticeState => _machine?.StateName;
         internal float BrakeProgress => _machine?.BrakeProgress ?? 0f;
         internal float BrakeSpeed => _machine?.Braking == true ? _machine.BrakeSpeed : 0f;
@@ -135,7 +197,6 @@ namespace Katarune.Avatar
                 _profile = Instantiate(_profile);
                 _ownsProfile = true;
             }
-            _gaits = _gaits.PracticeCopy();
             transform.position = spawn + Vector3.up * StandingRootY;
         }
 #endif
@@ -149,7 +210,10 @@ namespace Katarune.Avatar
             if (_motion != null) _motion.MovementMarker += OnMovementMarker;
             var hasBounds = restBounds.size.y > .1f;
             StandingRootY = motion.Body?.standingRootY ?? (hasBounds ? transform.position.y - restBounds.min.y : 0f);
-            if (motion.Grounding != null) _feet = new AvatarFootPlacement(motion);
+            _groundPhysics = Ground != null ? GroundPhysicsProfile.Load(Ground.Profile) : null;
+            if (motion.UsesOriginalAvatar)
+                _originalFeet = new OriginalFootPlacement(motion, _groundPhysics);
+            else if (motion.Grounding != null) _feet = new AvatarFootPlacement(motion);
             var body = motion.Body;
             var height = body != null && body.height > 0f
                 ? body.height
@@ -157,7 +221,10 @@ namespace Katarune.Avatar
             var radius = body != null && body.radius > 0f
                 ? body.radius
                 : Mathf.Clamp(height * .15f, .08f, Mathf.Min(.45f, height * .4f));
-            _gaits = TryGetComponent<PrefabLocomotion>(out var movement) ? PrefabLocomotion.For(movement.form) : null;
+            // OriginalAvatar bundles do not carry the native prefab component.
+            var preset = Ground != null ? PrefabLocomotion.For(motion.BodyForm) :
+                TryGetComponent<PrefabLocomotion>(out var movement) ? PrefabLocomotion.For(movement.form) : null;
+            _gaits = preset?.WithSpeeds(motion.BodyProfile);
             _profile = Resources.Load<RoomMovementProfile>("RoomMovementProfile");
             _ownsProfile = !_profile;
             if (_ownsProfile) _profile = ScriptableObject.CreateInstance<RoomMovementProfile>();
@@ -167,9 +234,9 @@ namespace Katarune.Avatar
             actor.SetActive(false);
             _body = actor.AddComponent<Rigidbody>();
             _body.useGravity = false;
+            _body.isKinematic = true;
             _body.constraints = RigidbodyConstraints.FreezeRotation;
-            _body.interpolation = RigidbodyInterpolation.Interpolate;
-            _body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            _body.interpolation = RigidbodyInterpolation.None;
             _capsule = actor.AddComponent<CapsuleCollider>();
             _capsule.excludeLayers = 1 << AvatarImmersiveBackdrop.FootSurfaceLayer;
             // ResizableCapsuleCollider: lift the bottom only. Keep low furniture solid.
@@ -189,6 +256,12 @@ namespace Katarune.Avatar
 
         internal void StopManualMotion()
         {
+            _motion?.LeaveGround();
+            _intent = default;
+            _stoppedRunPhase = null;
+            _inPlaceHeading = default;
+            _motion?.SetPivot(0f, 1f, 0f);
+            if (Ground != null && _motion.MovementTransition != null) _motion.PlayMovementTransition(null);
             _command = default;
             _pendingDash = _pendingJump = _sprintHeld = false;
             Sprinting = false;
@@ -215,6 +288,13 @@ namespace Katarune.Avatar
             return profile.RunActionId;
         }
 
+        private GroundMoveIntent _intent;
+        private float? _stoppedRunPhase;
+        private RoomHeading _inPlaceHeading;
+        internal float CameraSpeedRatio => _machine?.CameraSpeedRatio ?? 1f;
+        internal bool CameraWalking => _machine?.TargetsWalk == true;
+        internal bool Turning => InPhysics ? _machine.Pivot.Turning : _inPlaceHeading.Turning;
+
         internal void ApplyInPlaceControl(float deltaTime, AvatarMoveCommand command)
         {
             if (_motion == null || _motion.DanceActive || deltaTime <= 0f) return;
@@ -226,14 +306,8 @@ namespace Katarune.Avatar
             var dt = Mathf.Min(deltaTime, .1f);
             var direction = Vector3.ProjectOnPlane(command.WorldDirection, Vector3.up);
             var moving = direction.sqrMagnitude > 1e-4f;
-            if (moving)
-            {
-                direction.Normalize();
-                transform.rotation = Quaternion.RotateTowards(
-                    transform.rotation,
-                    Quaternion.LookRotation(direction, Vector3.up),
-                    TurnDegreesPerSecond * dt);
-            }
+            transform.rotation = _inPlaceHeading.Advance(_profile, transform.rotation, command, false, dt);
+            _motion.SetPivot(_inPlaceHeading.Angle, _inPlaceHeading.Progress, _inPlaceHeading.Elapsed);
             var desiredGait = moving ? SelectManualGait(command.Sprint, command.SlowWalk) : null;
             if (command.Jump)
             {
@@ -255,11 +329,9 @@ namespace Katarune.Avatar
                 if (_motion.CurrentActionId == desiredGait)
                 {
                     _manualGaitId = desiredGait;
-                    var gait = _motion.BodyProfile.Gait(desiredGait);
-                    if (gait != null) _motion.SetTravel(gait, gait.metersPerSecond * dt);
                 }
             }
-            else StopManualMotion();
+            else if (_manualGaitId != null) FinishManualGait();
         }
 
         internal void PausePhysics()
@@ -272,8 +344,10 @@ namespace Katarune.Avatar
             _jumpAction = null;
             _startedJump = _landed = false;
             _simulationFrame = -1;
+            _manualStepFrame = -1;
             _blockedTime = 0f;
             _carry = Vector3.zero;
+            _originalFeet?.Reset();
             _feet?.Reset();
             if (_motion != null) _motion.GroundGrade = 0f;
             _machine = null;
@@ -301,71 +375,79 @@ namespace Katarune.Avatar
                     QueryTriggerInteraction.Ignore) && hit.normal.y >= .707f) feet.y = hit.point.y;
                 _body.transform.SetPositionAndRotation(feet, transform.rotation);
                 _body.gameObject.SetActive(true);
-                _body.linearVelocity = Vector3.zero;
-                _body.angularVelocity = Vector3.zero;
                 _lastPosition = feet;
-                _machine = new PlayerMovementStateMachine(_body, _capsule, _profile, _gaits);
+                _machine = new PlayerMovementStateMachine(_body, _capsule, _profile, _gaits, _motion.Air, _groundPhysics);
             }
             if (!command.Active && _command.Active) StopManualMotion();
+            // Latch input for Present() to step heading and kinematic movement on the same frame.
             _command = command;
             _pendingJump |= command.Active && command.Jump;
             _pendingDash |= command.Active && command.Sprint && !_sprintHeld;
             _sprintHeld = command.Active && command.Sprint;
         }
 
-        private void FixedUpdate() => StepPhysics(Time.fixedDeltaTime);
-
         internal void StepPhysics(float dt)
+        {
+            _manualStepFrame = Time.frameCount;
+            StepSimulation(dt);
+        }
+
+        private void StepSimulation(float dt)
         {
             if (!InPhysics || _motion.DanceActive) return;
             var input = _command;
             var direction = input.Active ? input.WorldDirection : _motion.Gait != null ? transform.forward : Vector3.zero;
-            var gait = input.Active ? _motion.BodyProfile?.Gait(SelectManualGait(input.Sprint, input.SlowWalk)) : _motion.Gait;
-            var speed = gait?.metersPerSecond ?? FallbackManualSpeed(input.Sprint, input.SlowWalk);
-            var wasLanding = _machine.Landed;
-            _machine.Tick(dt, new AvatarMoveCommand(direction, input.Sprint, input.SlowWalk, _pendingJump, input.Active),
-                speed, _pendingDash);
-            _pendingJump = _pendingDash = false;
+            _machine.ObserveClip(_lastState, _motion.MovementTransition, _motion.TransitionDuration > 0 ? _motion.TransitionTime / _motion.TransitionDuration : 0f, _motion.AnimatorMovement);
+            var previousLanding = _machine.LandingClip;
+            var raw = new AvatarMoveCommand(direction, input.Sprint, input.SlowWalk, _pendingJump, input.Active, input.Navigation, input.LocalDirection);
+            var command = _intent.Resolve(raw, _machine.Moving || _machine.Dashing, _pendingDash, dt, _profile.movementGraceSeconds);
+            var gait = input.Active ? _motion.BodyProfile?.Gait(SelectManualGait(command.Sprint, command.SlowWalk)) : _motion.Gait;
+            var speed = gait?.metersPerSecond ?? FallbackManualSpeed(command.Sprint, command.SlowWalk);
+            _machine.SelectState(dt, command, speed, _pendingDash, gait != null);
+            if (Ground != null && command.Active && _machine.Grounded && !_machine.Landed)
+            {
+                var request = _machine.GroundRequest;
+                Ground.Step(request, dt, _motion.Gait?.action, _motion.GaitPhase, EntryMirror());
+                _machine.Advance(Ground.StartRate, Ground.Key == "sprint");
+            }
+            else
+            {
+                _motion.LeaveGround();
+                _machine.Advance();
+            }
+            _pendingJump = false;
+            _pendingDash = false;
             _startedJump |= _machine.JumpStarted;
-            _landed |= !wasLanding && _machine.Landed;
+            _landed |= _machine.Landed && previousLanding != _machine.LandingClip;
             _carry += _machine.Carry;
         }
 
-        // Cinemachine, IK and the distance-driven animation all read the same rendered pose.
+        // Heading, kinematic travel, Cinemachine, IK and animation all run on the same render frame.
         internal void Present(float dt)
         {
             if (!InPhysics) return;
             _simulationFrame = Time.frameCount;
             var command = _command;
-            var position = _body.transform.position;
+            if (!command.Active && _machine.Rotation != transform.rotation)
+                _machine.SetRotation(transform.rotation);
+            if (_manualStepFrame != Time.frameCount && dt > 0f)
+            {
+                var clamped = Mathf.Min(dt, .1f);
+                var steps = Mathf.Max(1, Mathf.CeilToInt(clamped / .025f));
+                var stepDt = clamped / steps;
+                for (var i = 0; i < steps; i++) StepSimulation(stepDt);
+            }
+            var position = _machine.Position;
             var moved = Vector3.ProjectOnPlane(position - _lastPosition - _carry, Vector3.up).magnitude;
             _carry = Vector3.zero;
             _lastPosition = position;
             transform.position = position + Vector3.up * StandingRootY;
-            if (!command.Active)
-            {
-                if (_body.rotation != transform.rotation) _body.rotation = transform.rotation;
-            }
-            else if (_gaits == null) transform.rotation = _body.transform.rotation;
-            else
-            {
-                // The capsule still owns physics. Sample steering every rendered frame,
-                // even when no fixed step ran, including during landing recovery.
-                var direction = Vector3.ProjectOnPlane(command.WorldDirection, Vector3.up);
-                if (direction.sqrMagnitude > 1e-6f)
-                {
-                    float yaw = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
-                    float next = Mathf.MoveTowardsAngle(transform.eulerAngles.y, yaw, _machine.TurnRate * dt);
-                    transform.rotation = Quaternion.Euler(0f, next, 0f);
-                }
-            }
+            if (command.Active) transform.rotation = _machine.Rotation;
 
             _motion.GroundGrade = Grounded ? _machine.Grade : 0f;
+            var pivot = Grounded && !_machine.Landed && !_machine.Dashing ? _machine.Pivot : default;
+            _motion.SetPivot(pivot.Angle, pivot.Progress, pivot.Elapsed);
             var prior = _motion.Gait;
-            if (prior != null)
-            {
-                _motion.SetTravel(prior, Grounded ? moved : 0f);
-            }
             // Only finish a scripted loop once physics has actually stopped it.
             // Tangential movement along a collider still advances the stride.
             if (!command.Active && prior != null && Grounded && moved < prior.metersPerSecond * dt * .15f)
@@ -375,7 +457,7 @@ namespace Katarune.Avatar
             }
             else _blockedTime = 0f;
 
-            var landed = _landed;
+            var landed = _landed && _machine.Landed;
             _landed = false;
             if (!command.Active)
             {
@@ -384,20 +466,33 @@ namespace Katarune.Avatar
                 if (Grounded) _jumpAction = null;
                 return;
             }
+            if (Ground?.Active == true && !_startedJump && !landed)
+            {
+                _lastState = _machine.StateName;
+                _boundClip = null;
+                Sprinting = _machine.TargetsSprint;
+                FollowGround();
+                return;
+            }
             var entered = _lastState != _machine.StateName;
             var fromSprintStart = entered && (_boundClip is "sprint-start" or "dash");
-            if (fromSprintStart)
+            if (fromSprintStart || (!_machine.Dashing && _motion.SprintStartId != null && _motion.CurrentActionId == _motion.SprintStartId))
             {
                 EndSprintStart();
                 _boundClip = null;
             }
             _lastState = _machine.StateName;
-            Sprinting = _machine.Sprinting;
-            var desired = _machine.Moving ? SelectManualGait(Sprinting, _machine.Walking) :
-                landed && !_machine.HardLanding && !_machine.Rolling && command.WorldDirection.sqrMagnitude > .0001f
+            Sprinting = _machine.TargetsSprint;
+            var desired = _machine.Moving ? SelectManualGait(Sprinting, _machine.TargetsWalk) :
+                landed && Ground == null &&
+                    !_machine.HardLanding && !_machine.Rolling && command.WorldDirection.sqrMagnitude > .0001f
                     ? SelectManualGait(command.Sprint, command.SlowWalk) : null;
             var previous = _manualGaitId == _motion.CurrentActionId ? prior : null;
             var phase = _motion.GaitPhase;
+            if (entered && _machine.Stopping)
+                _stoppedRunPhase = previous?.action == "run" ? phase : null;
+            var resumePhase = entered && _machine.Running ? _stoppedRunPhase : null;
+            if (!_machine.Stopping) _stoppedRunPhase = null;
             if (_machine.Dashing)
             {
                 if (entered)
@@ -413,14 +508,25 @@ namespace Katarune.Avatar
             if (_startedJump)
             {
                 _startedJump = false;
-                var mirror = (fromSprintStart || prior != null) && _motion.LeftFootBehind;
-                _jumpAction = _motion.BodyProfile?.JumpActionId(fromSprintStart ? SelectManualGait(true, false) : _manualGaitId);
+                var mirror = (fromSprintStart || prior != null) &&
+                    ((_motion.MovementTransition == null ? _motion.JumpMirror(prior?.action, phase) : null)
+                        ?? _motion.LeftFootBehind);
+                var takeoff = _machine.TakeoffGait;
+                if (Ground != null && takeoff == null) mirror = EntryMirror();
+                // JumpForRunL opens with the opposite stride to walk and sprint.
+                if (Ground != null && takeoff is ("walk" or "run" or "sprint"))
+                    mirror = _motion.MovementTransition == null && _motion.JumpMirror(prior?.action, phase) is bool jumpMarker
+                        ? jumpMarker ^ _motion.Mirrored(prior?.action) : mirror;
+                var gaitId = takeoff != null ? SelectManualGait(takeoff == "sprint", takeoff == "walk") :
+                    fromSprintStart ? SelectManualGait(true, false) : _manualGaitId;
+                _jumpAction = _motion.BodyProfile?.JumpActionId(gaitId);
+                var from = fromSprintStart ? "sprint-start" : _motion.MovementTransition ?? prior?.action;
                 FinishManualGait();
-                if (_jumpAction != null) _motion.StartJump(_jumpAction, mirror);
+                if (_jumpAction != null) _motion.StartJump(_jumpAction, mirror, from);
             }
             if (!Grounded)
             {
-                if (_machine.Falling && _motion.MovementTransition != "fall-loop" &&
+                if (_machine.Falling && _motion.MovementTransition != "fall-loop" && !_motion.JumpStillPlaying(_jumpAction, dt) &&
                     (_motion.CurrentActionId == null || _motion.CurrentActionId == _jumpAction || prior != null))
                 {
                     FinishManualGait();
@@ -428,6 +534,7 @@ namespace Katarune.Avatar
                 }
                 return;
             }
+            var air = landed ? _motion.CaptureAirPose(_jumpAction) : default;
             if (_motion.MovementTransition == "fall-loop") _motion.PlayMovementTransition(null);
             if (landed && _jumpAction != null)
             {
@@ -438,15 +545,24 @@ namespace Katarune.Avatar
             {
                 if (_motion.CurrentActionId != desired) _motion.RequestAction(desired);
                 _manualGaitId = desired;
-                if (_motion.Gait != null) _motion.SetTravel(_motion.Gait, moved);
             }
             else FinishManualGait();
 
             var current = _motion.Gait;
-            if (current == null && _motion.CurrentActionId != null) return;
-            if (fromSprintStart && Sprinting && current != null)
+            if (!landed && current == null && _motion.CurrentActionId != null) return;
+            if (landed && Ground != null)
+                PlayStateClip(_machine.LandingClip, air);
+            else if (landed)
+                PlayStateClip(_machine.Rolling ? "roll" : _machine.HardLanding ? "land-high" :
+                    command.WorldDirection.sqrMagnitude < .0001f || command.SlowWalk ? "land-low" :
+                    command.Sprint ? "land-sprint" : "land-run", air);
+            else if (resumePhase.HasValue && current?.action == "run" && _machine.ResumingRun)
+            {
+                _motion.ResumeRun(resumePhase.Value);
+            }
+            else if (fromSprintStart && Sprinting && current != null)
                 _motion.MatchSprintStride(_sprintMirror, _gaits?.SprintPhase ?? .45f);
-            else if (fromSprintStart && current?.action == "run")
+            else if (Ground == null && fromSprintStart && current?.action == "run")
                 _motion.ReturnToRun(_gaits, true, _sprintMirror, phase);
             else if (entered && _machine.Stopping)
             {
@@ -455,10 +571,12 @@ namespace Katarune.Avatar
                     : fromSprintStart ? !_sprintMirror : phase < .5f;
                 PlayStateClip(_machine.StopKey + (left ? "-stop-left" : "-stop-right"));
             }
-            else if (landed)
-                PlayStateClip(_machine.Rolling ? "roll" : _machine.HardLanding ? "land-high" :
-                    command.WorldDirection.sqrMagnitude < .0001f || command.SlowWalk ? "land-low" :
-                    command.Sprint ? "land-sprint" : "land-run");
+            else if (Ground != null)
+            {
+                // State-specific entries above own all original-package gait transitions.
+                if (current != null && _motion.MovementTransition is "land-high" or "land-low")
+                    _motion.PlayMovementTransition(null);
+            }
             // The body lane blends from the cached landing pose into the new gait.
             // Do not keep a stationary recovery layered over moving legs.
             else if (current != null && previous == null && _motion.MovementTransition is "land-high" or "land-low")
@@ -469,13 +587,15 @@ namespace Katarune.Avatar
                     "run" => "run-start", "sprint" => "sprint-start", _ => null
                 });
             else if (previous?.action == "walk" && current?.action == "run")
-                _motion.PlayMovementTransition("run-start", _motion.LeftFootBehind);
+                _motion.PlayMovementTransition("run-start",
+                    _motion.LeftFootBehind);
             else if (previous?.action == "sprint" && current?.action == "run")
                 _motion.ReturnToRun(_gaits, false, _motion.LeftFootBehind, phase);
             else if (previous?.action == "run" && current?.action == "walk")
-                _motion.PlayMovementTransition("run-to-walk", _motion.LeftFootBehind);
+                _motion.PlayMovementTransition("run-to-walk",
+                    _motion.LeftFootBehind);
             if (_gaits != null)
-                _motion.SyncBrake(_gaits, _machine.Braking ? _machine.BrakeTime : -1f,
+                _motion.SyncBrake(_gaits, _machine.Braking ? _machine.BrakeTime : -1f, _machine.BrakeDuration,
                     _profile.brakeBlendSeconds, _profile.brakePlayback);
         }
 
@@ -483,6 +603,13 @@ namespace Katarune.Avatar
 
         internal void ApplyGrounding(float dt)
         {
+            if (_originalFeet != null)
+            {
+                if (_simulationFrame == Time.frameCount && Grounded && !_machine.Rolling && !_motion.DanceActive)
+                    _originalFeet.Apply(transform, dt);
+                else _originalFeet.Reset();
+                return;
+            }
             if (_feet == null) return;
             if (_simulationFrame != Time.frameCount || !Grounded || _machine.Rolling || _machine.Dashing || _machine.HardLanding || _motion.DanceActive)
             {

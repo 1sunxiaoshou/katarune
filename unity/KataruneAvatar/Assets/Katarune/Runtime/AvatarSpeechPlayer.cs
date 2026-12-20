@@ -76,6 +76,7 @@ namespace Katarune.Avatar
                 throw new ArgumentException("Speech audio file is missing.");
             _id = id;
             _notify = notify;
+            if (_runtime is AvatarRuntimeFacade facade) facade.SetSpeaking(true);
             StartCoroutine(streaming ? PlayStream(path) : PlayFile(path));
         }
 
@@ -200,6 +201,7 @@ namespace Katarune.Avatar
             _lipSync?.End();
             var id = _id; var notify = _notify;
             _id = null; _notify = null;
+            if (id != null && _runtime is AvatarRuntimeFacade facade) facade.SetSpeaking(false);
             if (id != null) notify?.Invoke(id, status, error);
         }
 

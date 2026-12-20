@@ -1,7 +1,7 @@
 import { open, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { OperationRejected } from "../diagnostics/operationRejected";
-import { readImageHeader } from "./packageArchive";
+import { OperationRejected } from "../diagnostics/operationRejected.ts";
+import { readImageHeader } from "./packageArchive.ts";
 
 export interface VrmModelMetadata {
   name: string;
@@ -47,7 +47,7 @@ function readExact(
   });
 }
 
-async function withVrmDocument<T>(
+export async function withVrmDocument<T>(
   filePath: string,
   read: (
     document: Record<string, unknown>,

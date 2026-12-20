@@ -1,0 +1,12 @@
+{
+  "name": "Katarune.Avatar.MagicaCloth",
+  "rootNamespace": "Katarune.Avatar",
+  "references": [
+    "Katarune.Avatar.UniVrm",
+    "UniHumanoid",
+    "MagicaClothV2"
+  ],
+  "defineConstraints": [
+    "MAGICACLOTH2"
+  ]
+}

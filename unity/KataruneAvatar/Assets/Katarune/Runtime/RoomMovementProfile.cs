@@ -9,7 +9,6 @@ namespace Katarune.Avatar
     {
         [Range(.01f, .4f)] public float stepHeightPercentage = .25f;
         [Range(1f, 50f)] public float stepReachForce = 25f;
-        [Min(.01f)] public float rotationTime = .14f;
         [Min(.01f)] public float dashRotationTime = .02f;
         [Min(.1f)] public float baseSpeed = 5f;
         public float walkModifier = .225f, sprintModifier = 1.7f, dashModifier = 2f;
@@ -19,7 +18,8 @@ namespace Katarune.Avatar
         [Range(.25f, 2f)] public float brakePlayback = 1f;
         [Range(.01f, .5f)] public float brakeBlendSeconds = .16f;
         [Min(0f)] public float burstCooldown = .8f;
-        [Min(1f)] public float runTurnRate = 720f, sprintTurnRate = 420f;
+        [Min(0f)] public float movementGraceSeconds = .08f;
+        [Min(.01f)] public float targetRotationReachTime = .14f;
         [Min(.1f)] public float jumpHeight = 1.35f, jumpGravity = 22f;
         [Min(1)] public int consecutiveDashesLimit = 2;
         [Min(0f)] public float consecutiveWindow = 1f;
@@ -42,5 +42,67 @@ namespace Katarune.Avatar
             new Keyframe(0f, 1f, -1f / 60f, -1f / 60f),
             new Keyframe(15f, .75f, -1f / 60f, 0f),
             new Keyframe(55.1f, .4f), new Keyframe(65.1f, 0f));
+    }
+
+    // PlayerMovementState.UpdateTargetRotationData / RotateTowardsTargetRotation.
+    // A changed target restarts the reach clock, preserving angular velocity.
+    internal struct RoomHeading
+    {
+        private bool _hadDirection;
+        private Vector2 _localDirection;
+        private float _yaw, _elapsed, _velocity, _pivotAngle, _pivotTime, _error;
+        private bool _hasTarget;
+        internal bool Turning => Mathf.Abs(_error) > .001f;
+        internal float Progress => Angle == 0f ? 1f : Mathf.Clamp01(1f - _error / _pivotAngle);
+        internal float Elapsed => _pivotTime;
+        internal float Angle => Turning ? _pivotAngle : 0f;
+
+        internal Quaternion Advance(RoomMovementProfile profile, Quaternion current, AvatarMoveCommand command,
+            bool dash, float dt)
+        {
+            if (!command.Active)
+            {
+                this = default;
+                return current;
+            }
+            if (dt <= 0f) return current;
+            var direction = command.WorldDirection;
+            float yaw = current.eulerAngles.y;
+            if (direction.sqrMagnitude > .0001f)
+            {
+                var target = Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+                if (!_hasTarget || _yaw != target)
+                {
+                    // Keep the winding of a continuous orbit even when the body trails by >180°.
+                    // A new movement key instead takes the shortest route from the current pose.
+                    var orbit = _hadDirection && command.LocalDirection != Vector2.zero &&
+                        command.LocalDirection == _localDirection;
+                    _error = orbit ? _error + Mathf.DeltaAngle(_yaw, target) : Mathf.DeltaAngle(yaw, target);
+                    _yaw = target;
+                    _elapsed = 0f;
+                    _hasTarget = true;
+                }
+                if (!_hadDirection && !command.Jump)
+                {
+                    _pivotAngle = Mathf.DeltaAngle(yaw, target);
+                    _pivotTime = 0f;
+                }
+                _localDirection = command.LocalDirection;
+                _hadDirection = true;
+            }
+            else _hadDirection = false;
+            if (!_hasTarget) return current;
+
+            // Correct for the measured pose without losing the selected winding.
+            _error += Mathf.DeltaAngle(yaw + _error, _yaw);
+            var reach = dash ? profile.dashRotationTime : profile.targetRotationReachTime;
+            var step = Mathf.SmoothDamp(0f, _error, ref _velocity, Mathf.Max(.005f, reach - _elapsed), Mathf.Infinity, dt);
+            var next = yaw + step;
+            _elapsed += dt;
+            _pivotTime += dt;
+            _error -= step;
+            if (!Turning || _error * _pivotAngle <= 0f) _pivotAngle = 0f;
+            return Quaternion.Euler(0f, next, 0f);
+        }
     }
 }

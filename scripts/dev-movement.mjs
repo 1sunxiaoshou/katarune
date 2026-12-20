@@ -1,24 +1,34 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync, rmSync } from "node:fs";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { loadNativeCharacter, loadPrefabCharacter } from "./native-character.mjs";
-import { loadDefaultRuntimePackage } from "../tests/runtimePackage.mjs";
+import { loadDefaultRuntimePackage } from "./load-default-package.mjs";
+import { checkInput, previewControls } from "./check-character.mjs";
 
 const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
-const output = resolve(".test-dist/dev-movement");
+const checking = process.argv[2] === "--check";
+const archive = /\.katarune-character$/i.test(process.argv[2] ?? "");
+const output = resolve(checking ? ".test-dist/check-character" : ".test-dist/dev-movement");
 await mkdir(output, { recursive: true });
-const file = join(output, "package.json");
-const runtime = process.argv[2]?.startsWith("prefab:")
+const stage = checking || archive ? await mkdtemp(join(tmpdir(), "katarune-check-")) : output;
+if (checking || archive) process.once("exit", () => rmSync(stage, { recursive: true, force: true, maxRetries: 3 }));
+const file = join(stage, "package.json");
+const runtime = checking
+  ? await checkInput(process.argv.slice(3), stage)
+  : archive
+  ? await checkInput([process.argv[2]], stage)
+  : process.argv[2]?.startsWith("prefab:")
   ? await loadPrefabCharacter(process.argv[2].slice(7))
   : process.argv[2]
   ? await loadNativeCharacter(process.argv[2])
   : (await loadDefaultRuntimePackage(resolve("resources/characters/default-package"))).runtime;
-const options = process.argv.slice(3);
+const options = process.argv.slice(checking ? 4 : 3);
 const kaze = options.includes("--kaze");
 const actions = options.filter(value => value !== "--kaze");
 if (actions.length > 1) throw new Error("只能预览一个动作。");
@@ -38,17 +48,20 @@ server.listen("\\\\.\\pipe\\" + pipe);
 await once(server, "listening");
 const connection = once(server, "connection");
 const child = spawn(player, [
-  "-force-d3d11", "-force-d3d11-bitblt-model", "-screen-fullscreen", "1",
+  "-force-d3d11", "-force-d3d11-bitblt-model",
+  ...(checking ? ["-screen-fullscreen", "0", "-screen-width", "900", "-screen-height", "720"]
+    : ["-screen-fullscreen", "1", "-window-mode", "borderless"]),
   ...(kaze ? ["--kaze"] : []),
   ...(preview ? ["--action", preview.id] : []),
-  "-window-mode", "borderless", "-logFile", join(output, "player.log"), "--exit-on-error",
+  "-logFile", join(output, "player.log"), "--exit-on-error",
 ], {
   cwd: dirname(player), stdio: "ignore",
   env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_CHARACTER_PACKAGE: file },
 });
-let active = false;
+let active = false, controls;
+const log = join(output, "player.log");
 const timeout = setTimeout(() => {
-  console.error("启动超时，请检查 .test-dist/dev-movement/player.log");
+  console.error("启动超时，请检查", log);
   child.kill();
 }, 45000);
 const stop = () => child.kill();
@@ -56,7 +69,7 @@ process.once("SIGINT", stop);
 const closed = once(child, "close");
 try {
   const connected = await Promise.race([connection, closed.then(() => null)]);
-  if (!connected) throw new Error("Player 启动失败，请检查 .test-dist/dev-movement/player.log");
+  if (!connected) throw new Error("Player 启动失败，请检查 " + log);
   const [socket] = connected;
   server.close();
   const send = message => socket.write(JSON.stringify(message) + "\n");
@@ -64,7 +77,14 @@ try {
   let selected = false;
   for await (const line of createInterface({ input: socket })) {
     const message = JSON.parse(line);
-    if (message.type === "ready" && preview) {
+    if (checking) {
+      if (message.type === "ready" && !active) {
+        clearTimeout(timeout);
+        active = true;
+        controls = previewControls(message.capabilities, runtime.aiWhitelist, send, stop, stage);
+      }
+      controls?.receive(message);
+    } else if (message.type === "ready" && preview) {
       // Keep the motor disabled so it cannot replace a single-clip preview with input.
       send({ type: "window-layout", value: JSON.stringify({
         requestId, mode: "immersive", cameraView: "fullbody", applyGeometry: false, adjusting: false,
@@ -86,8 +106,9 @@ try {
       } else if (active && !preview && !message.adjusting) break;
     }
   }
-  if (!active) throw new Error("未能进入移动测试场，请检查 .test-dist/dev-movement/player.log");
+  if (!active) throw new Error("Player 未就绪，请检查 " + log);
 } finally {
+  controls?.close();
   clearTimeout(timeout);
   if (server.listening) server.close();
   if (child.exitCode === null) child.kill();

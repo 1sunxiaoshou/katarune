@@ -703,6 +703,8 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   cancelAsr(request: { requestId: string }): void;
   startAvatar(request: import("./avatar").AvatarBinding): Promise<import("./avatar").AvatarStatus>;
   stopAvatar(): Promise<import("./avatar").AvatarStatus>;
+  getAvatarVideo(): Promise<import("./avatarVideo").AvatarVideo>;
+  setAvatarVideo(value: import("./avatarVideo").AvatarVideo): Promise<import("./avatarVideo").AvatarVideo>;
   getAvatarStatus(): Promise<import("./avatar").AvatarStatus>;
   setAvatarVoiceState(request: import("./avatar").AvatarVoiceStateRequest): Promise<void>;
   controlAvatarPlayback(request: import("./avatar").AvatarPlaybackControlRequest): Promise<void>;

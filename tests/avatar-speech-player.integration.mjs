@@ -1,3 +1,4 @@
+import { loadInteractionFixture } from "./runtimePackage.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
@@ -8,6 +9,9 @@ import { dirname, resolve, join } from "node:path";
 const executable = resolve("unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
 const output = resolve(".test-dist/avatar-speech", `${Date.now()}`);
 await mkdir(output, { recursive: true });
+const { runtime, actionIds } = await loadInteractionFixture(resolve("resources/characters/default-package"));
+const packageFile = join(output, "package.json");
+await writeFile(packageFile, JSON.stringify(runtime));
 const pipe = `katarune-speech-test-${randomUUID()}`;
 let socket, child;
 const messages = [];
@@ -37,7 +41,7 @@ try {
   child = spawn(executable, ["--opaque-window", "-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "720",
     "-logFile", join(output, "player.log"), "--exit-on-error"], {
     cwd: dirname(executable), windowsHide: false, stdio: "ignore",
-    env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_SPEECH_CAPTURE: output,
+    env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_CHARACTER_PACKAGE: packageFile, KATARUNE_SPEECH_CAPTURE: output,
       KATARUNE_SPEECH_CLOSEUP: process.argv.includes("--closeup") ? "1" : "0" },
   });
   const ready = await wait(m => m.type === "ready");
@@ -55,7 +59,7 @@ try {
     event({ type: "text-end", id: `text-${i}` });
     if (i === 0) {
       event({ type: "tool-input-available", toolCallId: "action-1", toolName: "avatar_action" });
-      send({ id: randomUUID(), operation: "action", value: ready.capabilities.actions[0].id, toolCallId: "action-1", allowSpeech: false });
+      send({ id: randomUUID(), operation: "action", value: actionIds.greet, toolCallId: "action-1", allowSpeech: false });
     }
   }
   // Deliberately make later audio ready first. It must remain behind the first dialogue and action.

@@ -61,6 +61,7 @@ namespace Katarune.Avatar
         public float Blink;
         public float GazeYaw;
         public float GazePitch;
+        public bool TrackingActive;
         public Vector2 HeadGaze;
         public Vector2 ProceduralGazeCompensation;
         public float Happy;
@@ -333,6 +334,7 @@ namespace Katarune.Avatar
             _frame.Expression = _expression;
             _frame.GazeYaw = gaze.Eyes.x;
             _frame.GazePitch = gaze.Eyes.y;
+            _frame.TrackingActive = GazeTrackingMode != AvatarGazeTrackingMode.None;
             _frame.HeadGaze = gaze.Head;
             _frame.ProceduralGazeCompensation = Vector2.zero;
             _frame.Happy = _expressionWeights[0];

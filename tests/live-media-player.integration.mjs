@@ -38,7 +38,9 @@ const danmaku = [
   ['长昵称测试观众', '这是一条用于检查昵称和正文是否在同一段里换行的合成弹幕，<b>这里也是普通文字</b>。'],
 ];
 const characterRoot=resolve('resources/characters/default-package'), packageFile=join(output,'avatar-package.json');
-const { runtime: characterPackage } = await loadDefaultRuntimePackage(characterRoot);
+const { runtime: characterPackage } = process.env.KATARUNE_ORIGINAL_OUTPUT
+  ? await (await import("../scripts/build-original.mjs")).originalPackage(process.env.KATARUNE_ORIGINAL_OUTPUT)
+  : await loadDefaultRuntimePackage(characterRoot);
 await writeFile(packageFile, JSON.stringify(characterPackage));
 const messages=[]; let socket, child, playerFailure; let previews=0;
 const server=createServer(connection=>{

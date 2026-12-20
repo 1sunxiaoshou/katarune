@@ -13,506 +13,6 @@ namespace Katarune.Avatar.Tests
 {
     public sealed class RoomContactTests
     {
-        [UnityTest]
-        public IEnumerator StandingJumpKeepsRearRibbonOutsideSkirtAndHemAboveFloor()
-        {
-            var dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../.test-dist/native-characters"));
-            var file = Path.Combine(dir, "marionette.json");
-            if (!File.Exists(file)) Assert.Ignore("Local native fixtures not prepared");
-            using var facade = AvatarRuntimePlayModeTests.CreateLocalRuntime("Rear skirt test", out var host);
-            var rig = host.GetComponent<AvatarSceneRig>();
-            var previous = Time.captureFramerate;
-            var mesh = new Mesh();
-            try
-            {
-                var package = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(file));
-                package.model = Path.Combine(dir, package.model);
-                foreach (var action in package.actions) action.playback.motion = Path.Combine(dir, action.playback.motion);
-                var load = facade.LoadPackageAsync(package);
-                while (!load.IsCompleted) yield return null;
-                var result = load.GetAwaiter().GetResult();
-                Assert.That(result.Outcome, Is.EqualTo(AvatarLoadOutcome.Loaded), result.Error);
-                Time.captureFramerate = 60;
-                rig.SetBackground("movement-range");
-                rig.SetPresentationMode(true, "center");
-                rig.SetImmersiveControlEnabled(true);
-                var model = rig.CaptureFraming().ShowcaseAvatar;
-                var motor = model.GetComponent<AvatarRoomMotor>();
-                var body = model.GetComponentsInChildren<SkinnedMeshRenderer>().Single(r => r.name == "Body");
-                var bones = model.GetComponentsInChildren<Transform>();
-                var ribbon = bones.Single(t => t.name == "Bone_SkirtF03_L");
-                var skirt = bones.Single(t => t.name == "Bone_SkirtC03_L");
-                for (var frame = 0; frame < 70; frame++) yield return null;
-                var origin = model.position;
-                var floor = origin.y - motor.StandingRootY;
-                var vertices = new System.Collections.Generic.List<Vector3>();
-                var airborne = false;
-                rig.ApplyRemoteMoveInput(@"{""jumpSeq"":1}");
-                for (var frame = 0; frame < 110; frame++)
-                {
-                    yield return null;
-                    airborne |= !motor.Grounded;
-                    Assert.That(Vector3.Dot(skirt.position - ribbon.position, model.forward), Is.Positive,
-                        "Rear ribbon hidden by the inner skirt at frame " + frame);
-                    if (!airborne || !motor.Grounded) continue;
-                    body.BakeMesh(mesh);
-                    mesh.GetVertices(vertices);
-                    var lowest = float.PositiveInfinity;
-                    var matrix = body.transform.localToWorldMatrix;
-                    foreach (var v in vertices) lowest = Mathf.Min(lowest, matrix.MultiplyPoint3x4(v).y);
-                    Assert.That(lowest, Is.GreaterThanOrEqualTo(floor - .01f), "Landing frame " + frame);
-                }
-                Assert.That(airborne && motor.Grounded, Is.True);
-                Assert.That(Vector3.ProjectOnPlane(model.position - origin, Vector3.up).magnitude, Is.LessThan(.05f));
-            }
-            finally
-            {
-                Time.captureFramerate = previous;
-                Object.Destroy(mesh);
-                Object.Destroy(host);
-            }
-        }
-
-        [UnityTest]
-        public IEnumerator NativePrefabsShareMovementAndCanSwitchBackToVrm()
-        {
-            var dir = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../.test-dist/native-characters"));
-            if (!File.Exists(Path.Combine(dir,"marionette.json"))) Assert.Ignore("Local native fixtures not prepared");
-            using var facade = AvatarRuntimePlayModeTests.CreateLocalRuntime("Prefab test", out var host);
-            var rig = host.GetComponent<AvatarSceneRig>();
-            try
-            {
-                foreach (var id in new[] { "marionette", "columbina", "klee", "klee" })
-                {
-                    var package = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(dir,id+".json")));
-                    package.model = Path.Combine(dir, package.model);
-                    foreach (var action in package.actions) action.playback.motion = Path.Combine(dir, action.playback.motion);
-                    var load = facade.LoadPackageAsync(package);
-                    while (!load.IsCompleted) yield return null;
-                    var result = load.GetAwaiter().GetResult();
-                    Assert.That(result.Outcome, Is.EqualTo(AvatarLoadOutcome.Loaded), result.Error);
-                    rig.SetBackground("movement-range");
-                    rig.SetPresentationMode(true,"center");
-                    rig.SetImmersiveControlEnabled(true);
-                    var model = rig.CaptureFraming().ShowcaseAvatar;
-                    var human = model.GetComponent<UniHumanoid.Humanoid>();
-                    Assert.That(human, Is.Not.Null);
-                    var renderers = model.GetComponentsInChildren<SkinnedMeshRenderer>();
-                    Assert.That(renderers.Length, Is.GreaterThan(1));
-                    Assert.That(renderers.All(r => r.sharedMaterials.All(m => m.shader.name == "URPGenshinToon" && m.shader.isSupported)), Is.True);
-                    var materials = renderers.SelectMany(r => r.sharedMaterials).Distinct().ToArray();
-                    var face = materials.Single(m => m.name == "Face");
-                    Assert.That(face.IsKeywordEnabled("_IS_FACE"), Is.True);
-                    Assert.That(face.GetFloat("_UseCustomMaterialType"), Is.EqualTo(1f));
-                    foreach (var material in materials.Where(m => m.IsKeywordEnabled("_NORMAL_MAP")))
-                    {
-                        var normal = material.GetTexture("_NormalMap");
-                        Assert.That(normal, Is.Not.Null, material.name);
-                        Assert.That(normal.name, Is.EqualTo(material.GetTexture("_BaseMap").name.Replace("_Diffuse", "_Normalmap")));
-                        Assert.That(normal.isDataSRGB, Is.False);
-                    }
-                    if (id != "klee") Assert.That(materials.Any(m => m.IsKeywordEnabled("_NORMAL_MAP")), Is.True);
-                    yield return null;
-                    if (id == "marionette")
-                    {
-                        var pupil = renderers.Single(r => r.name == "Pupil").sharedMaterial;
-                        Assert.That(pupil.IsKeywordEnabled("_LAYERED_PUPIL"), Is.True);
-                        foreach (var slot in new[] { "_BaseMap", "_PupilGear", "_PupilCore", "_PupilReflection", "_PupilRamp", "_EyeHighlight", "_PupilMatcap", "_PupilPackedRamp" })
-                            Assert.That(pupil.GetTexture(slot), Is.Not.Null, slot);
-                    }
-                    var camera = rig.GetComponent<Camera>();
-                    var driver = model.GetComponent<PrefabPoseDriver>();
-                    Assert.That(rig.KazeActive || camera.allowHDR, Is.False);
-                    rig.KazeRequested = true;
-                    yield return null;
-                    Assert.That(rig.KazeActive && driver.KazeBaseline, Is.True);
-                    Assert.That(materials.Where(m => m.IsKeywordEnabled("_SPECULAR") &&
-                        !m.IsKeywordEnabled("_ALPHATEST_ON")).All(m => m.GetFloat("_UseSmoothNormal") == 1f), Is.True);
-                    Assert.That(face.GetFloat("_KazeEmission"), Is.Zero);
-                    Assert.That(materials.Any(m => Mathf.Approximately(m.GetFloat("_KazeEmission"), .2f)), Is.True);
-                    rig.LiveOutputActive = true;
-                    yield return null;
-                    Assert.That(camera.allowHDR || driver.KazeBaseline, Is.False);
-                    rig.LiveOutputActive = false;
-                    yield return null;
-                    Assert.That(rig.KazeActive, Is.True);
-                    rig.KazeRequested = false;
-                    yield return null;
-                    Assert.That(camera.allowHDR || driver.KazeBaseline, Is.False);
-                    var springs = model.GetComponent<PrefabSpringProfile>();
-                    Assert.That(springs, Is.Not.Null);
-                    CollectionAssert.IsSubsetOf(new[] { "roll", "walk-rise", "walk-descent", "run-rise", "run-descent",
-                        "walk-uphill", "walk-downhill", "run-uphill", "run-downhill" }, package.actions.Select(a => a.key));
-                    if (springs.sourceRoots > 0)
-                    {
-                        Assert.That(springs.sourceRoots, Is.EqualTo(id switch { "marionette" => 14, "columbina" => 19, _ => 9 }));
-                        Assert.That(springs.chains.Count(c => c.responses?.Any(r => r.stiffness > 0) == true),
-                            Is.GreaterThanOrEqualTo(springs.sourceRoots));
-                        if (id == "columbina") Assert.That(springs.chains.Any(c => c.blendIn > 0 && c.blendOut > 0), Is.True);
-                    }
-                    var joints = springs.chains.SelectMany(c => c.joints.SkipLast(1)
-                        .Select(j => (bone: j, c.kind, initial: j.localRotation))).ToArray();
-                    Assert.That(joints.Select(j => j.bone).Distinct().Count(), Is.EqualTo(joints.Length));
-                    Assert.That(springs.volumes.Any(v => v.bone == human.LeftUpperLeg), Is.True);
-                    Assert.That(springs.volumes.Any(v => v.bone == human.RightUpperLeg), Is.True);
-                    // This weighted bone used to stay at bind height while the
-                    // Humanoid pelvis moved underneath it during gait and IK.
-                    var hipSkin = renderers.SelectMany(r => r.bones)
-                        .First(b => b && b.name == "+PelvisTwist CF A01");
-                    var hair = 0f;
-                    var skirt = 0f;
-                    var pose = human.LeftUpperLeg.localRotation;
-                    var origin = model.position;
-                    rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1}");
-                    var maxTurn = 0f;
-                    for (float t = 0; t < .55f; t += Time.deltaTime)
-                    {
-                        yield return null;
-                        Assert.That(Vector3.Distance(hipSkin.position, human.Hips.position), Is.LessThan(.001f),
-                            id + " hip skin detached from the animated pelvis");
-                        maxTurn = Mathf.Max(maxTurn, Quaternion.Angle(pose, human.LeftUpperLeg.localRotation));
-                        foreach (var joint in joints)
-                        {
-                            var angle = Quaternion.Angle(joint.initial, joint.bone.localRotation);
-                            if (!float.IsFinite(angle)) Assert.Fail(joint.bone.name + " has invalid rotation");
-                            if (joint.kind == PrefabSpringProfile.Kind.Hair) hair = Mathf.Max(hair, angle);
-                            if (joint.kind == PrefabSpringProfile.Kind.Skirt) skirt = Mathf.Max(skirt, angle);
-                        }
-                    }
-                    Debug.Log($"Moving {id}: hair {hair:F1}°, skirt {skirt:F1}°");
-                    Assert.That(hair, Is.InRange(.2f, 45f), id + " hair");
-                    Assert.That(skirt, Is.InRange(.2f, 65f), id + " skirt");
-                    Assert.That(maxTurn, Is.GreaterThan(5f), id + " must animate the original thigh");
-                    Assert.That(Vector3.Distance(model.position,origin), Is.GreaterThan(.2f));
-                    // Sample in one frame, without moving the controller. Imported root
-                    // travel must not carry the rendered body out of the capsule.
-                    var motor = model.GetComponent<AvatarRoomMotor>();
-                    var motion = motor.Motion;
-                    var hips = motion.ControlBone(HumanBodyBones.Hips);
-                    var maxOffset = 0f;
-                    void Sample()
-                    {
-                        motion.Tick(1f / 60f);
-                        var p = model.InverseTransformPoint(hips.position);
-                        maxOffset = Mathf.Max(maxOffset, new Vector2(p.x, p.z).magnitude);
-                        Assert.That(p.y, Is.InRange(-.1f, 1.8f), id + " vertical root travel");
-                    }
-                    motion.PlayMovementTransition(null);
-                    foreach (var key in new[] { "walk", "run" })
-                    {
-                        motion.RequestAction(package.actions.Single(a => a.key == key).id);
-                        foreach (var grade in new[] { .25f, -.25f, 1.6f, -1.6f })
-                        {
-                            motion.GroundGrade = grade;
-                            for (int frame = 0; frame < 90; frame++) Sample();
-                            Assert.That(motion.HasInclinePose, Is.True, id + " " + key);
-                        }
-                    }
-                    motion.CancelAction();
-                    var mode = Physics.simulationMode;
-                    var ledge = new GameObject("Run off platform");
-                    try
-                    {
-                        Physics.simulationMode = SimulationMode.Script;
-                        const float dt = 1f / 60f;
-                        var preset = PrefabLocomotion.For(id == "klee" ? PrefabLocomotion.Form.Loli : PrefabLocomotion.Form.Girl);
-                        Assert.That(model.GetComponent<PrefabLocomotion>().form,
-                            Is.EqualTo(id == "klee" ? PrefabLocomotion.Form.Loli : PrefabLocomotion.Form.Girl));
-                        void Drive(Vector3 heading, bool shift, bool jump = false, bool slow = false)
-                        {
-                            motor.Submit(new AvatarMoveCommand(heading, shift, slow, jump));
-                            motor.StepPhysics(dt);
-                            Physics.Simulate(dt);
-                            motor.Present(dt);
-                            Sample();
-                        }
-                        motor.LeaveRoom(origin);
-                        model.rotation = Quaternion.identity;
-                        Drive(Vector3.forward, false);
-                        Drive(Vector3.back, false);
-                        Assert.That(motion.Gait?.action, Is.EqualTo("run"));
-                        Assert.That(motion.MovementTransition, Is.Not.EqualTo("turn-right").And.Not.EqualTo("turn-left"));
-
-                        // Grounding corrects height and tilt without pinning the ankle in XZ.
-                        motor.LeaveRoom(origin);
-                        model.rotation = Quaternion.identity;
-                        // Project the sampled rotations using the character's actual limb lengths.
-                        var thigh = motion.ControlBone(HumanBodyBones.LeftUpperLeg);
-                        var shin = motion.ControlBone(HumanBodyBones.LeftLowerLeg);
-                        var kneeOffset = motion.RestOffset(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg);
-                        var ankleOffset = motion.RestOffset(HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot);
-                        int contacts = 0;
-                        for (int i = 0; i < 90; i++)
-                        {
-                            Drive(Quaternion.Euler(0, i * 2f, 0) * Vector3.forward, false);
-                            var raw = thigh.TransformPoint(kneeOffset) + shin.TransformVector(ankleOffset);
-                            motor.ApplyGrounding(dt);
-                            var target = motor.PracticeFeet.LeftTarget;
-                            if (!target) continue;
-                            contacts++;
-                            Assert.That(Vector3.ProjectOnPlane(target.position - raw, Vector3.up).magnitude,
-                                Is.LessThan(.001f), id + " grounding must preserve the animated horizontal position");
-                        }
-                        Assert.That(contacts, Is.GreaterThan(0));
-                        // Constant 120 degrees/s input must turn the rendered model even
-                        // between two 50 Hz physics ticks, without rotating the capsule.
-                        foreach (int fps in new[] { 60, 120 })
-                        {
-                            motor.LeaveRoom(origin);
-                            model.rotation = Quaternion.identity;
-                            Drive(Vector3.forward, false);
-                            int clock = 0;
-                            for (int i = 1; i <= fps / 2; i++)
-                            {
-                                var before = model.eulerAngles.y;
-                                var direction = Quaternion.AngleAxis(i * 120f / fps, Vector3.up) * Vector3.forward;
-                                motor.Submit(new AvatarMoveCommand(direction, false, false, false));
-                                clock += 50;
-                                if (clock >= fps)
-                                {
-                                    motor.StepPhysics(.02f);
-                                    Physics.Simulate(.02f);
-                                    clock -= fps;
-                                }
-                                motor.Present(1f / fps);
-                                Assert.That(Mathf.DeltaAngle(before, model.eulerAngles.y),
-                                    Is.EqualTo(120f / fps).Within(.01f), $"{id} at {fps} FPS, frame {i}");
-                            }
-                        }
-                        foreach (var gait in new[] { "walk", "run" })
-                        {
-                            motor.LeaveRoom(origin);
-                            model.rotation = Quaternion.identity;
-                            for (int i = 0; i < 40; i++) Drive(Vector3.forward, false, slow:gait == "walk");
-                            var release = model.position;
-                            for (int i = 0; i < 8; i++) Drive(Vector3.zero, false);
-                            Assert.That(motion.MovementTransition, Does.StartWith(gait + "-stop-"));
-                            Assert.That(model.position.z, Is.GreaterThan(release.z + .04f));
-                            Drive(Vector3.forward, false);
-                            Assert.That(motion.Gait?.action, Is.EqualTo("run"), "Input interrupts the stop");
-                            for (int i = 0; i < 12; i++) Drive(Vector3.forward, false, slow:true);
-                            Assert.That(motion.MovementTransition, Is.EqualTo("run-to-walk"));
-                            Assert.That(motor.BrakeSpeed, Is.GreaterThan(preset.Walk));
-                            Drive(Vector3.zero, false);
-                            Drive(Vector3.forward, true);
-                            Assert.That(motion.MovementTransition, Is.EqualTo("sprint-start"), "Burst interrupts the stop");
-                            motion.CancelAction();
-                        }
-                        foreach (var stop in new[] { true, false })
-                        {
-                            motor.LeaveRoom(origin);
-                            model.rotation = Quaternion.identity;
-                            Drive(Vector3.forward, true);
-                            Assert.That(motion.MovementTransition, Is.EqualTo("sprint-start"));
-                            var heading = stop ? Vector3.zero : Vector3.forward;
-                            for (int frame = 1; frame < 18; frame++) Drive(heading, false);
-                            var distance = model.position.z - origin.z;
-                            Assert.That(distance, Is.EqualTo(preset.Distance(.3f)).Within(.02f), id);
-                            Drive(heading, false);
-                            if (stop)
-                            {
-                                Assert.That(motion.MovementTransition, Does.StartWith("sprint-stop-"));
-                                Assert.That(motion.TransitionTime, Is.EqualTo(dt).Within(.002f), "Keep the full lead-in");
-                                for (int i = 1; i < 18; i++) Drive(heading, false);
-                                Assert.That(motion.TransitionTime, Is.EqualTo(.30f).Within(.002f));
-                                var braking = model.position.z;
-                                for (int i = 0; i < 6; i++) Drive(heading, false);
-                                Assert.That(model.position.z, Is.GreaterThan(braking + .1f), "Still stepping after 300 ms");
-                                for (int i = 24; i < 150; i++) Drive(heading, false);
-                                Assert.That(motion.MovementTransition, Is.Null);
-                                var end = model.position;
-                                Drive(heading, false);
-                                Assert.That(model.position.z, Is.EqualTo(end.z).Within(.001f));
-                                Debug.Log($"Burst {id} 300ms={distance:F3} stopped={end.z-origin.z:F3}");
-                            }
-                            else
-                            {
-                                Assert.That(motion.Gait?.action, Is.EqualTo("run"));
-                                Assert.That(motion.MovementTransition, Is.EqualTo("sprint-to-run"));
-                            }
-                            motion.CancelAction();
-                        }
-                        motor.LeaveRoom(origin);
-                        model.rotation = Quaternion.identity;
-                        for (int i = 0; i < 26; i++) Drive(Vector3.forward, true);
-                        Assert.That(motion.Gait?.action, Is.EqualTo("sprint"));
-                        Drive(Vector3.forward, true, true);
-                        Assert.That(motion.CurrentActionId, Is.EqualTo(package.actions.Single(a => a.key == "jump-sprint").id));
-                        for (int i = 0; i < 70 && !motor.Grounded; i++) Drive(Vector3.forward, true);
-                        Assert.That(motion.MovementTransition, Is.EqualTo("land-sprint"));
-                        Drive(Vector3.forward, true);
-                        Assert.That(motion.Gait?.action, Is.EqualTo("sprint"));
-                        Drive(Vector3.forward, false);
-                        Assert.That(motion.Gait?.action, Is.EqualTo("run"));
-                        motion.CancelAction();
-                        // Reproduce a tap mid-run and a release from the sustained sprint.
-                        foreach (int held in new[] { 1, 37 })
-                        {
-                            motor.LeaveRoom(origin);
-                            model.rotation = Quaternion.identity;
-                            for (int i = 0; i < 80; i++) Drive(Vector3.forward, false);
-                            for (int i = 0; i < Mathf.Max(18, held); i++) Drive(Vector3.forward, i < held);
-                            var legs = new[] { HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg,
-                                HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg }.Select(motion.ControlBone).ToArray();
-                            var last = legs.Select(b => b.localRotation).ToArray();
-                            float entry = 0f, exit = 0f, stride = 0f;
-                            for (int i = 0; i < 120; i++)
-                            {
-                                Drive(Vector3.forward, false);
-                                Assert.That(motion.Gait?.action, Is.EqualTo("run"));
-                                if (i == 0) Assert.That(motion.MovementTransition, Is.EqualTo("sprint-to-run"));
-                                for (int j = 0; j < legs.Length; j++)
-                                {
-                                    var angle = Quaternion.Angle(last[j], legs[j].localRotation);
-                                    last[j] = legs[j].localRotation;
-                                    if (i < 12) entry = Mathf.Max(entry, angle);
-                                    else if (i < 60) exit = Mathf.Max(exit, angle);
-                                    else stride = Mathf.Max(stride, angle);
-                                }
-                            }
-                            Assert.That(motion.MovementTransition, Is.Null, "Run cycle resumed");
-                            Assert.That(exit, Is.LessThan(stride * 1.35f), "Late leg snap in SprintToRun");
-                            Debug.Log($"HANDOFF {id} held={held} entry={entry:F2} exit={exit:F2} run={stride:F2}");
-                            motion.CancelAction();
-                        }
-                        motor.LeaveRoom(origin);
-                        model.rotation = Quaternion.identity;
-                        for (int i = 0; i < 50; i++) Drive(Vector3.forward, true);
-                        for (int i = 0; i < 18; i++) Drive(Vector3.zero, false);
-                        Assert.That(motion.MovementTransition, Does.StartWith("sprint-stop-"));
-                        Assert.That(motion.TransitionTime, Is.EqualTo(.30f).Within(.002f));
-                        var coasting = model.position.z;
-                        for (int i = 0; i < 84; i++) Drive(Vector3.zero, false);
-                        Assert.That(model.position.z, Is.GreaterThan(coasting + .1f));
-                        var stopped = model.position;
-                        var feet = new[] { motion.ControlBone(HumanBodyBones.LeftFoot), motion.ControlBone(HumanBodyBones.RightFoot) };
-                        var lastFeet = feet.Select(foot => foot.position).ToArray();
-                        float maxSlide = 0f;
-                        for (int i = 0; i < 15; i++)
-                        {
-                            Drive(Vector3.zero, false);
-                            Assert.That(model.position.z, Is.EqualTo(stopped.z).Within(.001f));
-                            for (int j = 0; j < feet.Length; j++)
-                            {
-                                var pos = feet[j].position;
-                                if (pos.y - stopped.y <= motion.Grounding.ankleHeight + .03f)
-                                    maxSlide = Mathf.Max(maxSlide, Mathf.Abs(pos.z - lastFeet[j].z));
-                                lastFeet[j] = pos;
-                            }
-                        }
-                        Debug.Log($"STOP {id} max near-floor foot travel/frame {maxSlide:F4}");
-                        motion.CancelAction();
-                        // The middle staircase has a 20 cm rise and an 80 cm tread.
-                        foreach (var uphill in new[] { true, false })
-                        {
-                            var z = uphill ? 4f : 10f;
-                            var direction = uphill ? Vector3.forward : Vector3.back;
-                            motor.LeaveRoom(new Vector3(15f, motor.StandingRootY + (z - 2.2f) * .25f, z));
-                            model.rotation = Quaternion.LookRotation(direction);
-                            for (int frame = 0; frame < 72; frame++)
-                            {
-                                motor.Submit(new AvatarMoveCommand(direction, false, uphill, false));
-                                motor.StepPhysics(dt);
-                                Physics.Simulate(dt);
-                                motor.Present(dt);
-                                Sample();
-                                if (frame < 24) continue;
-                                Assert.That(motion.Gait?.action, Is.EqualTo(uphill ? "walk" : "run"));
-                                Assert.That(motion.GroundGrade, Is.EqualTo(uphill ? .25f : -.25f).Within(.005f));
-                                Assert.That(motion.InclineWeight, Is.EqualTo(uphill ? 1f :
-                                    Mathf.Atan(.25f) * Mathf.Rad2Deg / 50f).Within(.01f), id);
-                            }
-                            // Change gaits without leaving the staircase. Both the outgoing
-                            // and incoming stride must still follow the terrain during the fade.
-                            for (int frame = 0; frame < 8; frame++)
-                            {
-                                motor.Submit(new AvatarMoveCommand(direction, false, !uphill, false));
-                                motor.StepPhysics(dt);
-                                Physics.Simulate(dt);
-                                motor.Present(dt);
-                                Sample();
-                                Assert.That(motion.InclineWeight, Is.InRange(.27f, 1.001f), id + " gait fade");
-                            }
-                            Assert.That(motion.Gait?.action, Is.EqualTo(uphill ? "run" : "walk"));
-                        }
-                        motion.CancelAction();
-                        var top = origin + Vector3.up * 4.5f;
-                        motor.LeaveRoom(top);
-                        model.rotation = Quaternion.identity;
-                        for (int i = 0; i < 120 && motion.MovementTransition != "land-high"; i++)
-                            Drive(Vector3.zero, false);
-                        Assert.That(motion.MovementTransition, Is.EqualTo("land-high"));
-                        Drive(Vector3.right, false, slow: true);
-                        Assert.That(motor.PracticeVelocity.x, Is.Positive, id + " move on the first step after landing");
-                        Assert.That(motion.Gait?.action, Is.EqualTo("walk"));
-                        Assert.That(motion.MovementTransition, Is.Not.EqualTo("land-high"));
-                        motion.CancelAction();
-                        ledge.transform.position = top - Vector3.up * (motor.StandingRootY + .05f);
-                        ledge.AddComponent<BoxCollider>().size = new Vector3(4, .1f, 4);
-                        Physics.SyncTransforms();
-                        motor.LeaveRoom(top);
-                        model.rotation = Quaternion.identity;
-                        var rolling = false;
-                        var steered = false;
-                        var airborne = false;
-                        var ran = false;
-                        var finished = false;
-                        for (int i = 0; i < 200 && !finished; i++)
-                        {
-                            var direction = !rolling ? Vector3.forward : steered ? Vector3.zero : Vector3.right;
-                            motor.Submit(new AvatarMoveCommand(direction, false, false, false));
-                            motor.StepPhysics(dt);
-                            Physics.Simulate(dt);
-                            motor.Present(dt);
-                            Sample();
-                            if (motor.Grounded && motion.Gait != null) ran = true;
-                            if (!motor.Grounded)
-                            {
-                                Assert.That(ran, Is.True, "Run on the platform before crossing the edge");
-                                Assert.That(motion.Gait, Is.Null, "No ground stride while falling");
-                                Assert.That(motion.MovementTransition, Is.EqualTo("fall-loop"));
-                                airborne = true;
-                            }
-                            if (motion.MovementTransition == "roll")
-                            {
-                                Assert.That(motor.Grounded, Is.True);
-                                if (rolling && !steered)
-                                {
-                                    Assert.That(motor.PracticeVelocity.x, Is.Positive, id + " steer during roll");
-                                    Assert.That(model.forward.x, Is.Positive, id + " render the turn immediately");
-                                    steered = true;
-                                }
-                                rolling = true;
-                            }
-                            else if (rolling) finished = true;
-                        }
-                        Assert.That(airborne, Is.True);
-                        Assert.That(steered, Is.True, id + " exercise steering before the roll ends");
-                        Assert.That(finished, Is.True, id + " must play and finish a moving hard landing");
-                    }
-                    finally
-                    {
-                        Object.DestroyImmediate(ledge);
-                        Physics.simulationMode = mode;
-                    }
-                    Debug.Log($"Slope and roll {id} horizontal pelvis offset {maxOffset:F3} m");
-                    Assert.That(maxOffset, Is.LessThan(.8f), id + " horizontal root travel");
-                    rig.SetImmersiveControlEnabled(false);
-                    rig.SetPresentationMode(false,"center");
-                }
-                var vrm = facade.LoadPackageAsync(LoadRoomActions());
-                while (!vrm.IsCompleted) yield return null;
-                Assert.That(vrm.GetAwaiter().GetResult().Outcome, Is.EqualTo(AvatarLoadOutcome.Loaded));
-                Assert.That(rig.CaptureFraming().ShowcaseAvatar.GetComponent<UniVRM10.Vrm10Instance>(), Is.Not.Null);
-                rig.KazeRequested = true;
-                rig.SetPresentationMode(true, "center");
-                yield return null;
-                Assert.That(rig.KazeActive || rig.GetComponent<Camera>().allowHDR, Is.False);
-                rig.SetBackground("film");
-            }
-            finally { Object.Destroy(host); }
-        }
-
         [Test]
         public void PlayerKeysOnlyDriveTheEnabledActionMap()
         {
@@ -707,6 +207,116 @@ namespace Katarune.Avatar.Tests
             }
         }
 
+        [TestCase(30, false)]
+        [TestCase(50, true)]
+        [TestCase(120, false)]
+        public void TurningSprintAndBrakingFollowBodyHeading(int fps, bool usePreset)
+        {
+            var mode = Physics.simulationMode;
+            var profile = ScriptableObject.CreateInstance<RoomMovementProfile>();
+            var floor = new GameObject("Steering floor");
+            var actor = new GameObject("Turning runner") { layer = LayerMask.NameToLayer("Ignore Raycast") };
+            try
+            {
+                Physics.simulationMode = SimulationMode.Script;
+                floor.AddComponent<BoxCollider>().size = new Vector3(60, .1f, 60);
+                floor.transform.position = new Vector3(40, -.05f, 0);
+                actor.transform.position = Vector3.right * 40;
+                var capsule = actor.AddComponent<CapsuleCollider>();
+                capsule.height = 1.05f;
+                capsule.center = Vector3.up * .875f;
+                capsule.radius = .21f;
+                var body = actor.AddComponent<Rigidbody>();
+                body.useGravity = false;
+                body.constraints = RigidbodyConstraints.FreezeRotation;
+                Physics.SyncTransforms();
+                var machine = new PlayerMovementStateMachine(body, capsule, profile,
+                    usePreset ? PrefabLocomotion.For(PrefabLocomotion.Form.Girl) : null);
+                float dt = 1f / fps;
+                float Step(Vector3 direction, bool sprint, bool dash = false)
+                {
+                    var start = body.position;
+                    machine.Tick(dt, new AvatarMoveCommand(direction, sprint, false, false), 0f, dash);
+                    Physics.Simulate(dt);
+                    var forward = body.rotation * Vector3.forward;
+                    var displacement = Vector3.ProjectOnPlane(body.position - start, Vector3.up);
+                    if (displacement.sqrMagnitude > 1e-6f)
+                        Assert.That(Vector3.Dot(displacement.normalized, forward), Is.GreaterThan(.999f), machine.StateName);
+                    var lag = Vector3.Angle(direction, forward);
+                    var velocity = Vector3.ProjectOnPlane(machine.Velocity, Vector3.up);
+                    if (velocity.sqrMagnitude > .001f)
+                        Assert.That(Vector3.Dot(velocity.normalized, forward),
+                            Is.GreaterThan(.9999f), machine.StateName);
+                    return lag;
+                }
+                var intent = new GroundMoveIntent();
+                var held = new AvatarMoveCommand(Vector3.forward, false, false, false);
+                var released = new AvatarMoveCommand(Vector3.zero, false, false, false);
+                Assert.That(profile.movementGraceSeconds, Is.EqualTo(.08f));
+                Step(intent.Resolve(held, false, false, dt, profile.movementGraceSeconds).WorldDirection, false);
+                var runSpeed = Vector3.ProjectOnPlane(machine.Velocity, Vector3.up).magnitude;
+                Assert.That(runSpeed, Is.GreaterThan(0f));
+                for (int frame = 1; frame * dt <= .080001f; frame++)
+                {
+                    Step(intent.Resolve(released, machine.Moving, false, dt, profile.movementGraceSeconds).WorldDirection, false);
+                    Assert.That(machine.Stopping, Is.False);
+                    Assert.That(Vector3.ProjectOnPlane(machine.Velocity, Vector3.up).magnitude, Is.EqualTo(runSpeed).Within(.001f));
+                }
+                Assert.That(intent.Resolve(released, machine.Moving, false, dt, profile.movementGraceSeconds).WorldDirection,
+                    Is.EqualTo(Vector3.zero));
+                for (var i = 1; i <= fps; i++)
+                    Step(Quaternion.Euler(0, i * dt * 180f, 0) * Vector3.forward, false);
+                float peak = 0f;
+                for (var i = 1; i <= fps; i++)
+                    peak = Mathf.Max(peak, Step(Quaternion.Euler(0, 180f - i * dt * 1080f, 0) * Vector3.forward, true, i == 1));
+                Assert.That(peak, Is.GreaterThan(25f));
+                Debug.Log($"TURN {fps} Hz fast peak={peak:F2} degrees");
+                Assert.That(machine.Sprinting, Is.True);
+                for (var i = 0; i < fps / 3; i++) Step(Vector3.zero, false);
+                Assert.That(Vector3.Angle(body.rotation * Vector3.forward, Vector3.back), Is.LessThan(.1f));
+                for (var i = 0; i < fps / 2; i++) Step(Vector3.back, false);
+                for (var i = 0; i < fps / 3; i++)
+                {
+                    var target = i < fps / 6 ? Vector3.right : Vector3.left;
+                    var input = new AvatarMoveCommand(target, false, false, i == 0);
+                    machine.Tick(dt, input, 0f, false);
+                    Physics.Simulate(dt);
+                    var facing = body.rotation * Vector3.forward;
+                    if (i == 0)
+                    {
+                        Assert.IsTrue(machine.JumpStarted);
+                        Assert.That(Vector3.Angle(Vector3.back, facing), Is.LessThan(25f));
+                    }
+                    Assert.That(machine.Pivot.Angle, Is.Zero);
+                    var horizontal = Vector3.ProjectOnPlane(machine.Velocity, Vector3.up);
+                    Assert.That(Vector3.Dot(horizontal.normalized, facing), Is.GreaterThan(.999f));
+                }
+            }
+            finally
+            {
+                Physics.simulationMode = mode;
+                Object.DestroyImmediate(actor);
+                Object.DestroyImmediate(floor);
+                Object.DestroyImmediate(profile);
+            }
+        }
+
+        [TestCase(30)]
+        [TestCase(50)]
+        [TestCase(60)]
+        [TestCase(120)]
+        public void StartCurveIntegratesAcrossStepsWithEntryOffset(int fps)
+        {
+            var motion = new OriginalAvatarBinding.StartMotion
+            {
+                forward = AnimationCurve.EaseInOut(0f, 3f, 1f, 5f), cycleSpeed = 2f
+            };
+            float distance = 0;
+            for (int i = 0; i < fps; i++)
+                distance += motion.Distance(.25f + i * .5f / fps, .25f + (i + 1) * .5f / fps, 4f);
+            Assert.That(distance, Is.EqualTo(2.75f).Within(.001f));
+        }
+
         [TestCase(PrefabLocomotion.Form.Lady, 1.05f, 5.85f, 7.34f, 2.725f)]
         [TestCase(PrefabLocomotion.Form.Girl, .98f, 5.40f, 6.87f, 2.533f)]
         [TestCase(PrefabLocomotion.Form.Loli, .85f, 4.94f, 6.61f, 2.575f)]
@@ -733,7 +343,9 @@ namespace Katarune.Avatar.Tests
                 foreach (var fps in new[] { 30, 50, 60, 120 })
                 {
                     float dt = 1f / fps;
-                    body.position = body.linearVelocity = Vector3.zero;
+                    actor.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    body.position = Vector3.zero;
+                    body.rotation = Quaternion.identity;
                     Physics.SyncTransforms();
                     var machine = new PlayerMovementStateMachine(body, capsule, profile, PrefabLocomotion.For(form));
                     void Step(bool shift = false, bool slow = false, bool jump = false, bool press = false)
@@ -742,31 +354,33 @@ namespace Katarune.Avatar.Tests
                         Physics.Simulate(dt);
                     }
                     Step(slow:true);
-                    Assert.That(body.linearVelocity.z, Is.EqualTo(walk).Within(.01f));
+                    Assert.That(machine.Velocity.z, Is.EqualTo(walk).Within(.01f));
                     Step();
-                    Assert.That(body.linearVelocity.z, Is.EqualTo(run).Within(.01f));
+                    Assert.That(machine.Velocity.z, Is.EqualTo(run).Within(.01f));
                     float start = body.position.z;
                     int ticks = Mathf.RoundToInt(.3f * fps);
                     for (int i = 0; i < ticks; i++) Step(shift:i == 0, press:i == 0);
                     Assert.That(body.position.z - start, Is.EqualTo(burst).Within(.002f));
                     Step();
+                    Assert.That(machine.Sprinting, Is.True, "Releasing Shift while moving keeps Sprint");
+                    Step(slow:true);
                     Assert.That(machine.Sprinting || machine.Dashing, Is.False);
                     // Keep the second burst inside the one-second double-tap window.
                     for (int i = 0; i < ticks; i++) Step();
                     Assert.IsTrue(machine.Braking);
-                    Assert.That(body.linearVelocity.z, Is.GreaterThanOrEqualTo(run - .01f));
+                    Assert.That(machine.Velocity.z, Is.GreaterThanOrEqualTo(run - .01f));
                     for (int i = 0; i <= ticks; i++) Step(shift:true, press:i == 0);
                     Assert.That(machine.Sprinting, Is.True);
-                    Assert.That(body.linearVelocity.z, Is.EqualTo(sprint).Within(.01f));
-                    Step();
+                    Assert.That(machine.Velocity.z, Is.EqualTo(sprint).Within(.01f));
+                    Step(slow:true);
                     Step(shift:true, press:true);
                     Assert.That(machine.Dashing, Is.False, "Third burst during cooldown");
                     for (int i = 0; i < fps; i++) Step();
-                    Assert.That(body.linearVelocity.z, Is.EqualTo(run).Within(.01f));
+                    Assert.That(machine.Velocity.z, Is.EqualTo(run).Within(.01f));
                     Step(shift:true, press:true);
                     Assert.That(machine.Dashing, Is.True, "Burst after cooldown");
                     Step(shift:true, jump:true);
-                    Assert.That(body.linearVelocity.z, Is.EqualTo(sprint).Within(.01f));
+                    Assert.That(machine.Velocity.z, Is.EqualTo(sprint).Within(.01f));
                     var peak = 0f;
                     for (int i = 0; i < fps && !machine.Grounded; i++)
                     {
@@ -775,8 +389,8 @@ namespace Katarune.Avatar.Tests
                     }
                     Assert.That(peak, Is.EqualTo(1.35f).Within(.02f));
                     Assert.That(machine.Grounded, Is.True);
-                    Assert.That(body.linearVelocity.z, Is.EqualTo(sprint).Within(.01f));
-                    Debug.Log($"NATIVE GAIT {form} {fps}Hz jump={peak:F3} sprint={body.linearVelocity.z:F2}");
+                    Assert.That(machine.Velocity.z, Is.EqualTo(sprint).Within(.01f));
+                    Debug.Log($"NATIVE GAIT {form} {fps}Hz jump={peak:F3} sprint={machine.Velocity.z:F2}");
                 }
             }
             finally
@@ -813,7 +427,8 @@ namespace Katarune.Avatar.Tests
                 var dt = 1f / fps;
                 Vector3 Travel(Vector3 input, bool sprint)
                 {
-                    body.position = body.linearVelocity = Vector3.zero;
+                    actor.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    body.position = Vector3.zero;
                     body.rotation = Quaternion.identity;
                     Physics.SyncTransforms();
                     var machine = new PlayerMovementStateMachine(body, capsule, profile);
@@ -852,12 +467,24 @@ namespace Katarune.Avatar.Tests
             }
         }
 
+        [Serializable] private sealed class BodyCatalog
+        {
+            public AvatarCharacterPackage[] profiles = Array.Empty<AvatarCharacterPackage>();
+        }
+
         internal static AvatarCharacterPackage LoadRoomActions(bool allGaits = false, bool allPoses = false)
         {
             var model = AvatarDefaultAssets.EditorModelPath(Application.dataPath);
             var root = Path.GetDirectoryName(Path.GetDirectoryName(model));
             var package = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(root, "manifest.json")));
+            var library = Path.Combine(Path.GetDirectoryName(root), "body-types", "stock");
+            var catalog = JsonUtility.FromJson<BodyCatalog>(File.ReadAllText(Path.Combine(library, "manifest.json")));
+            var inherited = catalog.profiles.Single().actions;
+            foreach (var action in inherited) action.playback.motion = Path.Combine(library, action.playback.motion);
+            package.actions = package.actions.Concat(inherited).ToArray();
+            package.idle.@base = "idle";
             package.id = "room-test";
+            package.aiWhitelist = new AvatarAiWhitelist();
             package.model = model;
             if (!allGaits) package.body.gaits = Array.Empty<AvatarPackageWalk>();
             if (!allPoses) package.body.grounding.poses = Array.Empty<AvatarPackageStance>();

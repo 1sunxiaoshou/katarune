@@ -4,6 +4,7 @@ import type { RuntimeCharacterPackage } from "../../shared/characterPackages";
 import { writeFileSync } from "node:fs";
 import type { AvatarPresentation, AvatarWindowReport, DesktopMoveInput, DesktopRect } from "../../shared/avatarDesktop";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { createServer, type Server, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -71,8 +72,7 @@ export class AvatarService {
   }
   private diagnosticSource = { source: "unity" as const, processInstanceId: randomUUID() };
   private packageResolver?: (characterId: string) => RuntimeCharacterPackage;
-  private activePackageId: string | undefined;
-  private activeGrants: RuntimeCharacterPackage["capabilities"];
+  private activePackage: RuntimeCharacterPackage | undefined;
   configurePackages(resolve: (characterId: string) => RuntimeCharacterPackage): void { this.packageResolver = resolve; }
   async validatePackage(pack: RuntimeCharacterPackage, signal: AbortSignal, convertedVrmPath?: string, onConverted?: () => void): Promise<void> {
     // Baking and cancellation belong to an import worker, keeping the current
@@ -86,6 +86,30 @@ export class AvatarService {
     if (this.state.binding?.characterId !== characterId || this.state.phase !== "ready") return;
     await this.rebind(this.state.binding, pack);
   }
+  async updateSharedAction(
+    characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage, actionId: string,
+  ): Promise<void> {
+    if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再调整共享动作。");
+    if (this.starting) await this.starting;
+    if (this.switching) await this.switching;
+    if (this.state.binding?.characterId !== characterId || this.state.phase !== "ready") return;
+    if (isDeepStrictEqual(this.activePackage, candidate)) return;
+    if (!isDeepStrictEqual(this.activePackage, previous) || previous.id !== candidate.id || previous.model !== candidate.model)
+      throw new Error("当前形象已变化，请刷新后重试。");
+    const action = candidate.actions.find(item => item.id === actionId);
+    const socket = this.socket;
+    const epoch = this.bindingEpoch;
+    const update = this.request("update-shared-action", JSON.stringify({
+      packageId: candidate.id, actionId, enabled: !!action, action,
+    }), new AbortController().signal).then(() => {
+      if (this.socket !== socket || this.bindingEpoch !== epoch) throw new Error("角色连接已切换。");
+      this.activePackage = candidate;
+      return this.status;
+    });
+    this.switching = update;
+    try { await update; }
+    finally { if (this.switching === update) this.switching = undefined; }
+  }
   async reloadPackage(): Promise<void> {
     const binding = this.state.binding;
     if (binding && this.packageResolver) await this.switchPackage(binding.characterId, this.packageResolver(binding.characterId));
@@ -95,13 +119,22 @@ export class AvatarService {
   onWindowState: ((state: AvatarWindowReport) => void) | undefined;
   onDesktopChanged: (() => void) | undefined;
   presentation: AvatarPresentation | null = null;
-  get desktopCapabilities() { return this.capabilities ?? null; }
+  get desktopCapabilities() {
+    const hidden = this.activePackage?.programActionIds;
+    if (!this.capabilities || !hidden?.length) return this.capabilities ?? null;
+    const ids = new Set(hidden);
+    return { ...this.capabilities, actions: this.capabilities.actions.filter(a => !ids.has(a.id)) };
+  }
   get inputLevel() { return this.voiceLevel; }
   setVoiceDesired(enabled: boolean): void {
     this.voiceDesired = enabled; this.voicePhase = enabled ? "preparing" : "idle";
     this.voiceError = null; this.changed();
   }
+  videoSettings?: import("../../shared/avatarVideo").AvatarVideo;
+
   desktopCommand(operation: string, value: string): Promise<string> {
+    if (operation === "desktop-action" && this.activePackage?.programActionIds?.includes(value))
+      return Promise.reject(new Error("基础动作由移动和待机系统控制。"));
     const dance = operation === "desktop-action" ? this.capabilities?.actions.find(action => action.id === value && action.kind === "performance") : undefined;
     return this.request(operation, value, new AbortController().signal, "", dance ? { actionId: dance.id, action: dance.label } : undefined);
   }
@@ -237,7 +270,7 @@ export class AvatarService {
   async start(binding: AvatarBinding, restoreVoice?: boolean): Promise<AvatarStatus> {
     if (this.liveBinding && (binding.threadId !== this.liveBinding.threadId || binding.characterId !== this.liveBinding.characterId)) throw new Error("直播正在占用角色，请先停止直播。");
     const startupPackage = this.packageResolver?.(binding.characterId);
-    if (this.matches(binding) && this.state.phase === "ready" && (!startupPackage || this.activePackageId === startupPackage.id))
+    if (this.matches(binding) && this.state.phase === "ready" && isDeepStrictEqual(this.activePackage, startupPackage))
       return this.status;
     if (this.starting || this.switching) {
       await (this.switching ?? this.starting)!;
@@ -303,8 +336,7 @@ export class AvatarService {
               } else if (reply.type === "ready") {
                 this.capabilities = reply.capabilities;
                 if (this.state.phase === "starting") {
-                  this.activePackageId = startupPackage?.id;
-                  this.activeGrants = startupPackage?.capabilities;
+                  this.activePackage = startupPackage;
                   this.voiceDesired = enableMicrophone;
                   this.voicePhase = enableMicrophone ? "preparing" : "idle";
                   this.state = { ...this.state, phase: "ready", error: null };
@@ -384,7 +416,13 @@ export class AvatarService {
               cwd: dirname(this.executable),
               windowsHide: true,
               stdio: "ignore",
-              env: { ...process.env, KATARUNE_DIAGNOSTICS_FALLBACK: join(this.logsDirectory, "unity-fallback.jsonl"), KATARUNE_AVATAR_PIPE: pipeName, KATARUNE_CHARACTER_PACKAGE: startupPackage ? packageFile : "" },
+              env: {
+                ...process.env,
+                KATARUNE_AVATAR_VIDEO: JSON.stringify(this.videoSettings),
+                KATARUNE_DIAGNOSTICS_FALLBACK: join(this.logsDirectory, "unity-fallback.jsonl"),
+                KATARUNE_AVATAR_PIPE: pipeName,
+                KATARUNE_CHARACTER_PACKAGE: startupPackage ? packageFile : "",
+              },
             },
           );
           this.child = child;
@@ -436,12 +474,11 @@ export class AvatarService {
     this.releaseBarrier = reset.catch(() => {});
     const switching = reset.then(async () => {
       if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
-      if (pack && (packageOverride || this.activePackageId !== pack.id)) {
+      if (pack && (packageOverride || !isDeepStrictEqual(this.activePackage, pack))) {
         this.capabilities = undefined;
         await this.request("load-package", JSON.stringify(pack), new AbortController().signal);
         if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
-        this.activePackageId = pack.id;
-        this.activeGrants = pack.capabilities;
+        this.activePackage = pack;
       }
       if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
       this.state = { ...this.state, phase: "ready" };
@@ -463,8 +500,7 @@ export class AvatarService {
 
   stop(error = new Error("桌宠控制已停止。")): AvatarStatus {
     this.bindingEpoch++;
-    this.activePackageId = undefined;
-    this.activeGrants = undefined;
+    this.activePackage = undefined;
     this.presentation = null;
     this.starting = undefined;
     this.switching = undefined;
@@ -541,23 +577,17 @@ export class AvatarService {
       if (this.socket !== socket || this.capabilities !== capabilities || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready")
         throw new Error("角色连接已改变。");
     };
-    // A previous Player may not understand grants. Never turn a restricted
-    // package into an unrestricted catalog when its declaration is missing.
-    const grants = this.activeGrants;
-    if (grants && !capabilities.declared) return {};
-    const permitted = capabilities.actions.filter(action => !action.idle &&
-      (!grants || (action.key && grants.actions.includes(action.key))) &&
-      (capabilities.declared ? action.allowAi === true : action.allowAi !== false));
+    const grants = this.activePackage?.aiWhitelist;
+    if (!grants) return {};
+    const permitted = capabilities.actions.filter(action =>
+      !action.idle && action.key && grants.actions.includes(action.key));
     const actions = permitted.filter(action => action.kind !== "performance");
     const dances = permitted.filter(action => action.kind === "performance");
-    const options = capabilities.expressionOptions?.filter(item => item.allowAi &&
-      (!grants || grants.expressions.some(e => e.key === item.key && e.allowAi))) ?? [];
-    const expressions = capabilities.declared ? options.map(item => item.key) : capabilities.expressions;
-    if (capabilities.declared && options.length && capabilities.expressions.includes("neutral")) expressions.push("neutral");
-    const expressionHelp = capabilities.declared
-      ? options.map(item => `${item.key}（${item.name}）：${item.description}`).concat(
-          expressions.includes("neutral") ? ["neutral（恢复中性）"] : []).join("；")
-      : expressions.join("、");
+    const options = capabilities.expressionOptions?.filter(item => grants.expressions.includes(item.key)) ?? [];
+    const expressions = options.map(item => item.key);
+    if (options.length && capabilities.expressions.includes("neutral")) expressions.push("neutral");
+    const expressionHelp = options.map(item => `${item.key}（${item.name}）：${item.description}`).concat(
+      expressions.includes("neutral") ? ["neutral（恢复中性）"] : []).join("；");
     if (!permitted.length && !expressions.length) return {};
     const inputSchema = avatarPerformSchema.safeExtend({ steps: z.array(avatarStepSchema.extend({
       action: (actions.length ? z.enum(actions.map(actionSelector)).nullish() : z.null().optional())
@@ -822,7 +852,7 @@ export class AvatarService {
       };
       const timer = setTimeout(() => {
         this.fail(operation === "session-reset" ? "桌宠会话切换超时。" : "角色执行超时。");
-      }, operation === "session-reset" ? 5_000 : operation === "load-package" || operation === "dance" ? 120_000 : 600_000);
+      }, operation === "session-reset" ? 5_000 : operation === "load-package" || operation === "update-shared-action" || operation === "dance" ? 120_000 : 600_000);
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);

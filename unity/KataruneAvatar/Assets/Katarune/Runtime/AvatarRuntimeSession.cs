@@ -44,6 +44,8 @@ namespace Katarune.Avatar
 
         public AvatarRuntimeState State { get; private set; } = AvatarRuntimeState.Empty;
         public string ModelPath => _active?.Path;
+        internal void InterruptAutomatic() => (_active?.Motion as PackageMotionInstance)?.InterruptAutomatic();
+        internal void SetSpeaking(bool speaking) => (_active?.Motion as PackageMotionInstance)?.SetSpeaking(speaking);
         public string ModelName => _active?.Name;
         public string LastError { get; private set; }
         public float ModelHeight => _active?.Bounds.size.y ?? 0f;
@@ -58,6 +60,14 @@ namespace Katarune.Avatar
             using var candidate = await loader.LoadPackageAsync(package, presentation, cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             candidate.Model.Motion.Tick(1f / 30f);
+        }
+
+        public Task UpdateSharedActionAsync(AvatarSharedActionChange change, CancellationToken token)
+        {
+            if (State != AvatarRuntimeState.Ready || !(_active?.Motion is PackageMotionInstance motion)
+                || !(Capabilities.Declaration is AvatarCharacterPackage package))
+                throw new InvalidOperationException("当前形象不支持更新共享动作。");
+            return motion.UpdateSharedActionAsync(package, change, token);
         }
 
         public Task<AvatarLoadResult> LoadPackageAsync(AvatarCharacterPackage package, Func<AvatarPresentationSettings> presentationProvider, CancellationToken token)
@@ -178,6 +188,10 @@ namespace Katarune.Avatar
                 if (next.Motion is PackageMotionInstance package)
                     next.RootTransform.gameObject.AddComponent<AvatarRoomMotor>().Configure(package, next.Bounds);
                 next.Show();
+                // Refreshes of the same model (for example, enabling a shared
+                // action) and validation-only loads must not replay the intro.
+                if (!string.Equals(previous?.Path, next.Path, StringComparison.OrdinalIgnoreCase))
+                    (next.Motion as PackageMotionInstance)?.BeginEntrance();
                 _sceneRig.ActivateFraming(next.RootTransform, next.Bounds, next.PortraitTarget);
                 if (previous != null)
                 {

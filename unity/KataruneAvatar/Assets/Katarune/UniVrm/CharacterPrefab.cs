@@ -19,6 +19,13 @@ namespace Katarune.Avatar
                 throw new InvalidDataException("人物骨架缺少必要节点。");
 
             var vrm = root.GetComponent<Vrm10Instance>();
+            var original = root.GetComponent<OriginalAvatarBinding>();
+            if (original)
+            {
+                if (vrm || root.GetComponent<Animator>() || root.GetComponent<PrefabAccessoryMotion>())
+                    throw new InvalidDataException("原始 Avatar 不允许同时配置其他姿势驱动。");
+                original.Validate(human);
+            }
             if (root.TryGetComponent<KataruneCharacter>(out var config)) config.ValidateBindings(vrm);
             if (vrm && (!vrm.enabled || !vrm.Vrm || !root.GetComponent<Animator>()))
                 throw new InvalidDataException("VRM Prefab 缺少有效的 VRM 绑定或 Animator。");
@@ -26,11 +33,23 @@ namespace Katarune.Avatar
             foreach (var component in components)
             {
                 if (!component) throw new InvalidDataException("人物 Prefab 包含丢失的组件。");
-                if (component is Transform or SkinnedMeshRenderer or MeshFilter or MeshRenderer || component == human || component == config)
+                if (component is Transform or SkinnedMeshRenderer or MeshFilter or MeshRenderer || component == human || component == config || component == original)
                     continue;
                 if (component.gameObject == root && component is PrefabLocomotion movement)
                 {
                     PrefabLocomotion.For(movement.form);
+                    continue;
+                }
+                if (!vrm && component.gameObject == root && component is PrefabAccessoryMotion accessories)
+                {
+                    if (!accessories.standby)
+                        throw new InvalidDataException("缺少人物衣发待机动画。");
+                    accessories.standby.Validate(0f);
+                    continue;
+                }
+                if (!vrm && component.gameObject == root && component is PrefabProps props)
+                {
+                    props.Validate(human.Hips);
                     continue;
                 }
                 if (vrm)
@@ -40,13 +59,9 @@ namespace Katarune.Avatar
                     if (component is Animator animator && animator.gameObject == root && !animator.runtimeAnimatorController)
                         continue;
                 }
-                else if (component is PrefabSpringProfile profile && component.gameObject == root)
+                else if (!original && PrefabClothBridge.IsAllowedComponent(component, root))
                 {
-                    if (profile.chains == null || profile.chains.Length == 0 || profile.volumes == null ||
-                        profile.volumes.Any(v => !v.bone || !v.bone.IsChildOf(root.transform)) ||
-                        profile.chains.Any(c => c.joints == null || c.joints.Length < 2 ||
-                            c.joints.Any(j => !j || !j.IsChildOf(root.transform))))
-                        throw new InvalidDataException("请检查人物物理链的关节与碰撞体引用。");
+                    PrefabClothBridge.ValidateComponent(component, root);
                     continue;
                 }
                 throw new InvalidDataException($"人物 Prefab 不支持组件 {component.GetType().Name} ({component.name})。");

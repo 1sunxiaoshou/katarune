@@ -2,23 +2,102 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
 using UniHumanoid;
-using SpringKind = Katarune.Avatar.PrefabSpringProfile.Kind;
 using Channel = Katarune.Avatar.KataruneCharacter.Channel;
 
 namespace Katarune.Avatar.Editor
 {
-    public static class NativeCharacterBuilder
+    public static partial class NativeCharacterBuilder
     {
         private const string Root = "Assets/KataruneLocal/PrefabCharacters/";
-        private static readonly (string id, string model, string type)[] Models = {
-            ("marionette", "Avatar_Girl_Claymore_MarionetteNew", "Girl"),
-            ("columbina", "Avatar_Girl_Catalyst_Columbina", "Girl"),
-            ("klee", "Avatar_Loli_Catalyst_Klee", "Loli")
-        };
+        // Editor, pack scripts and the development-only importer share one allowlist.
+        private sealed class Sample
+        {
+            public string id, model, type;
+            public string[] props;
+            public bool floating;
+        }
+
+        private static readonly Sample[] Models = ReadRoster();
+
+        private static Sample[] ReadRoster()
+        {
+            var path = Path.Combine(Application.dataPath, "../../../src/main/characters/nativeRoster.json");
+            var ids = new HashSet<string> { "default", "desktop", "girl", "loli", "lady" };
+            var models = new List<Sample>();
+            foreach (var row in JArray.Parse(File.ReadAllText(path)))
+            {
+                string id = (string)row["id"], model = (string)row["model"];
+                var props = row["props"]?.ToObject<string[]>() ?? Array.Empty<string>();
+                if (!Regex.IsMatch(id ?? "", @"\A[a-z][a-z0-9-]{0,39}\z") ||
+                    !ids.Add(id) || !Regex.IsMatch(model ?? "", @"\AAvatar_(Girl|Lady|Loli)_[A-Za-z0-9_]+\z") ||
+                    props.Any(p => !Regex.IsMatch(p ?? "", @"\A[A-Za-z0-9_]+\z")))
+                    throw new InvalidDataException("开发人物清单中的角色或道具标识无效。");
+                models.Add(new Sample { id = id, model = model, type = model.Split('_')[1], props = props,
+                    floating = (bool?)row["floating"] ?? false });
+            }
+            if (models.Count == 0) throw new InvalidDataException("开发人物清单为空。");
+            return models.ToArray();
+        }
+
         internal static bool HasModel(string id) => Models.Any(m => m.id == id);
+
+        internal static void BindMarionetteFace(KataruneCharacter config) => BindOriginalFace(config, requirePupilMesh: true);
+
+        internal static void BindOriginalFace(KataruneCharacter config, bool requirePupilMesh = false)
+        {
+            var meshes = config.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            var bindings = new List<KataruneCharacter.Binding>();
+            var original = config.GetComponent<OriginalAvatarBinding>();
+            var head = original.GetBone(HumanBodyBones.Head);
+            var pupil = meshes.SingleOrDefault(m => m.name == "Pupil");
+            var lids = meshes.Single(m => m.name == "Face_Eye");
+            var mouth = meshes.Single(m => m.name == "Face");
+            var brows = meshes.Single(m => m.name == "Brow");
+            if (requirePupilMesh && !pupil)
+                throw new InvalidDataException("缺少 Pupil 蒙皮网格。");
+
+            Transform Pivot(string side)
+            {
+                var pivot = head.Find($"+EyeBone {side} A01");
+                var skin = pivot ? pivot.Find($"+EyeBone {side} A02") : null;
+                if (pupil)
+                {
+                    if (!skin || !pupil.bones.Contains(skin))
+                        throw new InvalidDataException($"瞳孔蒙皮与眼骨链不匹配 ({side})。");
+                    return pivot;
+                }
+                if (pivot && skin && (lids.bones.Contains(skin) || mouth.bones.Contains(skin)))
+                    return pivot;
+                if (pivot) return pivot;
+                throw new InvalidDataException($"缺少眼骨节点 +EyeBone {side} A01。");
+            }
+            config.leftEyePivot = Pivot("L");
+            config.rightEyePivot = Pivot("R");
+            config.absolutePoseDefaults = new[] {
+                new KataruneCharacter.ShapeTarget { renderer = brows, shape = "Brow_Default" },
+                new KataruneCharacter.ShapeTarget { renderer = lids, shape = "Eye_Default" },
+                new KataruneCharacter.ShapeTarget { renderer = mouth, shape = "Mouth_Default" }
+            };
+            void Add(Channel channel, SkinnedMeshRenderer mesh, string shape, float weight) =>
+                bindings.Add(new KataruneCharacter.Binding { channel = channel, renderer = mesh, shape = shape, weight = weight });
+            Add(Channel.Blink, lids, "Eye_WinkA_L", 100);
+            Add(Channel.Blink, lids, "Eye_WinkA_R", 100);
+            Add(Channel.Aa, mouth, "Mouth_A01", 100);
+            Add(Channel.Ih, mouth, "Mouth_Open01", 100);
+            Add(Channel.Ou, mouth, "Mouth_A01", 20);
+            Add(Channel.Ou, mouth, "Mouth_Open01", 80);
+            Add(Channel.Ee, mouth, "Mouth_A01", 40);
+            Add(Channel.Ee, mouth, "Mouth_Open01", 60);
+            Add(Channel.Oh, mouth, "Mouth_A01", 70);
+            Add(Channel.Oh, mouth, "Mouth_Open01", 30);
+            config.bindings = bindings.ToArray();
+            config.ValidateBindings(false);
+        }
 
         // Only the local sample set uses these mutually exclusive default poses.
         // Never guess by substring or change an artist's saved bindings.
@@ -67,6 +146,7 @@ namespace Katarune.Avatar.Editor
         private static readonly Dictionary<string,(string clip, bool loop)> Additional = new()
         {
             ["fall-loop"]=("DropDown",true),
+            ["sit-down"]=("Sit01BSF",false), ["sit-idle"]=("Sit01Loop",true), ["sit-up"]=("Sit01UpF",false),
             ["step-low"]=("JumpUpstairsLowL",false), ["step-high"]=("JumpUpstairsHighL",false),
             ["ledge-medium"]=("ClimbToStandbyM",false), ["ledge-high"]=("ClimbToStandbyH",false),
             ["ledge-slope"]=("ClimbToStandbyHillH",false),
@@ -91,9 +171,15 @@ namespace Katarune.Avatar.Editor
             ["dive-entry"]=("DiveJumpToWater",false)
         };
 
+        internal static IEnumerable<(string key, string suffix, bool loop)> BodyMotionSlots()
+        {
+            foreach (var item in Motions) yield return (item.Key, item.Value, Loop(item.Key));
+            foreach (var item in Additional) yield return (item.Key, item.Value.clip, item.Value.loop);
+        }
+
         // Only explicit Replace tracks occupy the base layer. A same-named
         // accessory track in the synced layer cannot replace a Humanoid clip.
-        private static string Replacement(string name) => name switch
+        internal static string Replacement(string name) => name switch
         {
             "WalkCycle" => "Walk", "RunCycle" => "Run", "SprintCycle" => "Sprint",
             "WalkStopL" => "WalkToIdleL", "RunStopL" => "RunToIdleL", "SprintStopL" => "SprintToIdleL",
@@ -110,18 +196,20 @@ namespace Katarune.Avatar.Editor
                 File.Copy(file, dest, true);
         }
 
-        private static Dictionary<string,Dictionary<string,string>> Import()
+        private static Dictionary<string,Dictionary<string,string>> Import(HashSet<(string, string)> segments)
         {
             var source = Environment.GetEnvironmentVariable("KATARUNE_CHARACTER_SOURCE");
             if (!Directory.Exists(source)) throw new DirectoryNotFoundException("Set KATARUNE_CHARACTER_SOURCE");
             var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories);
-            foreach (var (id, name, type) in Models)
+            foreach (var sample in Models)
             {
+                var (id, name) = (sample.id, sample.model);
                 var fbx = files.Single(f => Path.GetFileName(f) == name + ".fbx");
                 Stage(fbx, Root + id + "/model.fbx");
+                StageProps(id, Path.Combine(Path.GetDirectoryName(fbx), "Props"));
                 var standby = files.SingleOrDefault(f => Path.GetFileName(f) == "Ani_" + name + "_Standby.anim");
                 if (standby != null) Stage(standby, Root + id + "/accessory-standby.anim");
-                foreach (var png in Directory.GetFiles(Path.GetDirectoryName(fbx), "*.png", SearchOption.AllDirectories))
+                foreach (var png in Directory.GetFiles(Path.GetDirectoryName(fbx), "*.png", SearchOption.TopDirectoryOnly))
                 {
                     var tex = Path.GetFileNameWithoutExtension(png).Split("_Tex_").Last();
                     if (tex.EndsWith("_Diffuse") || tex.EndsWith("_Lightmap") || tex.EndsWith("_Normalmap") || tex.EndsWith("_Shadow_Ramp") ||
@@ -132,28 +220,43 @@ namespace Katarune.Avatar.Editor
             var clips = files.Where(f => f.EndsWith(".anim", StringComparison.OrdinalIgnoreCase))
                 .ToLookup(f => Path.GetFileNameWithoutExtension(f));
             var selections = new Dictionary<string,Dictionary<string,string>>();
-            foreach (var (id, model, type) in Models)
+            // Build every body type once, even when all sampled characters override a slot.
+            foreach (var type in Enum.GetNames(typeof(PrefabLocomotion.Form)))
             {
-                var selected = selections[id] = new Dictionary<string,string>();
+                var selected = selections[type] = new Dictionary<string,string>();
                 void Select(string key, string name, bool required)
                 {
-                    var replacement = clips["Ani_" + model + "_Replace_" + Replacement(name)].SingleOrDefault();
-                    var file = replacement ?? clips["Ani_Avatar_" + type + "_" + name].SingleOrDefault();
+                    var file = clips["Ani_Avatar_" + type + "_" + name].SingleOrDefault();
                     if (file == null)
                     {
                         if (required) throw new FileNotFoundException("Missing " + type + "/" + name);
-                        Debug.LogWarning($"NATIVE {id} missing optional {name}");
+                        Debug.LogWarning($"NATIVE {type} missing optional {name}");
                         return;
                     }
-                    var folder = replacement != null ? id : type;
-                    Stage(file, Root + folder + "/" + key + ".anim");
-                    selected.Add(key, folder);
+                    Stage(file, Root + type + "/" + key + ".anim");
+                    selected.Add(key, type);
                 }
                 foreach (var pair in Motions) Select(pair.Key, pair.Value, true);
                 foreach (var pair in Additional) Select(pair.Key, pair.Value.clip, false);
+            }
+            foreach (var sample in Models)
+            {
+                var (id, model, type) = (sample.id, sample.model, sample.type);
+                var selected = selections[id] = new Dictionary<string, string>(selections[type]);
+                void Replace(string key, string name)
+                {
+                    var replacement = clips["Ani_" + model + "_Replace_" + Replacement(name)].SingleOrDefault();
+                    if (replacement == null) return;
+                    Stage(replacement, Root + id + "/" + key + ".anim");
+                    selected[key] = id;
+                }
+                foreach (var pair in Motions) Replace(pair.Key, pair.Value);
+                foreach (var pair in Additional) Replace(pair.Key, pair.Value.clip);
                 foreach (var gait in new[] { "Walk", "Run", "Sprint" })
-                    if (clips.Contains("Ani_" + model + "_Replace_" + gait + "ToIdleR"))
-                        Select(gait.ToLowerInvariant() + "-stop-right", gait + "ToIdleR", false);
+                    Replace(gait.ToLowerInvariant() + "-stop-right", gait + "ToIdleR");
+                Replace("step-low-right", "JumpUpstairsLowR");
+                Replace("step-high-right", "JumpUpstairsHighR");
+                StageSignatureClips(clips, id, model, selected, segments);
             }
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             return selections;
@@ -171,10 +274,8 @@ namespace Katarune.Avatar.Editor
             }
         }
 
-        private static AssetBundleBuild Bundle(string name, string file, string address) =>
-            new AssetBundleBuild { assetBundleName = name, assetNames = new[] { file }, addressableNames = new[] { address } };
-
-        private static void BuildClips(Dictionary<string,Dictionary<string,string>> selections, List<AssetBundleBuild> builds)
+        private static void BuildClips(Dictionary<string,Dictionary<string,string>> selections, List<AssetBundleBuild> builds,
+            HashSet<(string, string)> segments)
         {
             var built = new HashSet<string>();
             foreach (var selection in selections.Values)
@@ -182,9 +283,20 @@ namespace Katarune.Avatar.Editor
             {
                 var dir = Root + type + "/";
                 if (!built.Add(dir + key)) continue;
+                // Imported full rigs can be much larger than the baked clips.
+                // Bound peak memory when authoring all forms in one batch.
+                if (built.Count % 32 == 0 || key is "show-01" or "show-02" or "entrance")
+                {
+                    AssetDatabase.SaveAssets();
+                    EditorUtility.UnloadUnusedAssetsImmediate();
+                }
                 var source = AssetDatabase.LoadAssetAtPath<AnimationClip>(dir + key + ".anim");
                 Debug.Log($"NATIVE clip {type}/{key}");
-                var body = AvatarHumanoidClipValidator.ExtractHumanoidBody(source);
+                bool segmented = segments.Contains((type, key));
+                float[] durations = null;
+                var body = segmented
+                    ? JoinSignatureClips(dir + key, out durations)
+                    : AvatarHumanoidClipValidator.ExtractHumanoidBody(source);
                 var settings = AnimationUtility.GetAnimationClipSettings(body);
                 settings.loopTime = Loop(key);
                 if (settings.loopTime && Motions.ContainsKey(key) && key.Contains('-'))
@@ -203,7 +315,25 @@ namespace Katarune.Avatar.Editor
                 library.StampPack(key);
                 AvatarMotionPacks.ValidatePackageClip(library);
                 Save(library, dir + key + ".asset");
-                builds.Add(Bundle(type.ToLowerInvariant() + "/" + key + ".bundle", dir + key + ".asset", AvatarMotionPacks.LibraryAssetName));
+                AvatarSourceTracks tracks = null;
+                if (SourceTrackBuilder.Keep(HasModel(type)))
+                {
+                    var originals = segmented ? Sections.Select(part =>
+                        AssetDatabase.LoadAssetAtPath<AnimationClip>(dir + key + "-" + part + ".anim")).ToArray() : new[] { source };
+                    tracks = SourceTrackBuilder.Save(dir + key + "-tracks.asset", settings.cycleOffset, originals);
+                    // A transform or shape curve can extend beyond the last muscle key.
+                    // Use the actual join boundaries, never stretch the source curves.
+                    float remaining = clip.length;
+                    for (int i = 0; i < tracks.parts.Length; i++)
+                    {
+                        float seconds = i == tracks.parts.Length - 1 ? remaining : durations[i];
+                        tracks.parts[i].bodySeconds = seconds;
+                        remaining -= seconds;
+                    }
+                    tracks.Validate(clip.length);
+                    EditorUtility.SetDirty(tracks);
+                }
+                builds.Add(SourceTrackBuilder.Bundle(type.ToLowerInvariant() + "/" + key + ".bundle", dir + key + ".asset", tracks));
             }
         }
 
@@ -286,6 +416,44 @@ namespace Katarune.Avatar.Editor
             var humanoid = root.AddComponent<Humanoid>();
             humanoid.AssignBones(bones.Select(b => (b.Key,b.Value)));
             return humanoid;
+        }
+
+        // The source brows are separate left/right absolute poses. A v3
+        // expression addresses one shape. Bake a symmetric delta against
+        // the neutral brows, leaving the mouth and eyelids free for speech.
+        internal static Mesh ExpressionBrowMesh(Mesh source, string dir)
+        {
+            var mesh = UnityEngine.Object.Instantiate(source);
+            var path = dir + "BrowExpressions.asset";
+            var n = mesh.vertexCount;
+            var vertices = new Vector3[n];
+            var normals = new Vector3[n];
+            var tangents = new Vector3[n];
+            foreach (var pose in new[] { "Smily", "Shy", "Trouble", "Angry", "Up" })
+            {
+                var position = new Vector3[n];
+                var normal = new Vector3[n];
+                var tangent = new Vector3[n];
+                void Add(string shape, float weight)
+                {
+                    var i = source.GetBlendShapeIndex(shape);
+                    if (i < 0 || source.GetBlendShapeFrameCount(i) != 1)
+                        throw new InvalidDataException("缺少眉部形态键 " + shape);
+                    source.GetBlendShapeFrameVertices(i, 0, vertices, normals, tangents);
+                    for (var v = 0; v < n; v++)
+                    {
+                        position[v] += weight * vertices[v];
+                        normal[v] += weight * normals[v];
+                        tangent[v] += weight * tangents[v];
+                    }
+                }
+                Add("Brow_Default", -1);
+                Add("Brow_" + pose + "_L", 1);
+                Add("Brow_" + pose + "_R", 1);
+                mesh.AddBlendShapeFrame("Brow_" + pose, 100f, position, normal, tangent);
+            }
+            Save(mesh, path);
+            return AssetDatabase.LoadAssetAtPath<Mesh>(path);
         }
 
         private static Material Toon(string dir, string role, Shader shader)
@@ -401,7 +569,7 @@ namespace Katarune.Avatar.Editor
 
         // This export includes an additional solid face shell covering both eye sockets.
         // Omit its triangles in a local copy, preserving skinning, vertex indices and blend shapes.
-        private static Mesh OpenEyeSockets(Mesh source, string dir)
+        internal static Mesh OpenEyeSockets(Mesh source, string dir)
         {
             var triangles = source.triangles;
             var parent = Enumerable.Range(0, source.vertexCount).ToArray();
@@ -418,9 +586,11 @@ namespace Katarune.Avatar.Editor
             }
             var islands = triangles.GroupBy(Island).OrderByDescending(group => group.Count()).ToArray();
             // Check the known topology, never strip an arbitrary character's largest mesh.
-            if (source.subMeshCount != 1 || islands.Length < 2 ||
-                islands[0].Count() != 1100 * 3 || islands[1].Count() != 634 * 3)
-                throw new InvalidDataException("桑多涅 Face_Eye 网格已变化，请核对眼部覆盖层。");
+            if (source.subMeshCount != 1 || islands.Length < 2)
+                throw new InvalidDataException("Face_Eye 缺少独立的眼部覆盖层。");
+            var topology = (triangles.Length / 3, islands[0].Count() / 3, islands[1].Count() / 3);
+            if (topology != (3540, 1100, 634) && topology != (3746, 1396, 800))
+                throw new InvalidDataException($"未核实的 Face_Eye 覆盖层拓扑 {topology}。");
             var mesh = UnityEngine.Object.Instantiate(source);
             mesh.triangles = triangles.Where(index => Island(index) != islands[0].Key).ToArray();
             var path = dir + "FaceEye.asset";
@@ -463,127 +633,56 @@ namespace Katarune.Avatar.Editor
             return AssetDatabase.LoadAssetAtPath<Mesh>(path);
         }
 
-        private static void BindSprings(Humanoid human, float height)
+        // Base accessory pose is authored separately from the shared body motion.
+        // Only sample rotation on non-Humanoid skinned transforms; no events or components.
+        private static void ApplyStandby(Humanoid human, AnimationClip standby)
         {
-            static SpringKind? Classify(Transform bone)
-            {
-                var name = bone.name;
-                if (name.StartsWith("Bone_Hair") || name.StartsWith("+Hair")) return SpringKind.Hair;
-                if (name.StartsWith("Bone_Skirt") || name.StartsWith("+Skirt")) return SpringKind.Skirt;
-                if (name.StartsWith("Bone_Hem") || name.StartsWith("Bone_Overcoat") ||
-                    name.StartsWith("Bone_Bowknot") || name.StartsWith("Bone_Sleeve") ||
-                    name.StartsWith("Bone_Let") || name.StartsWith("Bone_Metal") || name.StartsWith("+BagB")) return SpringKind.Ribbon;
-                return null;
-            }
-
-            // Shared roots stay anchored. Each parallel spring must own a disjoint
-            // path, including where a skirt continues into a differently named hem.
+            if (!standby) return;
+            var skeleton = human.Hips.parent;
+            var reserved = new HashSet<Transform>();
+            foreach (var mapped in human.BoneMap.Select(p => p.Item1))
+                for (var b = mapped; b && b != skeleton; b = b.parent) reserved.Add(b);
             var bones = human.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                .SelectMany(s => s.bones).Where(b => b && Classify(b).HasValue).Distinct().ToArray();
+                .SelectMany(s => s.bones)
+                .Where(b => b && b.IsChildOf(skeleton) && !reserved.Contains(b))
+                .Distinct().ToArray();
+            var bindings = AnimationUtility.GetCurveBindings(standby)
+                .Where(b => b.type == typeof(Transform) && b.propertyName.StartsWith("m_LocalRotation."))
+                .ToLookup(b => b.path.Split('/').Last());
+            var count = 0;
+            foreach (var bone in bones)
+            {
+                var axes = bindings[bone.name].OrderBy(b => b.propertyName[^1]).ToArray();
+                if (axes.Length != 4) continue;
+                float Value(int index) => AnimationUtility.GetEditorCurve(standby, axes[index]).Evaluate(0);
+                // Ordinal suffix order is w, x, y, z.
+                var pose = new Quaternion(Value(1), Value(2), Value(3), Value(0));
+                if (Mathf.Abs(Quaternion.Dot(pose, pose) - 1f) > .01f ||
+                    !float.IsFinite(pose.w) || !(Quaternion.Angle(pose, bone.localRotation) < 60f)) continue;
+                bone.localRotation = pose.normalized;
+                count++;
+            }
+            Debug.Log($"NATIVE {standby.name} accessory rotations={count}");
+        }
+
+        private static void BindAccessoriesAndColliders(Humanoid human, float height, string model, string dir)
+        {
             var source = Environment.GetEnvironmentVariable("KATARUNE_CHARACTER_SOURCE");
-            var model = Models.Single(m => m.id == human.name).model;
             if (Directory.EnumerateFiles(source, "Ani_" + model + "_Standby.anim", SearchOption.AllDirectories).Any())
-                NativeSpringImport.ApplyStandby(bones,
-                    AssetDatabase.LoadAssetAtPath<AnimationClip>(Root + human.name + "/accessory-standby.anim"));
-            var children = bones.ToLookup(b => b.parent);
-            var movable = bones.Where(b => children[b].Count() <= 1).ToHashSet();
-            var chains = new List<PrefabSpringProfile.Chain>();
-            foreach (var start in bones)
             {
-                if (!movable.Contains(start) || movable.Contains(start.parent)) continue;
-                var path = new List<Transform>();
-                for (var bone = start; bone && movable.Contains(bone); bone = children[bone].SingleOrDefault())
-                    path.Add(bone);
-                if (path.Count < 2) continue;
-                var last = path[^1];
-                // Keep a chain ending just before a fork if all its branches are
-                // static leaves. A parallel spring must never depend on a moving parent.
-                var fork = children[last].SingleOrDefault();
-                if (fork && children[fork].Any(b => children[b].Any())) continue;
-                for (var i = 1; i < path.Count; i++)
-                    if (Vector3.Distance(path[i].position, path[i - 1].position) < .001f)
-                        throw new InvalidDataException("Zero length spring joint: " + path[i].name);
-
-                // UniVRM uses the last transform as a tail. Extend the chain so the
-                // last weighted bone also receives a rotation.
-                var tip = new GameObject("SpringTip").transform;
-                tip.SetParent(last, false);
-                tip.position = fork ? fork.position : last.position + (last.position - path[^2].position) * .65f;
-                path.Add(tip);
-                var kind = Classify(start).Value;
-                var (stiffness, drag, degrees, radius) = kind switch {
-                    SpringKind.Hair => (1.3f, .35f, 22f, .006f),
-                    SpringKind.Skirt => (2.3f, .48f, 32f, .009f),
-                    _ => (1.55f, .39f, 24f, .005f)
-                };
-                chains.Add(new PrefabSpringProfile.Chain {
-                    kind = kind, joints = path.ToArray(), stiffness = stiffness * height / 1.6f,
-                    drag = drag, limitDegrees = degrees, radius = height * radius
-                });
+                var path = dir + "accessory-standby";
+                var standby = AssetDatabase.LoadAssetAtPath<AnimationClip>(path + ".anim");
+                ApplyStandby(human, standby);
+                if (SourceTrackBuilder.Keep(true))
+                    human.gameObject.AddComponent<PrefabAccessoryMotion>().standby =
+                        SourceTrackBuilder.Save(path + "-tracks.asset", 0f, standby);
             }
-            if (!chains.Any(c => c.kind == SpringKind.Hair) || !chains.Any(c => c.kind == SpringKind.Skirt))
-                throw new InvalidDataException("Missing hair or skirt chains on " + human.name);
-
-            PrefabSpringProfile.Volume Capsule(Transform bone, Transform end, float radius)
-                => new() { bone = bone, localEnd = end ? bone.InverseTransformPoint(end.position) : Vector3.zero,
-                    radius = radius * height / Mathf.Max(.001f, bone.lossyScale.magnitude / Mathf.Sqrt(3f)) };
-            var profile = human.gameObject.AddComponent<PrefabSpringProfile>();
-            profile.chains = chains.ToArray();
-            BindRearHems(human, profile.chains);
-            NativeSpringImport.Apply(profile, model, Path.Combine(source, "物理配置", human.name + ".json"));
-            profile.volumes = new[] {
-                Capsule(human.Head, null, .061f), Capsule(human.Spine, human.Chest, .062f),
-                Capsule(human.Chest, human.Neck, .066f),
-                Capsule(human.LeftUpperLeg, human.LeftLowerLeg, .047f),
-                Capsule(human.RightUpperLeg, human.RightLowerLeg, .047f),
-                Capsule(human.LeftLowerLeg, human.LeftFoot, .032f),
-                Capsule(human.RightLowerLeg, human.RightFoot, .032f)
-            };
-            Debug.Log($"NATIVE {human.name} springs " + string.Join(", ",
-                chains.GroupBy(c => c.kind).Select(g => $"{g.Key}={g.Count()}")));
+            PrefabClothBridge.AttachBodyColliders(human, height);
         }
 
-        // The visible hem can extend well past the last spring particle. Keep
-        // one skinned contact point per rear panel without reading meshes at runtime.
-        private static void BindRearHems(Humanoid human, PrefabSpringProfile.Chain[] chains)
+        private static GameObject ImportRig(string dir, GameObject root)
         {
-            var panels = new Dictionary<Transform, int>();
-            for (var i = 0; i < chains.Length; i++)
-            {
-                var c = chains[i];
-                if (c.kind != SpringKind.Skirt || c.joints[^1].position.z >= human.Hips.position.z - 4 * c.radius)
-                    continue;
-                foreach (var bone in c.joints[0].GetComponentsInChildren<Transform>(true))
-                    panels[bone] = i;
-            }
-            if (panels.Count == 0) return;
-            var lowest = Enumerable.Repeat(float.PositiveInfinity, chains.Length).ToArray();
-            foreach (var skin in human.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-            {
-                var bones = skin.bones;
-                if (!bones.Any(b => b && panels.ContainsKey(b))) continue;
-                var mesh = skin.sharedMesh;
-                var weights = mesh.boneWeights;
-                var bind = mesh.bindposes;
-                var vertices = mesh.vertices;
-                for (var i = 0; i < weights.Length; i++)
-                {
-                    var index = weights[i].boneIndex0;
-                    var bone = bones[index];
-                    if (!bone || !panels.TryGetValue(bone, out var panel)) continue;
-                    var local = bind[index].MultiplyPoint3x4(vertices[i]);
-                    var y = bone.TransformPoint(local).y;
-                    if (y >= lowest[panel]) continue;
-                    lowest[panel] = y;
-                    chains[panel].hemBone = bone;
-                    chains[panel].localHem = local;
-                }
-            }
-        }
-
-        private static AvatarPackageBody Prefab(string id, string type, Dictionary<string,string> selection, List<AssetBundleBuild> builds)
-        {
-            var dir = Root + id + "/";
+            var id = root.name;
             var importer = (ModelImporter)AssetImporter.GetAtPath(dir + "model.fbx");
             if (importer.globalScale != 100f || importer.importAnimation || (id == "marionette" && importer.weldVertices))
             {
@@ -593,12 +692,30 @@ namespace Katarune.Avatar.Editor
                 importer.SaveAndReimport();
             }
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "model.fbx");
+            var instance = UnityEngine.Object.Instantiate(model, root.transform, false);
+            foreach (var animator in root.GetComponentsInChildren<Animator>(true))
+                UnityEngine.Object.DestroyImmediate(animator);
+            return instance;
+        }
+
+        private static void IncludeBounds(SkinnedMeshRenderer skin, ref Bounds bounds)
+        {
+            var mesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh);
+                foreach (var v in mesh.vertices) bounds.Encapsulate(skin.transform.TransformPoint(v));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        private static AvatarPackageBody Prefab(string id, string type, Dictionary<string,string> selection, List<AssetBundleBuild> builds)
+        {
+            var dir = Root + id + "/";
             var root = new GameObject(id);
             try
             {
-                var modelRoot = UnityEngine.Object.Instantiate(model, root.transform, false);
-                foreach (var animator in root.GetComponentsInChildren<Animator>(true))
-                    UnityEngine.Object.DestroyImmediate(animator);
+                var modelRoot = ImportRig(dir, root);
                 var humanoid = Bind(root);
                 var shader = Shader.Find("URPGenshinToon");
                 if (!shader || ShaderUtil.ShaderHasError(shader)) throw new InvalidDataException("Toon shader unavailable");
@@ -614,6 +731,8 @@ namespace Katarune.Avatar.Editor
                     }
                     if (id == "marionette" && skin.name == "Face_Eye")
                         skin.sharedMesh = OpenEyeSockets(skin.sharedMesh, dir);
+                    if (skin.sharedMesh.GetBlendShapeIndex("Brow_Default") >= 0)
+                        skin.sharedMesh = ExpressionBrowMesh(skin.sharedMesh, dir);
                     skin.updateWhenOffscreen = true;
                     for (var i = 0; i < skin.sharedMesh.blendShapeCount; i++)
                         if (skin.sharedMesh.GetBlendShapeName(i).EndsWith("_Default"))
@@ -636,39 +755,27 @@ namespace Katarune.Avatar.Editor
                             EditorUtility.SetDirty(material);
                         }
                     }
-                    var mesh = new Mesh();
-                    skin.BakeMesh(mesh);
-                    foreach (var v in mesh.vertices) bounds.Encapsulate(skin.transform.TransformPoint(v));
-                    UnityEngine.Object.DestroyImmediate(mesh);
+                    IncludeBounds(skin, ref bounds);
                 }
                 var height = bounds.size.y;
                 Debug.Log($"NATIVE {id} size={bounds} foot={humanoid.LeftFoot.position:F3} hips={humanoid.Hips.position:F3}");
                 if (!(height > .65f && height < 2.5f)) throw new InvalidDataException("Check FBX scale " + id);
                 modelRoot.transform.position -= Vector3.up * bounds.min.y;
-                BindSprings(humanoid, height);
+                BindAccessoriesAndColliders(humanoid, height, Models.Single(m => m.id == id).model, dir);
+                BindProps(id, root, humanoid);
                 var movement = root.AddComponent<PrefabLocomotion>();
                 movement.form = Enum.Parse<PrefabLocomotion.Form>(type);
-                var speeds = PrefabLocomotion.For(movement.form);
                 var path = dir + "character.prefab";
                 root.SetActive(false);
                 if (!PrefabUtility.SaveAsPrefabAsset(root, path)) throw new InvalidDataException(path);
                 builds.Add(CharacterPrefabBuilder.Model(id, path));
                 var scale = humanoid.Hips.position.y / .82f;
-                AvatarPackageWalk Gait(string key, float speed)
-                {
-                    var cycle = AssetDatabase.LoadAssetAtPath<AnimationClip>(Root + selection[key] + "/" + key + ".anim");
-                    if (!cycle || cycle.length <= 0f) throw new InvalidDataException("Missing gait cycle " + key);
-                    return new AvatarPackageWalk {
-                        action = key, metersPerSecond = speed,
-                        stride = new AvatarPackageStride { cycleMeters = speed * cycle.length /
-                            (key == "walk" ? 1f : PrefabLocomotion.Preset.Pace) }
-                    };
-                }
-                return new AvatarPackageBody {
-                    height=height, radius=height*.14f, walk=Gait("walk", speeds.Walk),
-                    gaits=new[] {Gait("run", speeds.Run), Gait("sprint", speeds.Sprint)},
+                var body = new AvatarPackageBody {
+                    height=height, radius=height*.14f,
                     grounding=new AvatarPackageGrounding {ankleHeight=humanoid.LeftFoot.position.y, maxPelvisOffset=.085f*scale}
                 };
+                Gaits(body, type, key => selection[key]);
+                return body;
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
@@ -678,7 +785,8 @@ namespace Katarune.Avatar.Editor
             var output = Environment.GetEnvironmentVariable("KATARUNE_CHARACTER_OUTPUT");
             if (string.IsNullOrEmpty(output)) throw new InvalidOperationException("Set KATARUNE_CHARACTER_OUTPUT");
             Directory.CreateDirectory(output);
-            var selections = Import();
+            var segments = new HashSet<(string, string)>();
+            var selections = Import(segments);
             foreach (var file in Directory.GetFiles(Root,"*.png",SearchOption.AllDirectories))
             {
                 var importer = (TextureImporter)AssetImporter.GetAtPath(file.Replace('\\','/'));
@@ -686,7 +794,7 @@ namespace Katarune.Avatar.Editor
                 var normalMap = file.EndsWith("_Normalmap.png");
                 var highlight = file.EndsWith("EyeHighlight_Diffuse.png");
                 var ramp = file.EndsWith("Pupil_Blend_Ramp.png") || file.EndsWith("Pupil_Packed_Ramp.png");
-                var srgb = !highlight && (file.EndsWith("_Diffuse.png") || file.EndsWith("_Ramp.png"));
+                var srgb = !highlight && (file.Contains("_Diffuse") || file.EndsWith("_Ramp.png"));
                 var pupil = highlight || ramp || file.EndsWith("Pupil_Matcap_Mask.png") ||
                     Path.GetFileName(file).StartsWith("Pupil0");
                 if (importer.sRGBTexture != srgb ||
@@ -713,9 +821,16 @@ namespace Katarune.Avatar.Editor
             }
             var builds = new List<AssetBundleBuild>();
             var bodies = Models.ToDictionary(m => m.id,m => Prefab(m.id, m.type, selections[m.id], builds));
-            BuildClips(selections,builds);
+            AssetDatabase.SaveAssets();
+            EditorUtility.UnloadUnusedAssetsImmediate();
+            BuildClips(selections, builds, segments);
             CharacterPrefabBuilder.BuildBundles(output, builds);
-            foreach (var (id, _, _) in Models)
+            foreach (var build in builds.Where(b => b.assetBundleName.EndsWith(".prefab.bundle")))
+                CharacterPrefabBuilder.WriteModelInfo(output, build.assetBundleName,
+                    AssetDatabase.LoadAssetAtPath<GameObject>(build.assetNames[0]));
+            foreach (var type in Enum.GetNames(typeof(PrefabLocomotion.Form)))
+                bodies[type] = TypeDefaults(type);
+            foreach (var id in selections.Keys)
             {
                 var actions = selections[id].Keys.Select(key => new AvatarPackageAction {
                     id=Guid.NewGuid().ToString(), key=key, name=key,
@@ -723,13 +838,55 @@ namespace Katarune.Avatar.Editor
                         kind=Loop(key) ? "loop" : "oneShot", layer="body", blendSeconds=.16f }
                 }).ToArray();
                 var package = new AvatarCharacterPackage {
-                    id=id, model=id+".prefab.bundle", body=bodies[id], actions=actions, version="1.0.0",
-                    idle=new AvatarPackageIdle { @base=actions.Single(a => a.key=="idle").id },
+                    id=id, model=id+".prefab.bundle", prefab=HasModel(id), body=bodies[id], actions=actions, version="1.0.0",
+                    idle=new AvatarPackageIdle {
+                        @base=actions.Single(a => a.key=="idle").id,
+                        variations=actions.Where(a => a.key is "show-01" or "show-02").Select(a => a.id).ToArray()
+                    },
+                    entrance=actions.FirstOrDefault(a => a.key=="entrance")?.id,
                     bindings=Array.Empty<AvatarActionBinding>()
                 };
-                File.WriteAllText(Path.Combine(output,id+".json"), JsonUtility.ToJson(package,true));
+                var manifest = JObject.Parse(JsonUtility.ToJson(package));
+                // JsonUtility expands null inline classes to zero-filled structs.
+                // A missing stride explicitly selects time-based playback.
+                for (var i = 0; i < package.body.gaits.Length; i++)
+                    if (package.body.gaits[i].stride == null)
+                        manifest["body"]["gaits"][i]["stride"]?.Parent?.Remove();
+                File.WriteAllText(Path.Combine(output,id+".json"), manifest.ToString());
             }
             Debug.Log("NATIVE packages built");
+        }
+
+        [MenuItem("Katarune/人物/清理旧物理并补齐 Magica 身体碰撞体")]
+        public static void RefreshLocalBodyColliders()
+        {
+            if (!PrefabClothBridge.Available)
+                throw new InvalidOperationException("未检测到 Magica Cloth 2。");
+            foreach (var sample in Models)
+            {
+                var path = Root + sample.id + "/character.prefab";
+                if (!File.Exists(path)) continue;
+                var root = PrefabUtility.LoadPrefabContents(path);
+                try
+                {
+                    var removed = 0;
+                    foreach (var node in root.GetComponentsInChildren<Transform>(true))
+                        removed += GameObjectUtility.RemoveMonoBehavioursWithMissingScript(node.gameObject);
+                    var human = root.GetComponent<Humanoid>();
+                    if (human && !root.GetComponentsInChildren<Transform>(true).Any(t => t.name.StartsWith("MC2_")))
+                    {
+                        var bounds = new Bounds(human.Hips.position, Vector3.zero);
+                        foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                            IncludeBounds(skin, ref bounds);
+                        var height = bounds.size.y > .4f && bounds.size.y < 2.5f ? bounds.size.y : 1.6f;
+                        PrefabClothBridge.AttachBodyColliders(human, height);
+                    }
+                    PrefabUtility.SaveAsPrefabAsset(root, path);
+                    Debug.Log($"NATIVE refreshed {sample.id} removedMissing={removed}");
+                }
+                finally { PrefabUtility.UnloadPrefabContents(root); }
+            }
+            AssetDatabase.SaveAssets();
         }
     }
 }

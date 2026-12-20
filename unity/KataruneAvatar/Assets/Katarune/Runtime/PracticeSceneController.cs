@@ -71,7 +71,7 @@ namespace Katarune.Avatar
             foreach (var action in package.actions)
             {
                 var clip = action?.playback;
-                if (clip == null || !Regex.IsMatch(action.key ?? "", @"\A[a-z-]+\z") ||
+                if (clip == null || !Regex.IsMatch(action.key ?? "", @"\A[a-z0-9]+(?:-[a-z0-9]+)*\z") ||
                     (clip.motion != form + "/" + action.key + ".bundle" && clip.motion != CharacterId + "/" + action.key + ".bundle"))
                     throw new InvalidDataException("练习场动作与人物不匹配");
                 clip.motion = Path.Combine(folder, clip.motion);

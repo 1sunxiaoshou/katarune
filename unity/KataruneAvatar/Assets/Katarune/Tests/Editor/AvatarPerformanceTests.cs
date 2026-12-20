@@ -24,7 +24,7 @@ namespace Katarune.Avatar.Tests
             p.Progress("other-dialogue", 2); Assert.That(runtime.Plays, Is.Empty);
             p.Progress("dialogue", 1); Assert.That(runtime.Plays, Is.EqualTo(new[] { "wave" }));
             p.Progress("dialogue", 2); Assert.That(runtime.Plays, Is.EqualTo(new[] { "wave", "nod" }));
-            Assert.That(runtime.Behavior.Affect, Is.EqualTo(AvatarAffectPreset.Surprised));
+            Assert.That(runtime.Behavior.Expression, Is.EqualTo("surprised"));
             runtime.Motions.Tick(.31f); p.Tick(); Assert.That(runtime.Plays, Is.EqualTo(new[] { "wave", "nod", "clap" }));
             p.Progress("dialogue", 2, true); Assert.That(p.Terminal, Is.False);
             runtime.Motions.Tick(.31f); p.Tick(); Assert.That(p.Status.state, Is.EqualTo("completed"));
@@ -37,7 +37,7 @@ namespace Katarune.Avatar.Tests
             runtime.Motions.Tick(.31f); p.Tick(); Assert.That(runtime.Plays, Is.EqualTo(new[] { "wave", "clap" }));
             p.Progress("dialogue", 1, true); Assert.That(p.Status.cues[2].state, Is.EqualTo("skipped"));
             runtime.Motions.Tick(.31f); p.Tick(); p.Progress("next-dialogue", 4);
-            Assert.That(p.Status.state, Is.EqualTo("completed")); Assert.That(runtime.Behavior.Affect, Is.Not.EqualTo(AvatarAffectPreset.Surprised));
+            Assert.That(p.Status.state, Is.EqualTo("completed")); Assert.That(runtime.Behavior.Expression, Is.Not.EqualTo("surprised"));
         }
         [Test] public void CancelIsScopedAndSkipsSuccessorsOfCancelledActions()
         {
@@ -93,7 +93,7 @@ namespace Katarune.Avatar.Tests
             var runtime = new FakeRuntime();
             var p = new AvatarPerformance(Guid.NewGuid().ToString(), "tool", "run", request, runtime, _ => { });
             p.Armed = true; p.Bind("dialogue"); p.Progress("dialogue", 2);
-            Assert.That(runtime.Plays, Is.EqualTo(new[] { "wave" })); Assert.That(runtime.Behavior.AffectIntensity, Is.EqualTo(1f));
+            Assert.That(runtime.Plays, Is.EqualTo(new[] { "wave" })); Assert.That(runtime.Behavior.Expression, Is.EqualTo("happy"));
         }
 
         [TestCase("{\"steps\":[{\"at\":\"after_action\",\"expression\":\"happy\"}]}")]
@@ -125,8 +125,8 @@ namespace Katarune.Avatar.Tests
             internal readonly List<string> Plays = new();
             internal AvatarBehaviorSettings Behavior = AvatarBehaviorSettings.Default;
             public IReadOnlyList<AvatarActionInfo> AvailableActions { get; } = new[] {
-                new AvatarActionInfo("wave", "问候", .3f, layer: "upperBody"), new AvatarActionInfo("clap", "鼓掌", .3f, layer: "upperBody"),
-                new AvatarActionInfo("nod", "点头", .3f, layer: "head"), new AvatarActionInfo("talk", "交谈", kind: "loop", layer: "body") };
+                new AvatarActionInfo("wave", "问候", .3f, key: "wave", layer: "upperBody"), new AvatarActionInfo("clap", "鼓掌", .3f, key: "clap", layer: "upperBody"),
+                new AvatarActionInfo("nod", "点头", .3f, key: "nod", layer: "head"), new AvatarActionInfo("talk", "交谈", kind: "loop", key: "talk", layer: "body") };
             internal FakeRuntime(float talkEnter = 0f)
             {
                 Motions.Add(new PackageActionDefinition("wave", false, .3f, layer: PackageActionLayer.UpperBody));
@@ -134,7 +134,13 @@ namespace Katarune.Avatar.Tests
                 Motions.Add(new PackageActionDefinition("nod", false, .3f, layer: PackageActionLayer.Head));
                 Motions.Add(new PackageActionDefinition("talk", true, 1f, enter: talkEnter, exit: .2f));
             }
-            public AvatarRuntimeSnapshot Snapshot => new(0, AvatarRuntimeState.Ready, null, null, Behavior, default, new AvatarCapabilitySet((AvatarAffectCapabilities)63));
+            private readonly AvatarCapabilityDeclaration _declaration = new()
+            {
+                aiWhitelist = new() { actions = new[] { "wave", "clap", "nod", "talk" }, expressions = new[] { "happy", "surprised" } },
+                expressions = new[] { new AvatarExpressionDeclaration { key = "happy" }, new AvatarExpressionDeclaration { key = "surprised" } }
+            };
+            public AvatarRuntimeSnapshot Snapshot => new(0, AvatarRuntimeState.Ready, null, null, Behavior, default,
+                new AvatarCapabilitySet((AvatarAffectCapabilities)63, declaration: _declaration));
             public AvatarPoseFrame CurrentPose => new();
             public event Action<AvatarRuntimeSnapshot> Changed { add { } remove { } }
             public void ApplyBehavior(AvatarBehaviorSettings settings) => Behavior = settings;

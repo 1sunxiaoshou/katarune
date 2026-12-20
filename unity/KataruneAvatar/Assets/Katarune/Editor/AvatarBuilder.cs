@@ -92,6 +92,10 @@ namespace Katarune.Avatar.Editor
                 throw new InvalidOperationException($"Avatar build failed with result {report.summary.result} and {report.summary.totalErrors} errors.");
             }
             CopyLocalMotionPacks(outputDirectory);
+            var motionConfig = MotionDefaults.ConfigPath(outputDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(motionConfig));
+            if (!File.Exists(motionConfig))
+                File.Copy("Assets/Katarune/Resources/OriginalMotionDefaults.json", motionConfig);
             File.WriteAllText(Path.Combine(outputDirectory, "app-version.txt"), PlayerSettings.bundleVersion + "\n");
             Debug.Log($"KATARUNE_AVATAR_BUILD_READY path={outputPath} bytes={report.summary.totalSize}");
         }
@@ -163,7 +167,7 @@ namespace Katarune.Avatar.Editor
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Standalone, "app.katarune.avatar");
         }
 
-        private static void PreserveRuntimeShaders()
+        internal static void PreserveRuntimeShaders()
         {
             var shaderNames = new[]
             {
@@ -171,6 +175,9 @@ namespace Katarune.Avatar.Editor
                 "UniGLTF/UniUnlit",
                 "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Unlit",
+                NativeToonStudy.ToonShader,
+                NativeToonStudy.IrisShader,
+                "Hidden/Katarune/Study/NativeHighlight",
             };
             var graphicsSettings = new SerializedObject(GraphicsSettings.GetGraphicsSettings());
             var shaders = graphicsSettings.FindProperty("m_AlwaysIncludedShaders")

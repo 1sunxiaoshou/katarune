@@ -4,7 +4,7 @@ import { dirname, extname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32, createDeflateRaw, deflateRawSync } from "node:zlib";
-import { isPackagePath } from "../../shared/characterPackages";
+import { isPackagePath } from "../../shared/characterPackages.ts";
 
 export type ZipWriteEntry =
   | { name: string; data: Buffer | string }

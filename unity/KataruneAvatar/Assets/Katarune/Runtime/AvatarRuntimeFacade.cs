@@ -52,6 +52,10 @@ namespace Katarune.Avatar
         {
             ThrowIfDisposed(); return _session.LoadPackageAsync(package, () => _presentation, token);
         }
+        public Task UpdateSharedActionAsync(AvatarSharedActionChange change, CancellationToken token = default)
+        {
+            ThrowIfDisposed(); return _session.UpdateSharedActionAsync(change, token);
+        }
         public Task ValidatePackageAsync(AvatarCharacterPackage package, CancellationToken token = default)
         {
             ThrowIfDisposed(); return _session.ValidatePackageAsync(package, _presentation, token);
@@ -81,6 +85,9 @@ namespace Katarune.Avatar
             _visuals.SetSoftOutlineEnabled(normalized.SoftOutlineEnabled);
             PublishIfChanged();
         }
+
+        internal void InterruptAutomatic() => _session.InterruptAutomatic();
+        internal void SetSpeaking(bool speaking) => _session.SetSpeaking(speaking);
 
         public void SetManualVisemes(AvatarVisemeWeights weights, bool immediate = false)
         {

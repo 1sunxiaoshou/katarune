@@ -74,6 +74,16 @@ namespace Katarune.Avatar.Editor
             }
             Field("jumpHeight", "跳跃高度 (m)");
             Field("gravity", "重力大小 (m/s²)");
+            if (EditorApplication.isPlaying && practice.Motor && practice.Motor.PracticeProfile)
+            {
+                Heading("角色转向（运行时）");
+                using var profile = new SerializedObject(practice.Motor.PracticeProfile);
+                void TurnField(string key, string label) =>
+                    EditorGUILayout.PropertyField(profile.FindProperty(key), new GUIContent(label));
+                TurnField(nameof(RoomMovementProfile.targetRotationReachTime), "方向键转身时间 (s)");
+                TurnField(nameof(RoomMovementProfile.dashRotationTime), "突进起步平滑时间 (s)");
+                profile.ApplyModifiedProperties();
+            }
             Heading("刹车与降速");
             Field("brakeInertia", "惯性倍率");
             Field("brakePlayback", "刹车动画播放倍率");

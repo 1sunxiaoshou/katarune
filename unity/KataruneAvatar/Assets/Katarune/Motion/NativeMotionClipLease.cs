@@ -17,13 +17,16 @@ namespace Katarune.Avatar
             internal int References;
             internal Task Loading;
             internal AssetBundle Bundle;
-            internal AnimationClip Clip;
+            internal AnimationClip Clip, Mirror;
             internal bool FootIK;
+            internal AvatarSourceTracks Tracks;
         }
         private static readonly Dictionary<string, Entry> Entries = new(StringComparer.Ordinal);
         private readonly string _key;
         private Entry _entry;
         public AnimationClip Clip => _entry.Clip;
+        internal AnimationClip Mirror => _entry.Mirror;
+        public AvatarSourceTracks Tracks => _entry.Tracks;
         public bool FootIK => _entry.FootIK;
         private NativeMotionClipLease(string key, Entry entry) { _key = key; _entry = entry; }
 
@@ -63,6 +66,21 @@ namespace Katarune.Avatar
             var library = loading.asset as AvatarMotionLibrary;
             entry.Clip = AvatarMotionPacks.ValidatePackageClip(library);
             entry.FootIK = library.ApplyFootIK;
+            if (entry.Bundle.Contains(AvatarMotionPacks.MirrorAssetName))
+            {
+                var mirrored = entry.Bundle.LoadAssetAsync<AnimationClip>(AvatarMotionPacks.MirrorAssetName);
+                await Awaitable.FromAsyncOperation(mirrored);
+                entry.Mirror = mirrored.asset as AnimationClip;
+                AvatarMotionPacks.ValidateMirror(entry.Clip, entry.Mirror);
+            }
+            if (entry.Bundle.Contains(AvatarSourceTracks.Address))
+            {
+                var source = entry.Bundle.LoadAssetAsync<AvatarSourceTracks>(AvatarSourceTracks.Address);
+                await Awaitable.FromAsyncOperation(source);
+                entry.Tracks = source.asset as AvatarSourceTracks;
+                if (!entry.Tracks) throw new InvalidDataException("原始动画资源无效。");
+                entry.Tracks.Validate(entry.Clip.length);
+            }
         }
 
         public void Dispose()
