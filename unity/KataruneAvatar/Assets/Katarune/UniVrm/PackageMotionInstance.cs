@@ -376,9 +376,9 @@ namespace Katarune.Avatar
         {
             public Quaternion[] From, Cache;
             public Vector3[] Positions, FromPositions;
-            public float Time, Seconds = .2f;
+            public float Time, Seconds;
             public bool Additive;
-            public string ActionId;
+            public string ActionId, InstanceId;
             public PackageActionPhase Phase;
         }
         private readonly Vrm10RuntimeControlRig _target;
@@ -511,6 +511,19 @@ namespace Katarune.Avatar
         internal OriginalMotionSettings.AirSettings Air => _timing?.air;
         internal GroundAnimator Ground { get; private set; }
         private bool GroundActive => Ground?.Active == true;
+        private bool _stage = true;
+
+        internal void SetSceneType(AvatarSceneType sceneType)
+        {
+            var stage = sceneType == AvatarSceneType.Stage;
+            if (_stage == stage) return;
+            _stage = stage;
+            _timedBlend = false;
+            _outgoing = null;
+            _previousGait = null;
+            _locomotion?.Reset();
+            if (!_stage) InterruptAutomatic();
+        }
 
         internal PrefabLocomotion.Form BodyForm { get; private set; }
 
@@ -1073,7 +1086,7 @@ namespace Katarune.Avatar
 
         internal void BeginEntrance()
         {
-            if (!_disposed && !_speaking && !DanceActive && _controller.ActiveCount == 0 && _entrance != null)
+            if (_stage && !_disposed && !_speaking && !DanceActive && _controller.ActiveCount == 0 && _entrance != null)
                 RequestAutomatic(_entrance);
         }
 
@@ -1135,7 +1148,7 @@ namespace Katarune.Avatar
             var interrupted = MovementTransition;
             var previousId = state.ActionId;
             var previousOneShot = previousId != null && state.Phase == PackageActionPhase.OneShot;
-            var continuous = state.ActionId == lane.CurrentActionId && (state.Phase == lane.Phase
+            var continuous = state.InstanceId == lane.CurrentInstanceId && (state.Phase == lane.Phase
                 || (state.Phase == PackageActionPhase.Enter && lane.Phase == PackageActionPhase.Loop));
             if (layer == PackageActionLayer.Body && !continuous)
             {
@@ -1147,11 +1160,12 @@ namespace Katarune.Avatar
                 // until the motor reports landing or another action takes over.
                 if (MovementTransition != "fall-loop" || lane.CurrentActionId != null)
                     PlayMovementTransition(null);
-                _previousGait = _profile?.Gait(state.ActionId) != null && Gait != null &&
+                _previousGait = !_stage && _profile?.Gait(state.ActionId) != null && Gait != null &&
                     state.Phase == PackageActionPhase.Loop && lane.Phase == PackageActionPhase.Loop
                     ? state.ActionId : null;
             }
             state.ActionId = lane.CurrentActionId; state.Phase = lane.Phase;
+            state.InstanceId = lane.CurrentInstanceId;
             // Authored enter/loop clips already meet at the boundary. Preserve
             // their motion instead of starting another frozen-pose fade.
             if (continuous) { Changed?.Invoke(); return; }
@@ -1162,7 +1176,10 @@ namespace Katarune.Avatar
                     for (var i = 0; i < _bones.Count; i++) state.Cache[i] = additive ? Quaternion.identity : _bones[i].localRotation;
                 state.Additive = additive; state.Seconds = lane.BlendSeconds;
             }
-            if (layer == PackageActionLayer.Body && _original)
+            // Stage takes the last displayed pose, including an interrupted blend.
+            // World keeps the authored transition graph and per-pair timing.
+            if (_stage) state.Seconds = StageMotion.BlendSeconds;
+            else if (layer == PackageActionLayer.Body && _original)
             {
                 var from = interrupted ?? previousKey;
                 state.Seconds = MotionDefaults.Current.BlendSeconds(from, BodyActionKey);
@@ -1458,10 +1475,10 @@ namespace Katarune.Avatar
             _automaticAction = null;
             // Match foot contacts across clips of different lengths. Authored
             // entry and exit phases still run on their own clocks.
-            var carryPhase = Gait != null && _profile.Gait(actionId) != null &&
+            var carryPhase = !_stage && Gait != null && _profile.Gait(actionId) != null &&
                 _controller.Phase == PackageActionPhase.Loop && actionId != _controller.CurrentActionId;
             var phase = carryPhase ? GaitPhase : 0f;
-            _controller.Request(actionId);
+            _controller.Request(actionId, waitForExit: !_stage);
             if (carryPhase && _controller.CurrentActionId == actionId)
                 _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(phase);
             return new AvatarActionRequestResult(AvatarActionRequestOutcome.Started);
@@ -1496,13 +1513,13 @@ namespace Katarune.Avatar
             // The ground clock already advanced with the capsule.
             float? bodyDelta = GroundActive ? 0f : null;
             if (!DanceActive) _controller.Tick(deltaTime, bodyDelta);
-            if (!_speaking && !DanceActive && !GroundActive && MovementTransition == null && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
+            if (_stage && !_speaking && !DanceActive && !GroundActive && MovementTransition == null && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
                 RequestAutomatic(_variations[UnityEngine.Random.Range(0, _variations.Count)]);
             var target = !MovingOnGround ? 0f : Mathf.Atan(GroundGrade) * Mathf.Rad2Deg / 60f;
             _incline = Mathf.MoveTowards(_incline, Mathf.Clamp(target, -1f, 1f), deltaTime * 4f);
             InclineWeight = 0f;
             var mixedGaits = false;
-            if (_locomotion != null && !DanceActive &&
+            if (!_stage && _locomotion != null && !DanceActive &&
                 (GroundActive || _locomotion.Contains(MovementTransition ?? BodyActionKey)) &&
                 !(_timedBlend && _outgoing != null && BodyActionKey == null))
             {
@@ -1577,7 +1594,7 @@ namespace Katarune.Avatar
         private void ApplyDance(float deltaTime)
         {
             if (_danceId == null || DanceError != null) return;
-            var blend = _dances[_danceId].blendSeconds;
+            var blend = _stage ? StageMotion.BlendSeconds : _dances[_danceId].blendSeconds;
             _danceBlendTime += deltaTime;
             var t = blend > 0 ? Mathf.Clamp01(_danceBlendTime / blend) : 1f;
             _danceWeight = _danceEnding ? _danceEndWeight * (1f - t) : t;

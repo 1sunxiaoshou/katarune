@@ -291,6 +291,8 @@ half4 ForwardPassFragment(Varyings input, FRONT_FACE_TYPE facing : FRONT_FACE_SE
     half3 local = RoomFill(input, fillNormal);
     half3 finalColor = albedo * shadowColor * (ambient + key + local)
         + specular * key + rim * (key + local) + emission;
+    // The world camera applies exposure and tonemapping to the complete frame.
+    if (_KataruneStudyHDR) return half4(finalColor, 1.0);
     // kaze-mio/UnityGenshinPostProcessing, MIT (see LICENSE.txt). Apply
     // only the exposure and tone curve here, before writing the SDR target.
     // This leaves desktop alpha, background pixels and VRM untouched.

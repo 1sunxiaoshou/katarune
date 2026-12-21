@@ -123,6 +123,12 @@ namespace Katarune.Avatar.Tests
         [Test]
         public void BackgroundResourcesAreIncludedAndShaderCompiles()
         {
+            foreach (var entry in AvatarBackgroundCatalog.Entries)
+            {
+                var content = Resources.Load<Object>(entry.Path);
+                Assert.That(content, Is.Not.Null, entry.key);
+                Assert.That(entry.SceneType == AvatarSceneType.World, Is.EqualTo(content is GameObject), entry.key);
+            }
             var film = Resources.Load<Material>(AvatarBackgroundCatalog.Find("film").Path);
             Assert.That(film, Is.Not.Null);
             Assert.That(ShaderUtil.ShaderHasError(film.shader), Is.False);

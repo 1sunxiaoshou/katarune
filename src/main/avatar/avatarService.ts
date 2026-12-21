@@ -563,6 +563,7 @@ export class AvatarService {
   }
 
   createTools(binding: AvatarBinding, signal: AbortSignal, epoch = this.bindingEpoch, runId?: string): ToolSet {
+    if (this.presentation?.sceneType === "world") return {};
     const capabilities = this.capabilities;
     const socket = this.socket;
     if (
@@ -574,6 +575,8 @@ export class AvatarService {
     )
       return {};
     const current = () => {
+      if (this.presentation?.sceneType === "world")
+        throw new Error("世界仅支持手动控制，请切换到舞台后再安排角色动作。");
       if (this.socket !== socket || this.capabilities !== capabilities || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready")
         throw new Error("角色连接已改变。");
     };

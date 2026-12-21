@@ -13,8 +13,15 @@ namespace Katarune.Avatar
         {
             public string key;
             public string displayName;
+            public string sceneType;
             public string content;
 
+            internal AvatarSceneType SceneType => sceneType switch
+            {
+                "stage" => AvatarSceneType.Stage,
+                "world" => AvatarSceneType.World,
+                _ => throw new InvalidOperationException($"场景类型无效：{key}")
+            };
             internal string Path => Root + content;
         }
 

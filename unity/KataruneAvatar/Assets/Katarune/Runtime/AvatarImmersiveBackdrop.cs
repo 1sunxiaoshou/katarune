@@ -10,6 +10,7 @@ namespace Katarune.Avatar
     {
         internal const string DefaultBackgroundId = "film";
         internal string BackgroundId { get; private set; } = DefaultBackgroundId;
+        internal AvatarSceneType SceneType { get; private set; } = AvatarSceneType.Stage;
         private GameObject _surface;
         private Mesh _mesh;
         private Material _material;
@@ -32,6 +33,8 @@ namespace Katarune.Avatar
             var entry = AvatarBackgroundCatalog.Find(id);
             var content = Resources.Load<UnityEngine.Object>(entry.Path);
             var prefab = content as GameObject;
+            if ((entry.SceneType == AvatarSceneType.World) != (prefab != null))
+                throw new InvalidOperationException($"场景资源与类型不符：{entry.displayName}");
             var material = content switch
             {
                 Material effect => new Material(effect),
@@ -68,6 +71,7 @@ namespace Katarune.Avatar
             _material = material;
             _renderer.sharedMaterial = material;
             BackgroundId = id;
+            SceneType = entry.SceneType;
             Advance(0f);
         }
 

@@ -36,6 +36,7 @@ namespace Katarune.Avatar.Tests
                 var loading = PackageMotionInstance.PrepareRigAsync(null, package, CancellationToken.None, original: rig);
                 while (!loading.IsCompleted) yield return null;
                 using var motion = loading.GetAwaiter().GetResult();
+                motion.SetSceneType(AvatarSceneType.World);
                 Assert.NotNull(motion.Ground);
                 var timing = OriginalMotionSettings.Parse(package.originalMotionJson);
                 var motor = root.AddComponent<AvatarRoomMotor>();
@@ -488,6 +489,7 @@ namespace Katarune.Avatar.Tests
                 var prepare = PackageMotionInstance.PrepareAsync(model, package, File.ReadAllBytes(package.model), CancellationToken.None);
                 while (!prepare.IsCompleted) yield return null;
                 motion = prepare.GetAwaiter().GetResult();
+                motion.SetSceneType(AvatarSceneType.World);
                 var motor = model.gameObject.AddComponent<AvatarRoomMotor>();
                 motor.enabled = false;
                 motor.Configure(motion, default);

@@ -284,7 +284,8 @@ namespace Katarune.Avatar
             if (_motion == null || _motion.DanceActive || deltaTime <= 0f) return;
             if (!command.Active)
             {
-                StopManualMotion();
+                // Releasing keyboard control must not cancel a stage action selected by menu or AI.
+                if (_manualGaitId != null) StopManualMotion();
                 return;
             }
             var dt = Mathf.Min(deltaTime, .1f);

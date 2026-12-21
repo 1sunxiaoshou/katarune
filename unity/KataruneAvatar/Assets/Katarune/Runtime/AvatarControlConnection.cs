@@ -15,7 +15,7 @@ namespace Katarune.Avatar
 {
     public sealed class AvatarControlConnection : MonoBehaviour
     {
-        [Serializable] private sealed class Request { public string type; public StreamEvent @event; public string id; public string operation; public string value; public bool allowSpeech = true; public string toolCallId; public string instanceId; public string runId; public string dialogueId; public bool speechEnabled; public bool failed; public bool streaming; public bool enabled; public string phase; public string error; public float level; public string text; public AvatarSpeechSegment[] segments; public string profilePath; public int epoch; }
+        [Serializable] private sealed class Request { [NonSerialized] public bool Interrupted; public string type; public StreamEvent @event; public string id; public string operation; public string value; public bool allowSpeech = true; public string toolCallId; public string instanceId; public string runId; public string dialogueId; public bool speechEnabled; public bool failed; public bool streaming; public bool enabled; public string phase; public string error; public float level; public string text; public AvatarSpeechSegment[] segments; public string profilePath; public int epoch; }
         [Serializable] private sealed class StreamEvent { public string type; public string id; public string delta; public string toolCallId; public string toolName; }
         private sealed class SubtitleBlock { public string Text = ""; public bool Complete; public string RunId; public string Id; public bool SpeechEnabled; public bool ChatOnly; public Request Audio; public string SpokenText; }
         private readonly Dictionary<string, SubtitleBlock> _dialogues = new Dictionary<string, SubtitleBlock>();
@@ -68,6 +68,7 @@ namespace Katarune.Avatar
         private AvatarSceneRig _rig;
         private long _presentationRevision = -1;
         private string _presentationBackgroundId;
+        private string _presentationSceneType;
         private Vector2 _presentationReference;
         private string _lastPresentation;
         private AvatarWindow _window;
@@ -102,7 +103,7 @@ namespace Katarune.Avatar
         [Serializable] private sealed class Presentation {
             public string type = "presentation"; public string modelName; public string modelPath; public bool loading;
             public string affect; public string action; public string[] playingActions; public string gaze; public bool outline; public string error;
-            public string backgroundId;
+            public string backgroundId, sceneType;
             public float referenceWidth; public float referenceHeight;
         }
         public void Configure(IAvatarRuntimeFacade runtime, string pipeName, AvatarSpeechPlayer speech = null)
@@ -110,6 +111,7 @@ namespace Katarune.Avatar
             AvatarDiagnostics.Sender = json => !_stopping && _connected && !_outgoing.IsAddingCompleted && _outgoing.TryAdd(json);
             _speech = speech; _runtime = runtime;
             _rig = FindFirstObjectByType<AvatarSceneRig>();
+            if (_rig) _rig.EnteredWorld += StopStageControl;
             _dance = gameObject.AddComponent<AvatarDancePlayer>();
             _dance.Configure(runtime, _rig);
             _liveOutput = gameObject.AddComponent<AvatarLiveOutput>();
@@ -272,8 +274,11 @@ namespace Katarune.Avatar
             var snapshot = _runtime.Snapshot;
             var reference = _rig != null ? _rig.ReferenceWindowSize : new Vector2(0.3f, 0.8f);
             var backgroundId = _rig?.BackgroundId ?? AvatarImmersiveBackdrop.DefaultBackgroundId;
-            if (snapshot.Revision != _presentationRevision || reference != _presentationReference || backgroundId != _presentationBackgroundId)
+            var sceneType = _rig && _rig.InWorld ? "world" : "stage";
+            if (snapshot.Revision != _presentationRevision || reference != _presentationReference ||
+                backgroundId != _presentationBackgroundId || sceneType != _presentationSceneType)
             {
+                _presentationSceneType = sceneType;
                 _presentationRevision = snapshot.Revision;
                 _presentationReference = reference;
                 _presentationBackgroundId = backgroundId;
@@ -287,6 +292,7 @@ namespace Katarune.Avatar
                     gaze = snapshot.Behavior.GazeTrackingMode.ToString().ToLowerInvariant(),
                     outline = snapshot.Presentation.SoftOutlineEnabled,
                     backgroundId = backgroundId,
+                    sceneType = sceneType,
                     error = snapshot.LastError ?? "",
                     referenceWidth = reference.x,
                     referenceHeight = reference.y,
@@ -452,8 +458,40 @@ namespace Katarune.Avatar
             ClearSubtitle();
         }
 
+        private const string ManualOnly = "世界仅支持手动控制，请切换到舞台后再安排角色动作。";
+
+        private void StopStageControl()
+        {
+            // Keep dialogue and manual commands. Release only instances owned by AI.
+            if (_danceRequest?.operation == "dance") CancelDance(ManualOnly);
+            foreach (var performance in _performances.Values.ToArray()) performance.Control(true);
+            if (_runtime is IAvatarActionControl control)
+                foreach (var action in _runningActions.Values.ToArray())
+                    if (action.instanceId != null && control.GetActionInstanceId(action.value) == action.instanceId)
+                        control.CancelAction(action.value);
+            foreach (var item in _timeline.Where(item => item.Kind == "tool").ToArray())
+            {
+                item.Kind = "skip";
+                if (item.Command != null && !_runningActions.ContainsKey(item.Command.id)
+                    && item.Command.operation is "action" or "action-finish" or "action-cancel" or "expression")
+                    ReportInstructionFailure(item.Command, ManualOnly);
+            }
+            _toolNodes.Clear();
+            // An acknowledged command may still be waiting for its stream marker.
+            foreach (var command in _commands.Values)
+            {
+                if (command.Interrupted) continue;
+                command.Interrupted = true;
+                if (command.operation is "action" or "action-finish" or "action-cancel" or "expression")
+                    ReportInstructionFailure(command, ManualOnly);
+            }
+        }
+
         private void DispatchReadyCommand(Request request)
         {
+            if (_rig && _rig.InWorld && request.operation is "action" or "action-finish" or "action-cancel"
+                or "expression" or "performance" or "performance-finish" or "performance-cancel" or "dance" or "dance-cancel")
+                throw new InvalidOperationException(ManualOnly);
             switch (request.operation)
             {
                 case "dance":
@@ -631,8 +669,8 @@ namespace Katarune.Avatar
         {
             RequireNoDance();
             if (_pendingActions.Count > 0
-                || _commands.Values.Any(value => value.operation == "action")
-                || _timeline.Any(value => value.Command?.operation == "action"))
+                || _commands.Values.Any(value => !value.Interrupted && value.operation == "action")
+                || _timeline.Any(value => value.Kind == "tool" && value.Command?.operation == "action"))
                 throw new InvalidOperationException("存在尚未绑定对白的动作安排，不能同时安排完整演出。");
             if (!_runtime.AvailableActions.Any(action => action.Id == request.value && action.IsDance)) throw new ArgumentException("当前角色没有该舞蹈。");
             _danceRequest = request;
@@ -856,6 +894,7 @@ namespace Katarune.Avatar
                     if (_commands.TryGetValue(chunk.toolCallId, out var command))
                     {
                         _commands.Remove(chunk.toolCallId);
+                        if (command.Interrupted) return;
                         if (MatchesTool(item, command)) { PrepareCommand(item, command); item.Command = command; }
                         else
                         {
@@ -863,6 +902,7 @@ namespace Katarune.Avatar
                             ReportInstructionFailure(command, "工具事件与执行请求不匹配。");
                         }
                     }
+                    else if (_rig && _rig.InWorld) return;
                     else _toolNodes.Add(chunk.toolCallId, item);
                     _timeline.Enqueue(item);
                     EnsureTimeline();
@@ -1005,7 +1045,7 @@ namespace Katarune.Avatar
         private void RejectUnmatchedCommands()
         {
             foreach (var command in _commands.Values)
-                ReportInstructionFailure(command, "未收到对应的时间线事件。");
+                if (!command.Interrupted) ReportInstructionFailure(command, "未收到对应的时间线事件。");
             _commands.Clear();
             foreach (var item in _toolNodes.Values) item.Kind = "skip";
             _toolNodes.Clear();
@@ -1134,9 +1174,9 @@ namespace Katarune.Avatar
                             var action = _runtime.AvailableActions.FirstOrDefault(a => a.Id == item.Command.value);
                             var layer = action.Layer ?? "body";
                             var barrier = item.Command.operation == "action" && action.Kind != "loop";
-                            while (_connected && barrier && _blockingActions.ContainsKey(layer) && !_mutedRuns.Contains(item.RunId)) yield return null;
+                            while (_connected && item.Kind == "tool" && barrier && _blockingActions.ContainsKey(layer) && !_mutedRuns.Contains(item.RunId)) yield return null;
                             if (!_connected) yield break;
-                            if (_mutedRuns.Contains(item.RunId)) { _timeline.Dequeue(); continue; }
+                            if (item.Kind == "skip" || _mutedRuns.Contains(item.RunId)) { _timeline.Dequeue(); continue; }
                             item.Command.runId = item.RunId;
                             _pendingActions.Add(item.Command.id);
                             if (barrier) _blockingActions[layer] = item.Command.id;
@@ -1208,13 +1248,13 @@ namespace Katarune.Avatar
                     { ReportAction(request, "failed", result.Error ?? "动作不可用。"); yield break; }
                     instanceId = control?.GetActionInstanceId(request.value);
                 }
+                request.instanceId = instanceId;
                 while (instanceId != null && control.GetActionState(instanceId) == PerformanceInstanceState.Requested
                     && _runtime.Snapshot.RuntimeState == AvatarRuntimeState.Ready) yield return null;
                 if (instanceId != null && control.GetActionState(instanceId)?.IsTerminal() == true) {
                     var terminal = control.GetActionState(instanceId);
                     ReportAction(request, terminal == PerformanceInstanceState.Completed ? "completed" : terminal == PerformanceInstanceState.Failed ? "failed" : "cancelled", instanceId: instanceId, loop: loop); yield break;
                 }
-                request.instanceId = instanceId;
                 ReportAction(request, "started", instanceId: instanceId, loop: loop);
                 _pendingActions.Remove(request.id);
                 // Holding a pose is not a dialogue barrier. Its coroutine only observes
@@ -1256,6 +1296,7 @@ namespace Katarune.Avatar
         private void OnDestroy()
         {
             AvatarDiagnostics.Sender = null;
+            if (_rig) _rig.EnteredWorld -= StopStageControl;
             CancelDance("桌宠已停止。");
             if (_subtitleFont != null) Destroy(_subtitleFont);
             if (_window != null) _window.StateChanged -= Send;

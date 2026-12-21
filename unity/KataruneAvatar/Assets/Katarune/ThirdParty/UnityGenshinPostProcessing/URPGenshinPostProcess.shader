@@ -57,7 +57,8 @@ Shader "Hidden/Katarune/KazePostProcess"
             half brightness = max(max(color.r, color.g), color.b);
             color.rgb *= saturate(brightness - _BloomThreshold);
 #else
-            color.rgb = max(color.rgb - _BloomThreshold, 0.0);
+            // Preserve MSAA coverage at transparent desktop edges.
+            color.rgb = max(color.rgb - _BloomThreshold * color.a, 0.0);
 #endif
 
             return color;
@@ -127,8 +128,10 @@ Shader "Hidden/Katarune/KazePostProcess"
         {
             float2 uv = UnityStereoTransformScreenSpaceTex(input.texcoord);
             half4 baseMap = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv);
-            half3 color = baseMap.rgb;
             half alpha = baseMap.a;
+            // Return straight RGB and never extend bloom into transparent pixels.
+            if (alpha <= 0) return 0;
+            half3 color = baseMap.rgb / alpha;
 
 #if _BLOOM_COLOR || _BLOOM_BRIGHTNESS
             // Bloom

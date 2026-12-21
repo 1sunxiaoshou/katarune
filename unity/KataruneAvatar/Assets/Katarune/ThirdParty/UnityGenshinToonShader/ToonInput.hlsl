@@ -18,6 +18,7 @@ CBUFFER_START(UnityPerMaterial)
 
     half    _EmissionIntensity;
     half    _KazeBaseline;
+    half    _KataruneStudyHDR;
     half    _KazeEmission;
     half    _KazeOutlineZOffset;
 

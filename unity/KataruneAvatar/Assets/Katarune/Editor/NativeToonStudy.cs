@@ -280,12 +280,21 @@ namespace Katarune.Avatar.Editor
             {
                 foreach (var prop in new[] { "_MainTex", "_ParallaxLayer1Tex", "_ParallaxLayer2Tex",
                     "_ParallaxLayer3Tex", "_EyeMaskWithMatcap", "_PackedHighlightRampTex",
-                    "_PackedParallaxLayerRampTex", "_SDFGradientMap" })
+                    "_PackedParallaxLayerRampTex", "_SDFGradientMap", "_BaseMatcapPackedTex" })
                 {
                     bool req = prop is "_MainTex" or "_ParallaxLayer1Tex" or "_SDFGradientMap";
                     BindTexture(prop, prop, req);
                     if (HasSlot(prop)) boundTextures++;
                 }
+                if (!HasSlot("_PackedParallaxLayerRampTex"))
+                {
+                    material.SetFloat("_ParallaxLayer1UseRamp", 0);
+                    material.SetFloat("_ParallaxLayer2UseRamp", 0);
+                }
+                // The default black texture has opaque alpha. Missing layers must not cover the iris.
+                if (!HasSlot("_ParallaxLayer2Tex")) material.SetFloat("_ParallaxLayer2", 0);
+                if (!HasSlot("_ParallaxLayer3Tex")) material.SetFloat("_ParallaxLayer3", 0);
+                if (!HasSlot("_BaseMatcapPackedTex")) material.SetFloat("_BaseMatcapIntensity", 0);
             }
             else if (face)
             {
@@ -320,6 +329,8 @@ namespace Katarune.Avatar.Editor
                 if (HasSlot("_MTSpecularRamp")) { BindTexture("_MTSpecularRamp", "_MTSpecularRamp", required: false); boundTextures++; }
                 BindEffect("_EnableMatCap", "_MatCap");
                 BindEffect("_UseCharacterShining_V2", "_ShiningCustomIDMask_V2");
+                if (material.GetFloat("_UseCharacterShining_V2") > 0.5f && HasSlot("_BumpMap"))
+                    BindSparkleLayers(material, data);
                 BindEffect("_AnisoSilkUseThreadMapMask", "_AnisoSilkThreadMap");
                 BindEffect("_UseCharacterStockings", "_StockingsDetailTex");
                 if (material.GetFloat("_UseCharacterStockings") > 0.5f)
@@ -347,6 +358,79 @@ namespace Katarune.Avatar.Editor
             }
             Debug.Log($"NativeToonStudy {key}: {boundTextures} textures, {count} matching parameters.");
             return material;
+        }
+
+        // In the packed variant, the B channel selects a set of parameters. The
+        // four channels of the shape texture are independent of these region IDs.
+        private static void BindSparkleLayers(Material material, JObject data)
+        {
+            var floats = data["floats"].ToDictionary(t => (string)t["Key"], t => (float)t["Value"]);
+            if (floats.GetValueOrDefault("_UseNormalBAsID") <= 0.5f ||
+                floats.GetValueOrDefault("_UseShiningIDSampler_V2") <= 0.5f) return;
+            var colors = data["colors"].ToDictionary(t => (string)t["Key"], t => t["Value"]);
+            var used = new HashSet<int>();
+            var rotation = Vector4.zero;
+            var saturation = Vector4.one;
+            var minSize = Vector4.one;
+            var maxSize = Vector4.one;
+            var threshold = Vector4.zero;
+            var softness = Vector4.zero;
+            var strength = Vector4.one;
+            for (int layer = 0; layer < 4; layer++)
+            {
+                var suffix = layer == 0 ? "_V2" : "_V2_CopyID_" + layer;
+                float Read(string name)
+                {
+                    if (!floats.TryGetValue(name + suffix, out var v) || !float.IsFinite(v))
+                        throw new InvalidDataException("Invalid sparkle parameter " + name + suffix);
+                    return v;
+                }
+                int Channel(string name)
+                {
+                    var value = Read(name);
+                    if (value < 0 || value > 3 || value != (int)value)
+                        throw new InvalidDataException("Invalid sparkle channel " + name + suffix);
+                    return (int)value;
+                }
+                if (!floats.ContainsKey("_UseCharacterShining" + suffix) || Read("_UseCharacterShining") <= 0.5f) continue;
+                int id = Channel("_ShiningSampleDataIDChannel");
+                if (!used.Add(id)) throw new InvalidDataException("Duplicate sparkle ID " + id);
+                if (!colors.TryGetValue("_ShiningColor" + suffix, out var tint))
+                    throw new InvalidDataException("Missing sparkle tint " + suffix);
+                rotation[id] = Read("_ShiningRandomRotation") * Mathf.PI;
+                saturation[id] = Read("_ShiningSaturation");
+                if (Read("_ShiningRandomSize") > 0)
+                {
+                    minSize[id] = Read("_ShiningRandomSizeMin");
+                    maxSize[id] = Read("_ShiningRandomSizeMax");
+                    if (minSize[id] < 0 || maxSize[id] < minSize[id])
+                        throw new InvalidDataException("Invalid sparkle size range " + suffix);
+                }
+                if (Read("_UseShiningSpect") > 0.5f)
+                {
+                    threshold[id] = Read("_ShiningSpecularThreshold");
+                    softness[id] = Read("_ShiningSpecularSoftness");
+                }
+                if (Read("_UseShiningHightLight") > 0.5f)
+                    strength[id] = Read("_ShiningHighlightStrength");
+                var color = new Vector4((float)tint["R"], (float)tint["G"], (float)tint["B"], Read("_ShiningIntensity"));
+                if (!float.IsFinite(color.sqrMagnitude)) throw new InvalidDataException("Invalid sparkle tint " + suffix);
+                material.SetVector("_SparkTint" + id, color);
+                material.SetVector("_SparkGrid" + id, new Vector4(Read("_ShiningTiling"), Read("_ShiningDensity"),
+                    Read("_ShiningSize"), Read("_ShiningRotation") * Mathf.Deg2Rad));
+                material.SetVector("_SparkMask" + id, new Vector4(Channel("_ShiningUVSwitch"),
+                    Read("_UseShiningCustomShape") > 0.5f ? Channel("_ShiningCustomMaskChannel") : -1,
+                    Read("_UseShiningVColorMask") > 0.5f ? Channel("_ShiningVColorMaskChannel") : -1,
+                    Read("_ShiningHighlightDarkIntensity")));
+            }
+            material.SetFloat("_PackedSparkles", 1);
+            material.SetVector("_SparkRotation", rotation);
+            material.SetVector("_SparkSaturation", saturation);
+            material.SetVector("_SparkMinSize", minSize);
+            material.SetVector("_SparkMaxSize", maxSize);
+            material.SetVector("_SparkThreshold", threshold);
+            material.SetVector("_SparkSoftness", softness);
+            material.SetVector("_SparkStrength", strength);
         }
     }
 }

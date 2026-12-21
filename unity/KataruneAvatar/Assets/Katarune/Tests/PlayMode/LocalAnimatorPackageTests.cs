@@ -37,6 +37,7 @@ namespace Katarune.Avatar.Tests
                 var loading = PackageMotionInstance.PrepareRigAsync(null, package, CancellationToken.None, original: rig);
                 while (!loading.IsCompleted) yield return null;
                 using var motion = loading.GetAwaiter().GetResult();
+                motion.SetSceneType(AvatarSceneType.World);
                 Assert.NotNull(motion.Ground);
                 Assert.AreEqual(package.bodyType, rig.bodyType);
                 Assert.Greater(rig.runStart.forward.length, 1);

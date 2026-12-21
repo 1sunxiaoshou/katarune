@@ -518,8 +518,8 @@ function Desktop() {
                 onChange={(value) => command("camera-view", value)} />
             </div>
             <div className="control-row">
-              <span>背景</span>
-              <Choice label="背景" active={state.panelPhase === "open"}
+              <span>场景</span>
+              <Choice label="场景" active={state.panelPhase === "open"}
                 value={p?.backgroundId ?? state.backgroundId}
                 options={AVATAR_BACKGROUND_OPTIONS.map(option => ({ id: option.value, name: option.label }))}
                 onChange={(value) => command("background", value)} />
@@ -623,7 +623,7 @@ function Desktop() {
                 ["突进／持续冲刺", "点按／按住 Shift"],
                 ["慢走", "Ctrl"],
                 ["跳跃", "Space"],
-                ...(["apricot-room", "movement-range"].includes(p?.backgroundId ?? state.backgroundId)
+                ...(p?.sceneType === "world"
                   ? [["开关自主漫步", "G"], ["前往画面中心地面", "鼠标右键"]]
                   : []),
                 ["转动视角", "移动鼠标"],

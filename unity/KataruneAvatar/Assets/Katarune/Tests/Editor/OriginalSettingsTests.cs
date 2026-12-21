@@ -176,9 +176,11 @@ namespace Katarune.Avatar.Tests
         public void InvalidVideoValuesAreRejectedBeforeApplying()
         {
             var defaults = JsonUtility.ToJson(new AvatarVideoSettings());
-            Assert.That(AvatarVideoSettings.Parse(defaults).compression, Is.True);
-            Assert.Throws<InvalidDataException>(() =>
-                AvatarVideoSettings.Parse(JsonUtility.ToJson(new AvatarVideoSettings { knee = 1f })));
+            Assert.That(AvatarVideoSettings.Parse(defaults).postProcessing, Is.True);
+            Assert.That(AvatarVideoSettings.Parse("{\"postProcessing\":false}").postProcessing, Is.False);
+            foreach (var json in new[] { "{}", "{\"postProcessing\":1}", "{\"postProcessing\":\"false\"}",
+                         "{\"postProcessing\":true,\"strength\":1}" })
+                Assert.Throws<InvalidDataException>(() => AvatarVideoSettings.Parse(json));
         }
     }
 }

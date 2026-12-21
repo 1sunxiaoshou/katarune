@@ -29,6 +29,8 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
   const pipe = `katarune-immersive-test-${randomUUID()}`;
   const capture = join(output, `${cameraView}.png`);
   const log = join(output, `${cameraView}.log`);
+  const world = ["apricot-room", "movement-range"].includes(backgroundOverride);
+  const checkControls = world && cameraView === "center";
   let socket, child, failure;
   const messages = [];
   const server = createServer(connection => {
@@ -58,7 +60,8 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
     child = spawn(executable, ["-force-d3d11", "-force-d3d11-bitblt-model", "-screen-fullscreen", "1",
       "-window-mode", "borderless", "-logFile", log, "--screenshot", capture, "--capture-delay", "5", "--exit-on-error"], {
       cwd: dirname(executable), windowsHide: true, stdio: "ignore",
-      env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_CHARACTER_PACKAGE: packageFile },
+      env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_CHARACTER_PACKAGE: packageFile,
+        ...(checkControls && { KATARUNE_SPEECH_CAPTURE: output, KATARUNE_CAPTURE_POSE_ONLY: "1", KATARUNE_CAPTURE_FPS: "60" }) },
     });
     child.on("error", error => { failure = error; });
     child.on("exit", code => { failure = new Error(`Player exited early: ${code}`); });
@@ -79,31 +82,56 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
       socket.write(JSON.stringify({ id: requestId, operation: "background", value: backgroundId }) + "\n");
       await until(() => messages.some(m => m.type === "presentation" && m.backgroundId === backgroundId), "Background selection missing");
     }
+    const scene = () => messages.findLast(m => m.type === "presentation")?.sceneType;
+    await until(() => scene() === "stage", "Desktop should stay on stage even with a world selected");
+    const requestPerformance = async () => {
+      const id = randomUUID();
+      const value = JSON.stringify({ steps: [{ at: "start", expression: pack.aiWhitelist.expressions[0] }] });
+      socket.write(JSON.stringify({ id, operation: "performance", value, toolCallId: id }) + "\n");
+      const result = () => messages.find(m => m.type === "result" && m.id === id);
+      await until(result, "Performance acknowledgement missing");
+      return result();
+    };
+    // Leave an approved AI command waiting for its stream marker during the switch.
+    const queued = checkControls ? await requestPerformance() : null;
+    if (queued) assert.equal(queued.ok, true, queued.error);
     const entered = await layout("immersive");
+    await until(() => scene() === (world ? "world" : "stage"), "Immersive scene type missing");
     assert.equal(entered.mode, "immersive");
     assert.equal(entered.cameraView, cameraView);
-    if (["apricot-room", "movement-range"].includes(backgroundOverride) && cameraView === "center") {
+    if (queued) {
+      await until(() => messages.some(m => m.type === "performance" &&
+        m.performance.performanceId === queued.id && m.performance.state === "cancelled"),
+        "Queued stage performance survived the switch to world");
+      const denied = await requestPerformance();
+      assert.equal(denied.ok, false);
+      assert.match(denied.error, /手动/);
       const controlling = await layout("immersive", cameraView, false, true);
       assert.equal(controlling.adjusting, true);
+      // Ground locomotion and airborne transitions run independently of the package action lane.
+      const frames = async () => (await readFile(join(output, "frames.jsonl"), "utf8")).split("\n").slice(0, -1);
       const move = async (key, input) => {
         const action = pack.actions.find(a => a.key === key);
         assert.ok(action, `Default package is missing ${key}`);
-        const first = messages.length;
+        const first = (await frames()).length;
         socket.write(JSON.stringify({ type: "window-move-input", value: JSON.stringify({
           x: 0, z: 0, sprint: false, walkHeld: false, walkToggleSeq: 0, jumpSeq: 0, ...input,
         }) }) + "\n");
-        await until(() => messages.slice(first).some(m => m.type === "presentation" && m.action === action.id),
+        await until(async () => (await frames()).slice(first).some(line => {
+          const frame = JSON.parse(line);
+          return frame.worldMovementKey === key || frame.actionId === action.id;
+        }),
           `Controller did not enter ${key}`);
       };
       await move("run", { z: 1 });
       await move("sprint", { x: 1, sprint: true });
       await move("walk", { x: -1, walkHeld: true });
-      await move("jump-walk", { jumpSeq: 1 });
+      await move("jump-walk", { x: -1, walkHeld: true, jumpSeq: 1 });
       const exitedControl = await layout("immersive", cameraView, false, false);
       assert.equal(exitedControl.mode, "immersive");
       assert.equal(exitedControl.adjusting, false);
     }
-    if (["apricot-room", "movement-range"].includes(backgroundOverride) && cameraView === "fullbody") {
+    if (world && cameraView === "fullbody") {
       const walk = pack.actions.find(action => action.key === pack.body?.walk?.action);
       assert.ok(walk, "The default body must expose its calibrated walk");
       const id = randomUUID();
@@ -122,6 +150,7 @@ for (const cameraView of ["fullbody", "center", "closeup", "overhead", "side"]) 
     await until(async () => (await stat(capture).catch(() => null))?.mtimeMs > started, "Player screenshot missing");
     assert.ok((await stat(capture)).size > 20_000);
     const restored = await layout("desktop");
+    await until(() => scene() === "stage", "Leaving immersive should restore stage control");
     await delay(1100);
     const desktopWindow = await native(child.pid);
     assert.equal(desktopWindow.topmost, true);

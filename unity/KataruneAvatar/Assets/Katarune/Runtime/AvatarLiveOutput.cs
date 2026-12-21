@@ -45,7 +45,7 @@ namespace Katarune.Avatar
         private BlockingCollection<Frame> _frames;
         private CancellationTokenSource _lifetime;
         private volatile bool _active;
-        private bool _previousHdr, _previousEnabled, _previousPhysical, _presentationCaptured;
+        private bool _previousEnabled, _previousPhysical, _presentationCaptured;
         private Vector2 _previousSensor;
         private Camera.GateFitMode _previousGateFit;
         private int _readbacks;
@@ -82,7 +82,6 @@ namespace Katarune.Avatar
             _framing=_rig.CaptureFraming(); _previousTarget=_camera.targetTexture; _previousAspect=_camera.aspect;
             _previousBackgroundId=_rig.BackgroundId;
             _previousPhysical=_camera.usePhysicalProperties; _previousSensor=_camera.sensorSize; _previousGateFit=_camera.gateFit;
-            _previousHdr=_camera.allowHDR;
             _previousEnabled=_camera.enabled;
             _speechVolume=_speech.OutputVolume; _musicVolume=_dance.OutputVolume;
             _previousFrameRate=Application.targetFrameRate;
@@ -91,11 +90,11 @@ namespace Katarune.Avatar
                 // A target texture overrides URP's MSAA setting. Preserve the
                 // desktop pipeline's edge quality, then resolve before readback.
                 var samples=_camera.allowMSAA && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline ? pipeline.msaaSampleCount : 1;
-                _scene=Texture(width,height,24,samples,_rig.NativeHighlights);
+                _scene=Texture(width,height,24,samples,_rig.PostProcessingActive);
                 _subtitles=Texture(width,height); _composite=Texture(width,height);
                 var shader=Resources.Load<Shader>("Live/Composite"); if(shader==null) throw new InvalidOperationException("直播字幕合成资源缺失。");
                 _blend=new Material(shader);
-                _camera.targetTexture=_scene; AvatarSceneRig.ConfigurePhysicalProjection(_camera,width/(float)height); _camera.allowHDR=_rig.NativeHighlights;
+                _camera.targetTexture=_scene; AvatarSceneRig.ConfigurePhysicalProjection(_camera,width/(float)height);
                 _renderRequest=new RenderPipeline.StandardRequest { destination=_scene };
                 if(!RenderPipeline.SupportsRenderRequest(_camera,_renderRequest)) throw new InvalidOperationException("当前渲染管线不支持后台直播。");
                 _camera.enabled=false;
@@ -214,10 +213,10 @@ namespace Katarune.Avatar
             // Keep several GPU transfers in flight without letting slow consumers
             // accumulate latency. Raw video still preserves its audio-derived CFR slots.
             if(_readbacks>=4) { Interlocked.Increment(ref _dropped); return; }
-            if ((_scene.format == RenderTextureFormat.ARGBHalf) != _rig.NativeHighlights)
+            if ((_scene.format == RenderTextureFormat.ARGBHalf) != _rig.PostProcessingActive)
             {
                 var previous = _scene;
-                _scene = Texture(previous.width, previous.height, 24, previous.antiAliasing, _rig.NativeHighlights);
+                _scene = Texture(previous.width, previous.height, 24, previous.antiAliasing, _rig.PostProcessingActive);
                 _camera.targetTexture = _scene;
                 _renderRequest = new RenderPipeline.StandardRequest { destination = _scene };
                 previous.Release();
@@ -251,7 +250,7 @@ namespace Katarune.Avatar
             if (lifetime != null) _ = _writers.ContinueWith(_ => lifetime.Dispose(), TaskScheduler.Default);
             if(_frames!=null) { _frames.CompleteAdding(); while(_frames.TryTake(out var frame)) ArrayPool<byte>.Shared.Return(frame.Bytes); }
             if(_readbacks>0) AsyncGPUReadback.WaitAllRequests(); _readbacks=0;
-            if(_camera!=null) { _camera.enabled=_previousEnabled; _camera.targetTexture=_previousTarget; _camera.aspect=_previousAspect; _camera.usePhysicalProperties=_previousPhysical; _camera.sensorSize=_previousSensor; _camera.gateFit=_previousGateFit; _camera.fieldOfView=_framing.CameraFieldOfView; _camera.lensShift=_framing.CameraLensShift; _camera.allowHDR=_previousHdr; }
+            if(_camera!=null) { _camera.enabled=_previousEnabled; _camera.targetTexture=_previousTarget; _camera.aspect=_previousAspect; _camera.usePhysicalProperties=_previousPhysical; _camera.sensorSize=_previousSensor; _camera.gateFit=_previousGateFit; _camera.fieldOfView=_framing.CameraFieldOfView; _camera.lensShift=_framing.CameraLensShift; }
             if(restorePresentation) { _rig.SetBackground(_previousBackgroundId); _rig.LiveOutputActive=false; _rig.RestoreFraming(_framing); _speech.OutputVolume=_speechVolume; _dance.OutputVolume=_musicVolume; Application.targetFrameRate=_previousFrameRate; _window?.SetLiveOutput(false); }
             _danmaku?.Dispose(); _danmaku=null;
             if(_audio!=null) Destroy(_audio); if(_ui!=null) Destroy(_ui); if(_panel!=null) Destroy(_panel); if(_blend!=null) Destroy(_blend); if(_font!=null) Destroy(_font);

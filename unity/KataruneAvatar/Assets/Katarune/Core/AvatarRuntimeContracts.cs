@@ -6,6 +6,13 @@ using UnityEngine;
 
 namespace Katarune.Avatar
 {
+    internal enum AvatarSceneType { Stage, World }
+
+    internal static class StageMotion
+    {
+        internal const float BlendSeconds = 0.2f;
+    }
+
     public enum AvatarRuntimeState
     {
         Empty,

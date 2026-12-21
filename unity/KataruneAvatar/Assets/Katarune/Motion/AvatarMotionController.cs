@@ -230,7 +230,7 @@ namespace Katarune.Avatar
 
     internal sealed class AvatarMotionInstance : IAvatarMotionInstance, IBehaviorPerformanceSink
     {
-        internal const float ActionTransitionSeconds = 0.25f;
+        internal const float ActionTransitionSeconds = StageMotion.BlendSeconds;
         internal const float PerformanceFadeInSeconds = 0.20f;
         internal const float PerformanceFadeOutSeconds = 0.25f;
         internal const float PerformanceSafeExitFadeOutSeconds = 0.20f;

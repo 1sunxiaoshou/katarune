@@ -64,7 +64,7 @@ describe("character package import boundary", () => {
     } } })).toThrow();
   });
   it("checks the documented v3 example against the same parser used for installation", async () => {
-    const doc = await readFile("docs/02-架构/角色包格式.md", "utf8");
+    const doc = await readFile("docs/角色包规范.md", "utf8");
     const example = doc.split("## 2. 清单格式")[1]?.split("```json")[1]?.split("```")[0];
     expect(parsePackageManifest(example ?? "").aiWhitelist).toEqual({ actions: ["wave", "dance"], expressions: ["smile"] });
   });

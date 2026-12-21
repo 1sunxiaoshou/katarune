@@ -39,8 +39,8 @@ namespace Katarune.Avatar
             public float aa, ih, ou, ee, oh;
             public float happy, relaxed, sad, angry, surprised;
             public string[] auxiliaryActions;
-            public bool nativeHdr;
-            public string actionId, modelPath; public Quaternion headRotation;
+            public bool cameraHdr;
+            public string actionId, worldMovementKey, modelPath; public Quaternion headRotation;
             public Quaternion hipsRotation, legRotation, armRotation;
             public float gazeYaw, gazePitch, blink, lightIntensity, ambient;
             public bool tracking;
@@ -160,11 +160,12 @@ namespace Katarune.Avatar
                     : Array.Empty<string>();
                 _connection ??= FindFirstObjectByType<AvatarControlConnection>();
                 _rig ??= FindFirstObjectByType<AvatarSceneRig>();
+                frame.worldMovementKey = _rig ? _rig.WorldMovementKey : null;
                 _dance ??= FindFirstObjectByType<AvatarDancePlayer>();
                 frame.dancing = _dance != null && _dance.Active;
                 frame.dancePosition = _dance != null ? _dance.PositionSeconds : 0f;
                 frame.danceDuration = _dance != null ? _dance.DurationSeconds : 0f;
-                frame.nativeHdr = _rig && _rig.NativeHighlights;
+                frame.cameraHdr = _rig && _rig.PostProcessingActive && _rig.GetComponent<Camera>().allowHDR;
                 if (_original && index == 1) frame.auxiliaryActions = _original.pairs.Select(pair => pair.action).ToArray();
                 frame.immersive = _rig != null && _rig.Immersive;
                 frame.cameraView = _rig != null ? _rig.EffectiveCameraView : "";

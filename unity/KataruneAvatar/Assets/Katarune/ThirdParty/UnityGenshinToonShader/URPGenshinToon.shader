@@ -2,6 +2,7 @@ Shader "URPGenshinToon"
 {
     Properties
     {
+        [HideInInspector] _KataruneStudyHDR("Camera post processing", Float) = 0
         [HideInInspector] _KazeBaseline("Kaze baseline", Float) = 0
         [HideInInspector] _KazeEmission("Baseline emission", Float) = 0
         [HideInInspector] _KazeOutlineZOffset("Baseline outline offset", Float) = 0.1

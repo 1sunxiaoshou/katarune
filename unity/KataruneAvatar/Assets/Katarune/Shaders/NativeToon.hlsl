@@ -14,6 +14,12 @@ CBUFFER_START(UnityPerMaterial)
     float _MainTexAlphaCutoff, _OutLineZOffset, _DrawBackFace, _EnableMatCap;
     float _MatCapIntensity, _MatCapSize, _UseCharacterShining, _UseCharacterShining_V2;
     float4 _ShiningColor, _ShiningColor_V2;
+    float _PackedSparkles;
+    float4 _SparkRotation, _SparkSaturation;
+    float4 _SparkMinSize, _SparkMaxSize, _SparkThreshold, _SparkSoftness, _SparkStrength;
+    float4 _SparkGrid0, _SparkGrid1, _SparkGrid2, _SparkGrid3;
+    float4 _SparkTint0, _SparkTint1, _SparkTint2, _SparkTint3;
+    float4 _SparkMask0, _SparkMask1, _SparkMask2, _SparkMask3;
     float _ShiningIntensity, _ShiningDensity, _ShiningSize, _ShiningTiling;
     float _ShiningIntensity_V2, _ShiningDensity_V2, _ShiningSize_V2, _ShiningTiling_V2;
     float _ShiningCustomIDMaskChannel_V2, _ShiningUVSwitch_V2, _UseShiningVColorMask_V2, _ShiningVColorMaskChannel_V2;

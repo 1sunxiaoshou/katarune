@@ -186,7 +186,10 @@ namespace Katarune.Avatar
             try
             {
                 if (next.Motion is PackageMotionInstance package)
+                {
+                    package.SetSceneType(_sceneRig.SceneType);
                     next.RootTransform.gameObject.AddComponent<AvatarRoomMotor>().Configure(package, next.Bounds);
+                }
                 next.Show();
                 // Refreshes of the same model (for example, enabling a shared
                 // action) and validation-only loads must not replay the intro.

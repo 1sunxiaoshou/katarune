@@ -30,7 +30,7 @@ import type { AvatarService } from "./avatarService";
 import { nearestPanelBounds } from "./panelPlacement";
 import { AVATAR_CHANNELS, avatarTextResultSchema } from "../../shared/avatar";
 import { avatarBackgroundSchema, DEFAULT_AVATAR_BACKGROUND, type AvatarBackground } from "../../shared/avatarBackground";
-import { writeDesktopPreferences } from "./desktopPreferences";
+import { readVideoPreference, writeDesktopPreferences } from "./desktopPreferences";
 
 type Placement = { display: string; x: number; y: number; height: number };
 type Preferences = {
@@ -106,7 +106,7 @@ export class AvatarDesktopWindows {
         this.prefs = {
           version: 3, role: saved.role, capsule: saved.capsule,
           yaw: saved.yaw, pitch: saved.pitch,
-          video: avatarVideoSchema.safeParse(saved.video).data ?? defaultAvatarVideo,
+          video: readVideoPreference(saved.video),
           gaze: saved.gaze, outline: saved.outline, backgroundId: saved.backgroundId,
           microphoneEnabled: saved.microphoneEnabled === true,
         };

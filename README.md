@@ -1,26 +1,27 @@
 <div align="center">
   <img src="resources/katarune-logo.png" alt="Katarune" width="144" />
+  <h1>Katarune</h1>
+  <p>
+    <a href="https://github.com/1sunxiaoshou/katarune/releases/latest"><img src="https://img.shields.io/github/v/release/1sunxiaoshou/katarune" alt="最新版本" /></a>
+    <a href="#下载与使用"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/Apache_2.0-358055" alt="源码许可 Apache 2.0" /></a>
+    <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-2B2E3A?logo=electron" alt="Electron" /></a>
+    <a href="https://unity.com/"><img src="https://img.shields.io/badge/Unity-222222?logo=unity" alt="Unity" /></a>
+  </p>
+  <strong>新一代的数字伙伴~</strong>
 </div>
-
-# Katarune
-
-> 新一代的数字伙伴~
 
 Katarune，创造与你共同生活的数字世界。
 
 互发消息、一起游戏，在虚拟世界中玩耍；未来，拥有自己的躯体，能够观察、移动，探索现实世界。这是我们希望一步步实现的愿景。
 
-## 目前的体验
+## 目前的功能
 
-- **自由交谈**：流式文字对话、多会话历史，以及图片和文件附件；附件理解取决于所选模型的能力。
-- **塑造角色**：自定义角色设定，为不同角色选择模型和音色，在「角色 → 形象」安装人物包，一次更换模型与配套动作，保留伙伴的会话和记忆。也可以从包内预设创建新角色。
-- **共享动作库**支持在「角色 → 动作」导入动作或演出。每位伙伴独立选择启用哪些动作，更换形象后保留选择。启用后你和 AI 都能使用。
-- **延续记忆**：每个角色拥有独立的本地记忆，记录相处中的偏好与重要信息，在后续对话中按需回忆。
-- **动手探索**：角色拥有持久工作区，可处理已发送的文件、读取公开网页；每个会话可在聊天输入框底部选择请求批准或完全访问权限，控制目录和本机程序权限。
-- **开口交流**：离线语音识别、自动断句和语音回复，支持桌面角色连续对话与插话。
-- **桌面陪伴**：VRM 角色显示在桌面上，以字幕、口型、表情和已配置的动作回应，支持多屏与布局调整。
-- **直播试用**：独立直播页面与会话，提供 B 站官方／网页连接与抖音网页接入，将角色画面和声音交给直播软件。B 站官方方式需要已获批项目及消息权限；网页方式扫码登录并识别自己的直播间。
-- **由你选择**：自行配置模型供应商、兼容端点、对话模型和语音服务，按自己的需要组合伙伴的能力。
+- **对话**：用文字或语音和角色聊天，分享图片，也可以阅读网页、处理文件。
+- **角色配置**：为每个角色设定性格和形象，选择音色、对话模型和语音服务。
+- **长期记忆**：即使开启新对话，角色也能记得你的喜好和你们的共同经历。
+- **桌面宠物**：角色可以出现在你的桌面上，用表情和动作回应你，陪你度过美好时光。
+- **直播**：让你的角色在 B 站或抖音直播间亮相，与观众互动。
 
 ![主页面](docs/images/main.png)
 
@@ -45,13 +46,13 @@ npm ci
 npm run dev
 ```
 
-源码运行的语音识别与桌面角色需要额外准备。离线语音模型使用 `npm run asr:download` 下载；默认角色包已包含 VRM 与动作资源，Unity Player 的构建方式见[工程规范](docs/04-开发/工程规范.md)。仅运行 `npm run dev` 不会自动完成这些准备。
+源码运行的语音识别与桌面角色需要额外准备。离线语音模型使用 `npm run asr:download` 下载；默认角色包已包含 VRM 与动作资源，Unity Player 的构建方式见[开发指南](docs/开发指南.md)。仅运行 `npm run dev` 不会自动完成这些准备。
 
 ## 参与项目
 
 欢迎通过 [Issues](https://github.com/1sunxiaoshou/katarune/issues) 分享使用反馈、报告问题或讨论新想法，也欢迎提交范围清晰的 Pull Request。
 
-开发前请阅读[文档导航](docs/README.md)与[工程规范](docs/04-开发/工程规范.md)；使用编码 Agent 时，遵循 [AGENTS.md](AGENTS.md)。
+开发前可按需查阅[设计风格](docs/设计风格.md)、[系统架构](docs/系统架构.md)、[角色包规范](docs/角色包规范.md)与[开发指南](docs/开发指南.md)；使用编码 Agent 时，遵循 [AGENTS.md](AGENTS.md)。
 
 ## 致谢
 

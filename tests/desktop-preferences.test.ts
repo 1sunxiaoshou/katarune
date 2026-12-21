@@ -2,7 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { writeDesktopPreferences } from "../src/main/avatar/desktopPreferences";
+import { readVideoPreference, writeDesktopPreferences } from "../src/main/avatar/desktopPreferences";
+import { avatarVideoSchema } from "../src/shared/avatarVideo";
+
+describe("video preference", () => {
+  it("preserves explicit opt-outs without carrying tuning parameters into IPC", () => {
+    const old = { hdr: true, bloom: false, compression: true, strength: 0.12 };
+    expect(readVideoPreference(old)).toEqual({ postProcessing: true });
+    expect(readVideoPreference({ ...old, hdr: false })).toEqual({ postProcessing: false });
+    expect(readVideoPreference({ ...old, compression: false })).toEqual({ postProcessing: false });
+    expect(readVideoPreference({ postProcessing: false })).toEqual({ postProcessing: false });
+    expect(readVideoPreference(undefined)).toEqual({ postProcessing: true });
+    expect(avatarVideoSchema.safeParse(old).success).toBe(false);
+    expect(avatarVideoSchema.safeParse({ postProcessing: true, strength: 1 }).success).toBe(false);
+    expect(avatarVideoSchema.safeParse({ postProcessing: "false" }).success).toBe(false);
+  });
+});
 
 vi.mock("node:fs/promises", async original => {
   const fs = await original<typeof import("node:fs/promises")>();

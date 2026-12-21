@@ -23,8 +23,7 @@ namespace Katarune.Avatar
             internal void Apply() => _target.localRotation = _inverse * _source.localRotation * _basis;
         }
 
-        public bool NativeHighlights { get; set; }
-        public bool SupportsHighlights => _toon.Length != 0;
+        public bool CameraPostProcessing { get; set; }
         internal Vrm10RuntimeControlRig Rig { get; private set; }
         private Binding[] _bindings;
         private AccessoryPose _accessories;
@@ -154,11 +153,12 @@ namespace Katarune.Avatar
                 _properties.SetVector(Face, faceRotation * Vector3.forward);
                 _properties.SetVector("_HeadRight", faceRotation * Vector3.right);
                 // Native materials output linear light. Only the shared resolve may compress it.
-                _properties.SetFloat("_KataruneStudyHDR", _original || NativeHighlights ? 1f : 0f);
+                _properties.SetFloat("_KataruneStudyHDR", _original || CameraPostProcessing ? 1f : 0f);
                 foreach (var renderer in _toon) renderer.SetPropertyBlock(_properties);
             }
             if (!SupportsKaze) return;
             _properties.SetVector(Face, _head.rotation * _headBind * Vector3.forward);
+            _properties.SetFloat("_KataruneStudyHDR", CameraPostProcessing ? 1f : 0f);
             _properties.SetFloat(Baseline, KazeBaseline ? 1f : 0f);
             _properties.SetFloat(Outline, KazeBaseline ? 1.6f : _outline);
             foreach (var renderer in _renderers) renderer.SetPropertyBlock(_properties);

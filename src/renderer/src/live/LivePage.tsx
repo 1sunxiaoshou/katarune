@@ -170,7 +170,7 @@ export function LivePage({ onClose }: { onClose: () => void }) {
               </Field>
             </TabsContent>
             <TabsContent value="picture" className="live-settings scrollbar-hidden">
-              <Field id="live-background" label="背景"><OptionSelect<LiveSettings["backgroundId"]> id="live-background" label="背景" value={draft.backgroundId} options={AVATAR_BACKGROUND_OPTIONS} onValueChange={value => change("backgroundId", value, true)} /></Field>
+              <Field id="live-background" label="场景"><OptionSelect<LiveSettings["backgroundId"]> id="live-background" label="场景" value={draft.backgroundId} options={AVATAR_BACKGROUND_OPTIONS} onValueChange={value => change("backgroundId", value, true)} /></Field>
               <Field id="live-camera" label="镜头"><OptionSelect<LiveSettings["camera"]> id="live-camera" label="镜头" value={draft.camera} options={AVATAR_CAMERA_OPTIONS} onValueChange={value => change("camera", value, true)} /></Field>
               <Field id="live-subtitles" label="显示字幕"><Switch id="live-subtitles" checked={draft.subtitles} onCheckedChange={checked => change("subtitles", checked, true)} /></Field>
               <Field id="live-danmaku" label="显示弹幕"><Switch id="live-danmaku" checked={draft.showDanmaku} onCheckedChange={checked => change("showDanmaku", checked, true)} /></Field>

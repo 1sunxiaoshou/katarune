@@ -120,9 +120,9 @@ try {
   await observe(4450);
   const idle = await frames();
   assert.ok(idle.length >= 8 && idle.at(-1).time - idle[0].time > 4, "observe two standby cycles");
+  const apply = (overrides, ok = true) =>
+    request("video-settings", JSON.stringify({ ...defaultAvatarVideo, ...overrides }), ok);
   if (!video) {
-    const apply = (overrides, ok = true) =>
-      request("video-settings", JSON.stringify({ ...defaultAvatarVideo, ...overrides }), ok);
     const paired = idle[0].auxiliaryActions;
     const actions = new Set(compiled.actions.map(action => action.key));
     assert.equal(new Set(paired).size, paired.length);
@@ -133,16 +133,14 @@ try {
     for (const key of ["sprint-start", "sprint", "sprint-to-run", "run-to-walk", "sprint-stop-left"])
       assert.ok(paired.includes(key + "+Mirror"), "Missing authored mirror " + key);
     console.log("Paired actions", paired.length);
-    await apply({ hdr: false });
-    await untilFrame(idle.length, f => !f.nativeHdr, "HDR off");
-    const afterDisable = (await frames()).length;
-    await apply({ bloom: false, compression: false });
-    await untilFrame(afterDisable, f => f.nativeHdr, "HDR on without post effects");
+    await apply({ postProcessing: false });
+    await untilFrame(idle.length, f => f.cameraHdr === false, "post processing off");
     await apply({ strength: 1.5 }, false);
-    await apply({ threshold: 1.25, radius: 1.2, strength: .18, knee: .7 });
-    await observe(250);
+    await apply({ postProcessing: "false" }, false);
+    const afterDisable = (await frames()).length;
     await apply({});
-    console.log("Video switches, tuning and invalid setting rejection passed");
+    await untilFrame(afterDisable, f => f.cameraHdr, "post processing on");
+    console.log("Post processing switch and invalid setting rejection passed");
   }
   const keys = ["walk", "run", "sprint-start", "sprint"];
   if (!video) keys.push("shared-vrma");
@@ -176,8 +174,20 @@ try {
   }
   console.log("Original frames", (await frames()).length);
   await rebind(vrm);
-  await observe(600);
+  if (video) {
+    await observe(600);
+  } else {
+    await untilFrame((await frames()).length, f => f.modelPath === vrm.model && f.cameraHdr, "VRM inherits on");
+    await apply({ postProcessing: false });
+    await untilFrame((await frames()).length, f => f.modelPath === vrm.model && f.cameraHdr === false, "VRM off");
+  }
   await rebind(compiled);
+  if (!video) {
+    await untilFrame((await frames()).length, f => f.modelPath === compiled.model && f.cameraHdr === false, "original inherits off");
+    await apply({});
+    await untilFrame((await frames()).length, f => f.cameraHdr, "camera back on");
+    console.log("Camera post processing persisted across both package switches");
+  }
   assert.match(await readFile(log, "utf8"), /AVATAR_HDR format=R16G16B16A16_SFloat msaa=MSAA4x/);
   console.log("Original Avatar, 5 motions and VRM round trip passed");
   assert.doesNotMatch(await readFile(log, "utf8"), /(?:NullReference|MissingReference|InvalidOperation|ObjectDisposed)Exception|A Native Collection has not been disposed/);

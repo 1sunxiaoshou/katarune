@@ -92,8 +92,6 @@ namespace Katarune.Avatar.Editor
             Field("distance", "相机最远距离 (m)");
             Field("fieldOfView", "垂直视野 (°)");
             Field("kaze", "Kaze 基准渲染");
-            using (new EditorGUI.DisabledScope(!serializedObject.FindProperty("kaze").boolValue))
-                Field("postProcess", "Kaze 后处理");
             Heading("调试显示");
             Field("showVelocity", "实际速度");
             Field("showAnimation", "动作和状态机");

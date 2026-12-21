@@ -128,6 +128,24 @@ async function launch(capabilities: AvatarCapabilities = {
 }
 
 describe("Unity local control bridge", () => {
+  it("keeps world controls manual even when tools were created on stage", async () => {
+    const { service, socket, invoke, requests } = await launch();
+    async function present(sceneType: "stage" | "world") {
+      socket.write(JSON.stringify({
+        type: "presentation", sceneType, backgroundId: "apricot-room", modelName: "", modelPath: "",
+        loading: false, affect: "neutral", action: "", gaze: "none", outline: false, error: "",
+        referenceWidth: 1, referenceHeight: 1,
+      }) + "\n");
+      await vi.waitFor(() => expect(service.presentation?.sceneType).toBe(sceneType));
+    }
+    await present("world");
+    expect(service.createTools(binding, new AbortController().signal)).toEqual({});
+    await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave" }] })).rejects.toThrow("手动控制");
+    expect(requests.some(request => request.operation === "performance")).toBe(false);
+    await present("stage");
+    expect(service.createTools(binding, new AbortController().signal).avatar_perform).toBeDefined();
+  });
+
   it("exposes only granted actions, performances and named expressions, including at execution", async () => {
     const { tools, invoke, socket, requests, service } = await launch({
       actions: [

@@ -17,7 +17,7 @@ namespace Katarune.Avatar
         public Transform spawnPoint;
         public Camera previewCamera;
         public GameObject court;
-        public bool kaze = true, postProcess = true;
+        public bool kaze = true;
         [Range(.2f, 5)] public float walk = .98f;
         [Range(1, 12)] public float run = 5.4f;
         [Range(1, 18)] public float sprint = 6.87f;
@@ -114,7 +114,6 @@ namespace Katarune.Avatar
             _rig.RoomDistance = distance;
             _rig.RoomFov = fieldOfView;
             _rig.KazeRequested = kaze;
-            _rig.EnableKazePost = postProcess;
         }
 
         private void Update()

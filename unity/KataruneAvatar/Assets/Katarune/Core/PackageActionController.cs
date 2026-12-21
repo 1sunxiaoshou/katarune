@@ -68,7 +68,7 @@ namespace Katarune.Avatar
         }
         public PerformanceInstanceState? GetState(string instanceId) => instanceId != null && instanceId.StartsWith(_instancePrefix, StringComparison.Ordinal)
             ? _scheduler.Find(instanceId.Substring(_instancePrefix.Length))?.State : null;
-        public bool Request(string id)
+        public bool Request(string id, bool waitForExit = true)
         {
             if (!_definitions.TryGetValue(id, out var definition)) return false;
             if (_next?.Definition.Id == id) return true;
@@ -86,7 +86,7 @@ namespace Katarune.Avatar
                 End(_current, false); _current = _parent; _parent = null;
                 _scheduler.ResumeSuspended(_current.Instance.InstanceId); Notify();
             }
-            if (definition.IsLoop && _current?.Definition.IsLoop == true)
+            if (waitForExit && definition.IsLoop && _current?.Definition.IsLoop == true)
             {
                 End(_next, false); _next = CreatePlayback(definition, PerformanceRequestPolicy.Queue);
                 ActionSequence++; BeginExit(); return true;
@@ -244,7 +244,8 @@ namespace Katarune.Avatar
             Lane(layer).Remove(id);
             _layers.Remove(id);
         }
-        public bool Request(string id) => _layers.TryGetValue(id, out var layer) && Lane(layer).Request(id);
+        public bool Request(string id, bool waitForExit = true) =>
+            _layers.TryGetValue(id, out var layer) && Lane(layer).Request(id, waitForExit);
         public bool Finish(string id, bool completeCycle = false) => _layers.TryGetValue(id, out var layer) && Lane(layer).Finish(id, completeCycle);
         public bool CancelAction(string id) => _layers.TryGetValue(id, out var layer) && Lane(layer).CancelAction(id);
         public string InstanceFor(string id) => _layers.TryGetValue(id, out var layer) ? Lane(layer).InstanceFor(id) : null;
