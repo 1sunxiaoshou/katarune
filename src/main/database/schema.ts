@@ -198,13 +198,8 @@ export const characters = sqliteTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     packageId: text("package_id").notNull().default("builtin:default").references(() => characterPackages.id, { onDelete: "restrict" }),
-    modelId: text("model_id").notNull().default("builtin:default").references(() => avatarModels.id, { onDelete: "restrict" }),
     customPortraitAssetId: text("custom_portrait_asset_id").references(() => assets.id, { onDelete: "restrict" }),
     customThumbnailAssetId: text("custom_thumbnail_asset_id").references(() => assets.id, { onDelete: "restrict" }),
-    idleBaseActionId: text("idle_base_action_id").references(() => avatarActions.id, { onDelete: "set null" }),
-    usesPackage: integer("uses_package", { mode: "boolean" }).notNull().default(false),
-    previousPackageId: text("previous_package_id").references(() => characterPackages.id, { onDelete: "restrict" }),
-    actionsInitialized: integer("actions_initialized", { mode: "boolean" }).notNull().default(false),
     portraitAssetId: text("portrait_asset_id").references(() => assets.id, {
       onDelete: "restrict",
     }),
@@ -244,20 +239,6 @@ export const sharedActions = sqliteTable("character_shared_actions", {
   primaryKey({ columns: [table.characterId, table.actionId] }),
   index("shared_actions_action_idx").on(table.actionId),
 ]);
-
-export const characterActions = sqliteTable(
-  "character_actions",
-  {
-    characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
-    actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "restrict" }),
-    role: text("role", { enum: ["active", "idleVariation"] }).notNull().default("active"),
-  },
-  (table) => [
-    primaryKey({ columns: [table.characterId, table.actionId] }),
-    index("character_actions_action_id_idx").on(table.actionId),
-    check("character_actions_role_check", sql`${table.role} in ('active', 'idleVariation')`),
-  ],
-);
 
 export const liveSettings = sqliteTable("live_settings", {
   id: integer("id").primaryKey(),

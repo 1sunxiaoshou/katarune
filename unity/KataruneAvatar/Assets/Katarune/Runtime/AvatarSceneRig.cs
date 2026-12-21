@@ -43,7 +43,9 @@ namespace Katarune.Avatar
         private Transform _showcaseAvatar;
         private AvatarRoomMotor _roomMotor;
         private Vector3 RoomOffset => _roomMotor != null ? _showcaseAvatar.position - _showcaseBasePosition : Vector3.zero;
-        private bool InRoom => _immersive && (BackgroundId == "apricot-room" || BackgroundId == MovementRange.Id);
+        private bool InBedroom => _immersive && BackgroundId == "apricot-room";
+        private bool InRoom => InBedroom || (_immersive && BackgroundId == MovementRange.Id);
+        private float DefaultOrbitScale => InBedroom ? 4f / RoomDistance : 1f;
         private Vector3 _showcaseBasePosition;
         private Quaternion _showcaseBaseRotation;
         private Vector3 _framingTarget;
@@ -138,8 +140,11 @@ namespace Katarune.Avatar
         internal void SetBackground(string id, GameObject sceneWorld)
         {
             if (_immersiveBackdrop == null) _immersiveBackdrop = gameObject.AddComponent<AvatarImmersiveBackdrop>();
-            if (id != BackgroundId && InRoom) _roomMotor?.LeaveRoom(_showcaseBasePosition);
+            bool changingWorld = id != BackgroundId;
+            if (changingWorld && InRoom) _roomMotor?.LeaveRoom(_showcaseBasePosition);
             _immersiveBackdrop.SetBackground(id, sceneWorld);
+            if (changingWorld && _immersiveControlEnabled)
+                _orbitDistanceScale = _targetOrbitDistanceScale = DefaultOrbitScale;
             _immersiveBackdrop.SetVisible(_immersive);
             UpdateBackgroundStage();
         }
@@ -156,7 +161,6 @@ namespace Katarune.Avatar
                     ApplyShowcaseRotation();
                 }
             }
-            _immersiveBackdrop?.SetActorPosition(_showcaseAvatar.position);
             if (_floor != null) _floor.SetActive(!InRoom);
         }
         internal bool LiveOutputActive;
@@ -167,10 +171,11 @@ namespace Katarune.Avatar
         private AvatarFramingState _danceRestoreTarget;
         internal bool DanceCameraRestoring => _danceCameraRestoring;
 
-        private static (float Pitch, float FieldOfView, float TargetHeight, float VisibleHeight, float Yaw, float PortraitWidth) CameraPreset(string view)
+        private (float Pitch, float FieldOfView, float TargetHeight, float VisibleHeight, float Yaw, float PortraitWidth) CameraPreset(string view)
         {
             switch (view)
             {
+                case "fullbody" when InBedroom: return (5f, 38f, .55f, 1.44f, 0f, 0f);
                 case "fullbody": return (3f, 28f, .52f, 1.18f, 0f, 0f);
                 case "center": return (3f, 26f, .68f, .62f, 0f, .36f);
                 case "closeup": return (4f, 20f, .68f, .34f, 0f, .22f);
@@ -207,7 +212,7 @@ namespace Katarune.Avatar
                 var preset = CameraPreset(_cameraView);
                 _orbitYaw = _targetOrbitYaw = CurrentAvatarYaw + 180f;
                 _orbitPitch = _targetOrbitPitch = Mathf.Max(preset.Pitch, 10f);
-                _orbitDistanceScale = _targetOrbitDistanceScale = 1f;
+                _orbitDistanceScale = _targetOrbitDistanceScale = DefaultOrbitScale;
                 _orbitYawVelocity = _orbitPitchVelocity = _orbitDistanceVelocity = 0f;
                 StartCameraTransition(.45f);
             }
@@ -322,7 +327,7 @@ namespace Katarune.Avatar
                 var preset = CameraPreset(cameraView);
                 _targetOrbitYaw = _orbitYaw + Mathf.DeltaAngle(_orbitYaw, CurrentAvatarYaw + 180f);
                 _targetOrbitPitch = Mathf.Max(preset.Pitch, 4f);
-                _targetOrbitDistanceScale = 1f;
+                _targetOrbitDistanceScale = DefaultOrbitScale;
             }
             if (Application.isPlaying && immersive && _immersiveBackdrop == null)
                 _immersiveBackdrop = gameObject.AddComponent<AvatarImmersiveBackdrop>();
@@ -928,7 +933,6 @@ namespace Katarune.Avatar
             _brain.enabled = false;
             // The target is a separate scene root and may already be gone on shutdown.
             if (_cameraTarget != null) _cameraTarget.gameObject.SetActive(false);
-            if (_immersiveBackdrop != null) _immersiveBackdrop.SetThirdPerson(false);
         }
 
         private void FollowAvatar(Vector3 target, float distance, float fov, float dt)
@@ -960,7 +964,6 @@ namespace Katarune.Avatar
             _cameraTarget.SetPositionAndRotation(target, Quaternion.Euler(_orbitPitch, _orbitYaw + 180f, 0f));
             _cameraTarget.gameObject.SetActive(true);
             _brain.enabled = true;
-            _immersiveBackdrop?.SetThirdPerson(InRoom);
             _follow.AvoidObstacles.Enabled = InRoom;
             _follow.CameraDistance = distance;
             _camera.lensShift = Vector2.zero;
@@ -1013,6 +1016,7 @@ namespace Katarune.Avatar
             var rotation = Quaternion.LookRotation(-offset, Vector3.up);
             var lensShift = _fixedLensShift;
             var fieldOfView = _desktopFieldOfView;
+            var focus = _framingTarget;
             if (_immersive || _danceCameraView != null)
             {
                 var height = Mathf.Max(0.1f, _framedBounds.size.y);
@@ -1022,9 +1026,10 @@ namespace Katarune.Avatar
                     var dt = Mathf.Max(0f, deltaTime);
                     if (!orbitAdvanced) AdvanceOrbit(dt);
                     var preset = CameraPreset("fullbody");
-                    var targetHeight = InRoom ? 1.4f : height * preset.TargetHeight;
+                    var targetHeight = InBedroom ? Mathf.Clamp(height * .72f, .85f, 1.45f)
+                        : InRoom ? 1.4f : height * preset.TargetHeight;
                     var target = new Vector3(_framedBounds.center.x, _framedBounds.min.y + targetHeight, _framedBounds.center.z) + RoomOffset;
-                    fieldOfView = InRoom ? RoomFov : preset.FieldOfView;
+                    fieldOfView = InBedroom ? 50f : InRoom ? RoomFov : preset.FieldOfView;
                     var baseDistance = InRoom ? RoomDistance : Mathf.Max(height * preset.VisibleHeight * .5f,
                         _framedBounds.size.x * .6f / _camera.aspect) / Mathf.Tan(fieldOfView * .5f * Mathf.Deg2Rad);
                     _cameraTransition = false;
@@ -1040,6 +1045,7 @@ namespace Katarune.Avatar
                         ? _showcaseBasePosition + Quaternion.AngleAxis(facingYaw, Vector3.up) * (_portraitTarget - _showcaseBasePosition)
                         : new Vector3(_framedBounds.center.x, _framedBounds.min.y + height * preset.TargetHeight, _framedBounds.center.z);
                     target += RoomOffset;
+                    focus = target;
                     var pitch = preset.Pitch;
                     fieldOfView = preset.FieldOfView;
                     var visibleHeight = height * preset.VisibleHeight;
@@ -1059,8 +1065,56 @@ namespace Katarune.Avatar
             var t = _cameraTransition ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_transitionElapsed / duration)) : 1f;
             _camera.lensShift = Vector2.Lerp(_transitionLensShift, lensShift, t);
             _camera.fieldOfView = Mathf.Lerp(_transitionFieldOfView, fieldOfView, t);
-            _camera.transform.SetPositionAndRotation(Vector3.Lerp(_transitionPosition, position, t), Quaternion.Slerp(_transitionRotation, rotation, t));
+            if (InBedroom && _immersiveBackdrop.HasActiveWorld)
+                FrameBedroom(focus, position, rotation, t);
+            else
+                _camera.transform.SetPositionAndRotation(Vector3.Lerp(_transitionPosition, position, t),
+                    Quaternion.Slerp(_transitionRotation, rotation, t));
             if (_transitionElapsed >= duration) _cameraTransition = false;
+        }
+
+        private void FrameBedroom(Vector3 focus, Vector3 position, Quaternion rotation, float t)
+        {
+            // Return from the follow camera on an arc, without flying through the actor.
+            float distance = Vector3.Distance(position, focus);
+            if (t < 1f)
+            {
+                rotation = Quaternion.Slerp(_transitionRotation, rotation, t);
+                distance = Mathf.Lerp(Vector3.Distance(_transitionPosition, focus), distance, t);
+            }
+            var requested = rotation * Vector3.back;
+            var direction = requested;
+            var clearance = BedroomClearance(focus, direction, distance);
+            if (clearance < distance)
+            {
+                // At a wall, favour a nearby unobstructed angle over a close-up of the actor's back.
+                float minimum = Mathf.Min(distance, Mathf.Max(1f, distance * .72f));
+                float inward = Vector3.Cross(requested, -focus).y < 0f ? -1f : 1f;
+                for (int degrees = 15; clearance < minimum && degrees <= 180; degrees += 15)
+                {
+                    // Try the side facing open floor first, then the opposite side.
+                    for (int sign = 1; sign >= -1; sign -= 2)
+                    {
+                        var candidate = Quaternion.AngleAxis(degrees * inward * sign, Vector3.up) * requested;
+                        var room = BedroomClearance(focus, candidate, distance);
+                        if (room <= clearance) continue;
+                        direction = candidate;
+                        clearance = room;
+                        if (room >= minimum) break;
+                    }
+                }
+                var halfHeight = distance * Mathf.Tan(.5f * Mathf.Deg2Rad * _camera.fieldOfView);
+                _camera.fieldOfView = Mathf.Min(76f, 2f * Mathf.Rad2Deg * Mathf.Atan2(halfHeight, clearance));
+                rotation = Quaternion.LookRotation(-direction, Vector3.up);
+            }
+            _camera.transform.SetPositionAndRotation(focus + direction * clearance, rotation);
+        }
+
+        private static float BedroomClearance(Vector3 focus, Vector3 direction, float distance)
+        {
+            return Physics.SphereCast(focus, .16f, direction, out var hit, distance,
+                AvatarImmersiveBackdrop.VisibleSurfaceMask, QueryTriggerInteraction.Ignore)
+                ? hit.distance : distance;
         }
 
         private void ReadShowcaseInput()

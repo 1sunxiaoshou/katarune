@@ -37,7 +37,7 @@ namespace Katarune.Avatar.Tests
         [Test]
         public void AFaceSamplesOnePaintAndOnlyLampSurfacesEmit()
         {
-            var room = Resources.Load<GameObject>(AvatarBackgroundCatalog.Find("apricot-room").Path);
+            var room = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Katarune/ApricotRoom/ApricotRoom.prefab");
             var emitters = new HashSet<string>();
             var source = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             try

@@ -38,9 +38,9 @@ namespace Katarune.Avatar
 
         internal void Apply(Transform root, float dt, float grade)
         {
-            var gait = _motion.Gait;
+            var walking = _motion.MovingOnGround;
             var stance = _motion.Stance;
-            if (stance == null && gait == null)
+            if (stance == null && !walking)
             {
                 Reset();
                 return;
@@ -56,7 +56,7 @@ namespace Katarune.Avatar
             }
             // A synchronized correction over this frame's sampled pose. Keep the
             // controller and the camera on the support surface, independent of IK.
-            _grade = Mathf.MoveTowards(_grade, gait == null ? 0f : Mathf.Clamp(grade, -.6f, .6f), dt * 4f);
+            _grade = Mathf.MoveTowards(_grade, !walking ? 0f : Mathf.Clamp(grade, -.6f, .6f), dt * 4f);
             if (!_motion.HasInclinePose && _spine != null && Mathf.Abs(_grade) > .001f)
                 _spine.rotation = Quaternion.AngleAxis(_grade * 14f, root.right) * _spine.rotation;
             var plane = root.position.y - _motion.Body.standingRootY;

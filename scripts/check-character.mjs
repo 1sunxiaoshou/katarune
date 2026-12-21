@@ -5,7 +5,7 @@ import { statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { loadBodyLibrary } from "../src/main/characters/bodyLibrary.ts";
-import { extractPackage, hashFile, trustedPrefab, parsePackageManifest, readImageHeader, validateCameraGlb, validatePackageSrt } from "../src/main/characters/packageArchive.ts";
+import { extractPackage, parsePackageManifest, readImageHeader, validateCameraGlb, validatePackageSrt } from "../src/main/characters/packageArchive.ts";
 import { createRuntimeCharacterPackage } from "../src/main/characters/runtimeCharacterPackage.ts";
 import { packageAnimationFiles, packageAudioFiles, packageCameraFiles, packageSubtitleFiles } from "../src/shared/characterPackages.ts";
 import { AVATAR_CAMERA_VIEWS } from "../src/shared/avatarCamera.ts";
@@ -92,10 +92,6 @@ async function loadCheckPackage(input = "resources/characters/default-package", 
   const manifest = parsePackageManifest(new TextDecoder("utf-8", { fatal: true }).decode(await readFile(files.get("manifest.json"))));
   if (manifest.model.endsWith(".prefab.bundle")) {
     await verify(manifest.model, /\.prefab\.bundle$/, 512);
-    const signal = new AbortController().signal;
-    const hash = await hashFile(files.get(manifest.model), signal);
-    if (manifest.native && hash !== manifest.native.modelSha256) throw new Error("原生模型校验失败");
-    if (!manifest.native) files.set(manifest.model, await trustedPrefab(resolve(".test-dist/native-characters"), hash, signal));
   } else await check(manifest.model, /\.vrm$/i, 512);
   for (const path of [manifest.portrait, manifest.thumbnail].filter(Boolean))
     await check(path, /\.(png|jpe?g|webp)$/i, 25, bytes => {

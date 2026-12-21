@@ -31,8 +31,7 @@ function setup() {
     service = {
       runtime: vi.fn((id) => ({ id })),
       checkSelection: vi.fn(),
-      runtimeForCharacter: vi.fn(() => ({ id: "previous-custom-assembly" })),
-      legacyRuntime: vi.fn(() => ({ id: "saved-combination" })),
+      runtimeForCharacter: vi.fn(() => ({ id: "previous-package" })),
       retain: vi.fn(() => release),
       cancel: vi.fn(),
       import: vi.fn(),
@@ -87,7 +86,7 @@ describe("character package IPC transactions", () => {
     expect(service.importSingleAction).not.toHaveBeenCalled();
     await invoke(channels.importSingleAction, input);
     expect(service.importSingleAction).toHaveBeenCalledWith(expect.objectContaining({
-      mountToCharacter: false, motionPath: "motions/wave.vrma",
+      motionPath: "motions/wave.vrma",
     }), expect.any(Function));
     await expect(invoke(channels.importSingleAction, input)).rejects.toThrow(/失效/);
     expect(event.sender.listenerCount("destroyed")).toBe(0);
@@ -101,7 +100,7 @@ describe("character package IPC transactions", () => {
     expect(picked).toEqual({ canceled: false, token: expect.any(String), fileName: "daily.zip" });
     service.importActionPack.mockResolvedValueOnce([]);
     await invoke(channels.importActionPack, { requestId, packToken: picked.token });
-    expect(service.importActionPack).toHaveBeenCalledWith("packs/daily.zip", requestId, null, expect.any(Function));
+    expect(service.importActionPack).toHaveBeenCalledWith("packs/daily.zip", requestId, expect.any(Function));
     await expect(invoke(channels.importActionPack, { requestId, packToken: picked.token })).rejects.toThrow(/失效/);
   });
 
@@ -115,7 +114,7 @@ describe("character package IPC transactions", () => {
     db.setSharedAction.mockImplementationOnce(() => { throw new Error("cannot save"); });
     await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, change)).rejects.toThrow();
     expect(avatar.switchPackage).not.toHaveBeenCalled();
-    expect(avatar.updateSharedAction).toHaveBeenLastCalledWith(characterId, expect.anything(), { id: "previous-custom-assembly" }, requestId);
+    expect(avatar.updateSharedAction).toHaveBeenLastCalledWith(characterId, expect.anything(), { id: "previous-package" }, requestId);
     expect(release).toHaveBeenCalledTimes(2);
   });
 
@@ -140,16 +139,11 @@ describe("character package IPC transactions", () => {
     );
     expect(release).toHaveBeenCalledTimes(2);
   });
-  it("only restores a combination saved for the same character", async () => {
-    const { invoke, avatar, db, service } = setup();
+  it("rejects null bindings before switching or saving", async () => {
+    const { invoke, avatar, db } = setup();
     await expect(invoke(PACKAGE_CHANNELS.bind, { characterId, packageId: null })).rejects.toThrow();
     expect(avatar.switchPackage).not.toHaveBeenCalled();
-    const current = { packageId, previousPackageId: "builtin:default", usesPackage: true };
-    db.fetchCharacter.mockReturnValue(current);
-    await invoke(PACKAGE_CHANNELS.bind, { characterId, packageId: null });
-    expect(service.legacyRuntime).toHaveBeenCalledWith(characterId);
-    expect(avatar.switchPackage).toHaveBeenCalledWith(characterId, { id: "saved-combination" });
-    expect(db.bindCharacterPackage).toHaveBeenCalledWith(characterId, null);
+    expect(db.bindCharacterPackage).not.toHaveBeenCalled();
   });
   it("does not persist a rejected Unity candidate", async () => {
     const { invoke, avatar, db, release } = setup();
@@ -169,7 +163,7 @@ describe("character package IPC transactions", () => {
       invoke(PACKAGE_CHANNELS.bind, { characterId, packageId }),
     ).rejects.toThrow("磁盘空间不足，请清理后重试。");
     expect(avatar.switchPackage).toHaveBeenNthCalledWith(2, characterId, {
-      id: "previous-custom-assembly",
+      id: "previous-package",
     });
     expect(release).toHaveBeenCalledTimes(2);
   });

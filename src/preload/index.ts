@@ -23,7 +23,7 @@ import {
 import { avatarVideoSchema } from "../shared/avatarVideo";
 import { AVATAR_CHANNELS, avatarBindingSchema, avatarSpeechErrorSchema, avatarStatusSchema, avatarVoiceStateSchema, avatarPlaybackControlSchema, avatarUserSubtitleSchema, type AvatarBinding } from "../shared/avatar";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { referenceChatAttachmentRequestSchema } from "../shared/ipc";
+import { pickedChatFilesSchema, referenceChatAttachmentRequestSchema } from "../shared/ipc";
 import { avatarTextInputSchema, avatarTextResultSchema, type AvatarTextInput } from "../shared/avatar";
 import {
   MEMORY_CHANNELS, listMemoryRequestSchema, memoryDiarySettingsSchema, memoryDiaryStateSchema, memoryChangedSchema,
@@ -334,6 +334,15 @@ const api: KataruneApi = Object.freeze({
       assetSchema,
       importChatAttachmentRequestSchema.parse(request),
     ),
+  pickChatAttachments: async () => {
+    const files = await invokeValidated(IPC_CHANNELS.pickChatAttachments, pickedChatFilesSchema);
+    // Keep paths inside preload. Only the file chosen by the user can be referenced.
+    return files.map(({ path, ...file }) => ({
+      ...file,
+      reference: (characterId: string) => invokeValidated(IPC_CHANNELS.referenceChatAttachment, assetSchema,
+        referenceChatAttachmentRequestSchema.parse({ characterId, path, mediaType: file.type })),
+    }));
+  },
   importLocalChatAttachment: async (characterId: string, file: File) => {
     const path = webUtils.getPathForFile(file);
     if (path) return invokeValidated(IPC_CHANNELS.referenceChatAttachment, assetSchema, referenceChatAttachmentRequestSchema.parse({ characterId, path, mediaType: file.type || "application/octet-stream" }));

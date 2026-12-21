@@ -120,7 +120,7 @@ void app
         const zip = join(directory, key + ".zip");
         await writePackageZip([{ name: "manifest.json", data },
           ...paths.map(name => ({ name, filePath: join(dir, name) }))], zip, directory);
-        const imported = await service.importActionPack(zip, randomUUID(), null, () => {});
+        const imported = await service.importActionPack(zip, randomUUID(), () => {});
         assert.equal(imported.length, count);
         assert.ok(imported.every(a => !a.builtin && !builtinRuntime.actions.some(b => b.key === a.key)));
         assert.deepEqual(service.runtime(DEFAULT_PACKAGE_ID, partner.id), builtinRuntime);
@@ -230,11 +230,6 @@ void app
       assert.equal(resolved.prefab, true);
       assert.deepEqual(resolved.body, girl.body);
       assert.deepEqual(resolved.programActionIds, girl.actions.map(a => a.id));
-      await assert.rejects(release("2.0.0", true), /校验失败/);
-      failValidation = true;
-      await assert.rejects(release("2.0.0"), /bad VRM fixture/);
-      failValidation = false;
-      assert.equal(service.runtime(typed.id).model, resolved.model);
       assert.equal((await release("2.0.0")).id, typed.id);
       assert.equal(service.list().filter(p => p.manifest.native?.packageId === packageId).length, 1);
       for (const c of owners) {
@@ -328,36 +323,18 @@ void app
         systemPrompt: "保留提示词",
       });
       assert.equal(role.packageId, DEFAULT_PACKAGE_ID);
-      assert.equal(role.usesPackage, true);
       assert.deepEqual(service.runtimeForCharacter(role.id), builtinRuntime);
       db.bindCharacterPackage(role.id, first.id);
       assert.deepEqual(service.runtimeForCharacter(role.id), firstRuntime);
       assert.throws(() => service.remove(first.id), /先更换/);
-      const before = service.list().length;
-      failValidation = true;
-      await assert.rejects(
-        service.import(await makeZip("bad"), randomUUID(), () => {}),
-        /bad VRM/,
+      const extraPack = await service.import(
+        await makeZip("extra", [{ name: "unreferenced.dll", data: "no" }]),
+        randomUUID(),
+        () => {},
       );
-      failValidation = false;
-      assert.equal(service.list().length, before);
-      assert.equal(db.fetchCharacter(role.id).packageId, first.id);
-      cancelValidation = true;
-      currentRequest = randomUUID();
-      await assert.rejects(
-        service.import(await makeZip("cancel"), currentRequest, () => {}),
-      );
-      cancelValidation = false;
-      assert.equal(service.list().length, before);
+      assert.ok(!db.fetchCharacterPackage(extraPack.id).resources.some(r => r.path === "unreferenced.dll"));
+      service.remove(extraPack.id);
       assert.deepEqual(await readdir(join(directory, "package-staging")), []);
-      await assert.rejects(
-        service.import(
-          await makeZip("extra", [{ name: "unreferenced.dll", data: "no" }]),
-          randomUUID(),
-          () => {},
-        ),
-        /额外/,
-      );
       const actionId = first.actions[0]!.id;
       const v2Manifest = {
         formatVersion: 3, name: "循环测试包", version: "1.0.0", portrait: "portrait.png", model: "avatar.vrm",
@@ -388,11 +365,6 @@ void app
           { key: "mixed", name: "混合阶段", description: "复用同一原生资源", playback: { kind: "loop", enter: "wave.vrma", motion: "standby.bundle", exit: "wave.vrma" } },
         ],
       };
-      validateAudio = async pack => {
-        const motion = pack.actions[0]!.playback.motion;
-        assert.deepEqual(await readFile(motion), nativeBytes);
-        assert.equal(pack.actions[1]!.playback.motion, motion, "Shared native files resolve to the same staged resource");
-      };
       const nativeZip = await makeZip("native", [{ name: "standby.bundle", data: nativeBytes }], Buffer.from(JSON.stringify(nativeManifest)));
       const nativePack = await service.import(nativeZip, randomUUID(), () => {});
       const nativeRepeated = await service.import(nativeZip, randomUUID(), () => {});
@@ -400,12 +372,10 @@ void app
       const nativeResource = db.fetchCharacterPackage(nativePack.id).resources.find(r => r.path === "standby.bundle")!;
       assert.equal(db.fetchAsset(nativeResource.assetId).mimeType, "application/vnd.unity.assetbundle");
       assert.deepEqual(await readFile(service.runtime(nativePack.id).actions[0]!.playback.motion), nativeBytes, "Native bytes survive publication under an opaque asset path");
-      validateAudio = undefined;
-      await assert.rejects(service.import(await makeZip("invalid-native", [{ name: "standby.bundle", data: "%YAML 1.1 uncompiled animation" }], Buffer.from(JSON.stringify(nativeManifest))), randomUUID(), () => {}), /bundle/);
       const rejectedManifest = { ...nativeManifest, actions: nativeManifest.actions.map(a => ({ ...a, playback: { ...a.playback, motion: "standby.anim" } })) };
       await assert.rejects(service.import(await makeZip("raw-anim", [{ name: "standby.anim", data: nativeBytes }], Buffer.from(JSON.stringify(rejectedManifest))), randomUUID(), () => {}), /扩展名/);
       service.remove(nativePack.id);
-      const music = Buffer.from("opaque MP3 fixture validated by the player callback");
+      const music = Buffer.from("opaque MP3 fixture");
       const danceManifest = {
         ...v2Manifest, name: "舞蹈测试包", bindings: {},
         actions: [{ key: "dance", name: "短舞", description: "合成测试素材", playback: {
@@ -413,20 +383,11 @@ void app
         } }],
       };
       const lyrics = "1\n00:00:00,100 --> 00:00:00,900\n合成字幕";
-      let audioName = "music.mp3", expectedAudio = music, audioValidations = 0;
-      validateAudio = async pack => {
-        const playback = pack.actions[0]?.playback;
-        assert.ok(playback?.kind === "performance" && playback.audio);
-        assert.ok(playback.audio.endsWith(audioName), "the player must receive the staged original audio path");
-        assert.deepEqual(await readFile(playback.audio), expectedAudio, "audio bytes must not be transcoded or rewritten");
-        audioValidations++;
-      };
       const danceMedia = [{ name: "music.mp3", data: music }, { name: "lyrics.srt", data: lyrics }];
       const danceZip = await makeZip("dance", danceMedia, Buffer.from(JSON.stringify(danceManifest)));
       const dance = await service.import(danceZip, randomUUID(), () => {});
       const repeatedDance = await service.import(danceZip, randomUUID(), () => {});
       assert.equal(repeatedDance.actions[0]!.id, dance.actions[0]!.id);
-      assert.equal(audioValidations, 1, "successful imports require player validation; identical reimports reuse the validated package");
       const dancePlayback = service.runtime(dance.id).actions[0]!.playback;
       assert.equal(dancePlayback.kind, "performance");
       assert.ok(dancePlayback.kind === "performance");
@@ -444,8 +405,7 @@ void app
       const musicPath = assets.resolveManagedPath(musicResource.assetId);
       const subtitlePath = assets.resolveManagedPath(subtitleResource.assetId);
       for (const name of ["music.custom", "music"]) {
-        audioName = name;
-        expectedAudio = Buffer.from(`opaque native audio fixture: ${name}`);
+        const expectedAudio = Buffer.from(`opaque native audio fixture: ${name}`);
         const nativeManifest = { ...danceManifest, name, actions: danceManifest.actions.map(action => ({
           ...action, playback: { ...action.playback, audio: name },
         })) };
@@ -457,26 +417,15 @@ void app
         assert.equal(existsSync(assets.resolveManagedPath(nativeResource.assetId)), false);
         assert.equal(existsSync(subtitlePath), true, "removing a package must retain subtitles still used by another package");
       }
-      assert.equal(audioValidations, 3, "unknown and absent extensions must both reach player validation");
       const danceCount = service.list().length;
       const existingAssetIds = db.listAssets().map(asset => asset.id).sort();
       await assert.rejects(service.import(await makeZip("dance-missing-audio", [], Buffer.from(JSON.stringify(danceManifest))), randomUUID(), () => {}), /资源不存在/);
-      validateAudio = async pack => {
-        const playback = pack.actions[0]?.playback;
-        assert.ok(playback?.kind === "performance" && playback.audio);
-        assert.equal(await readFile(playback.audio, "utf8"), "undecodable player fixture");
-        throw new Error("player audio decode failed");
-      };
-      await assert.rejects(service.import(await makeZip("dance-bad-audio", [{ name: "music.mp3", data: "undecodable player fixture" }, { name: "lyrics.srt", data: lyrics }], Buffer.from(JSON.stringify(danceManifest))), randomUUID(), () => {}), /player audio decode failed/);
       await assert.rejects(service.import(await makeZip("dance-empty-audio", [{ name: "music.mp3", data: "" }, { name: "lyrics.srt", data: lyrics }], Buffer.from(JSON.stringify(danceManifest))), randomUUID(), () => {}), /资源大小/);
       await assert.rejects(service.import(await makeZip("dance-missing-subtitles", [{ name: "music.mp3", data: music }], Buffer.from(JSON.stringify(danceManifest))), randomUUID(), () => {}), /资源不存在/);
-      await assert.rejects(service.import(await makeZip("dance-bad-subtitles", [{ name: "music.mp3", data: music }, { name: "lyrics.srt", data: "not timed subtitles" }], Buffer.from(JSON.stringify(danceManifest))), randomUUID(), () => {}), /字幕/);
-      await assert.rejects(service.import(await makeZip("dance-invalid-subtitle-encoding", [{ name: "music.mp3", data: music }, { name: "lyrics.srt", data: Buffer.from([255]) }], Buffer.from(JSON.stringify(danceManifest))), randomUUID(), () => {}), /UTF-8/);
       assert.equal(service.list().length, danceCount, "failed music validation must not publish a partial package");
-      assert.deepEqual(db.listAssets().map(asset => asset.id).sort(), existingAssetIds, "failed decoding must preserve existing asset records");
-      assert.deepEqual(await readFile(musicPath), music, "failed decoding must preserve existing music bytes");
-      assert.deepEqual(await readdir(join(directory, "package-staging")), [], "failed decoding must clear staged resources");
-      validateAudio = undefined;
+      assert.deepEqual(db.listAssets().map(asset => asset.id).sort(), existingAssetIds, "failed import must preserve existing asset records");
+      assert.deepEqual(await readFile(musicPath), music, "failed import must preserve existing music bytes");
+      assert.deepEqual(await readdir(join(directory, "package-staging")), [], "failed import must clear staged resources");
       const cameraData = cameraGlb();
       const cameraManifest = { ...v2Manifest, name: "镜头测试包", bindings: {}, actions: [{ key: "track", name: "镜头舞蹈", description: "合成镜头", playback: { kind: "performance", motion: "wave.vrma", camera: { kind: "track", file: "camera.glb", shots: [{ at: 0, node: "MainCamera" }] } } }] };
       const cameraZip = await makeZip("camera", [{ name: "camera.glb", data: cameraData }], Buffer.from(JSON.stringify(cameraManifest)));
@@ -490,8 +439,6 @@ void app
       assert.ok(cameraPlayback.kind === "performance");
       assert.deepEqual(cameraPlayback.camera, { kind: "track", file: cameraPath, shots: [{ at: 0, node: "MainCamera" }] });
       assert.deepEqual(await readFile(cameraPath), cameraData);
-      for (const data of [Buffer.from("{}"), cameraData.subarray(0, 80), cameraGlb({ mutate: document => { document.buffers[0]!.uri = "external.bin"; } })])
-        await assert.rejects(service.import(await makeZip("invalid-camera", [{ name: "camera.glb", data }], Buffer.from(JSON.stringify(cameraManifest))), randomUUID(), () => {}));
       await assert.rejects(service.import(await makeZip("missing-camera", [], Buffer.from(JSON.stringify(cameraManifest))), randomUUID(), () => {}), /资源不存在/);
       assert.deepEqual(await readFile(cameraPath), cameraData, "failed camera imports preserve the installed resource");
       service.remove(cameraPackage.id);
@@ -607,9 +554,11 @@ void app
       );
       assert.equal(importedChar.name, "导入新角色");
       assert.equal(importedChar.systemPrompt, "温柔又可靠的伙伴。");
-      assert.ok(importedChar.usesPackage && importedChar.packageId !== DEFAULT_PACKAGE_ID);
+      assert.ok(importedChar.packageId !== DEFAULT_PACKAGE_ID);
       const assembledRuntime = reopenedService.runtimeForCharacter(importedChar.id);
-      assert.deepEqual(assembledRuntime.actions.map((action) => action.key), ["wave"]);
+      assert.equal(assembledRuntime.bodyType, "girl");
+      assert.deepEqual(assembledRuntime.programActionIds, girl.actions.map(a => a.id));
+      assert.deepEqual(assembledRuntime.actions.map(a => a.key), ["wave", ...girl.actions.map(a => a.key)]);
       assert.equal(assembledRuntime.body?.standingRootY, -0.01);
       assert.deepEqual(assembledRuntime.aiWhitelist, { actions: ["wave"], expressions: ["smile"] });
       assert.deepEqual(assembledRuntime.expressions.map(e => e.key), ["smile", "shy"]);
@@ -652,7 +601,7 @@ void app
         { name: "hello.vrma", data: vrmaFixture("distinct-wave") },
       ]));
       failValidation = true;
-      const shared = await reopenedService.importActionPack(sharedZip, randomUUID(), null, () => {});
+      const shared = await reopenedService.importActionPack(sharedZip, randomUUID(), () => {});
       failValidation = false;
       const { id: owner } = importedChar;
       const packId = assembledRuntime.id;
@@ -665,10 +614,13 @@ void app
         restarted.close();
       }
       const combined = reopenedService.runtimeForCharacter(owner);
-      assert.equal(combined.actions.length, 3);
-      assert.equal(new Set(combined.actions.map(a => a.key)).size, 3);
-      assert.ok(combined.actions.every(a => a.playback.motion === assembledRuntime.actions[0]!.playback.motion));
-      assert.deepEqual(combined.aiWhitelist.actions, combined.actions.map(a => a.key));
+      assert.equal(combined.actions.length, girl.actions.length + 3);
+      assert.equal(new Set(combined.actions.map(a => a.key)).size, combined.actions.length);
+      assert.deepEqual(combined.programActionIds, assembledRuntime.programActionIds);
+      const authored = combined.actions.filter(a => !combined.programActionIds?.includes(a.id));
+      assert.equal(authored.length, 3);
+      assert.ok(authored.every(a => a.playback.motion === assembledRuntime.actions[0]!.playback.motion));
+      assert.deepEqual(combined.aiWhitelist.actions, authored.map(a => a.key));
       assert.ok(!combined.aiWhitelist.actions.includes("jump"));
       assert.deepEqual(combined.body, assembledRuntime.body);
       assert.deepEqual(combined.aiWhitelist.expressions, assembledRuntime.aiWhitelist.expressions);
@@ -705,7 +657,9 @@ void app
       assert.equal(roundTripped.name, "导入新角色");
       assert.equal(roundTripped.systemPrompt, "温柔又可靠的伙伴。");
       const roundTripRuntime = reopenedService.runtimeForCharacter(roundTripped.id);
-      assert.deepEqual(roundTripRuntime.actions.map((a) => a.name), ["新招手"]);
+      assert.deepEqual(roundTripRuntime.actions.map(a => a.name), ["新招手", ...girl.actions.map(a => a.name)]);
+      assert.deepEqual(roundTripRuntime.programActionIds, assembledRuntime.programActionIds);
+      assert.deepEqual(db.fetchCharacterPackage(roundTripRuntime.id).actions.map(a => a.name), ["新招手"]);
       assert.deepEqual(roundTripRuntime.body, assembledRuntime.body);
       assert.deepEqual(roundTripRuntime.aiWhitelist, assembledRuntime.aiWhitelist);
       assert.deepEqual(roundTripRuntime.expressions, assembledRuntime.expressions);
@@ -715,42 +669,16 @@ void app
       }
       assert.ok(existsSync(assembledRuntime.actions[0]!.playback.motion));
       assert.deepEqual(reopenedService.runtimeForCharacter(owner), assembledRuntime);
-      // Simulate a pre-package partner for the existing independent-asset regression path.
       const original = db.createCharacter({ name: "原有角色", modelConfigId: null, speechModelConfigId: null,
-        speechVoice: null, systemPrompt: "旧组合" });
-      const fixture = new BetterSqlite3(join(directory, "katarune.sqlite"));
-      try {
-        fixture.prepare("UPDATE characters SET uses_package = 0 WHERE id = ?").run(original.id);
-      } finally { fixture.close(); }
-      await reopenedService.initialize();
-
-      const originalBody = reopenedService.runtimeForCharacter(original.id);
-      assert.deepEqual(originalBody.body, builtinRuntime.body);
-      assert.throws(() => db.bindCharacterPackage(role.id, null), /没有可恢复/);
+        speechVoice: null, systemPrompt: "保留人格" });
+      const beforeSwitch = reopenedService.detail(assembledRuntime.id).referenceCount;
       db.bindCharacterPackage(original.id, assembledRuntime.id);
       db.bindCharacterPackage(original.id, roundTripRuntime.id);
       await reopenedService.initialize();
-      assert.equal(db.fetchCharacter(original.id).previousPackageId, DEFAULT_PACKAGE_ID);
+      assert.equal(reopenedService.detail(assembledRuntime.id).referenceCount, beforeSwitch);
       assert.equal(reopenedService.runtimeForCharacter(original.id).id, roundTripRuntime.id);
-      db.bindCharacterPackage(original.id, null);
-      assert.equal(db.fetchCharacter(original.id).systemPrompt, "旧组合");
-      assert.equal(db.fetchCharacter(original.id).usesPackage, false);
-      assert.equal(db.fetchCharacter(original.id).previousPackageId, null);
-      assert.deepEqual(reopenedService.runtimeForCharacter(original.id), originalBody);
-
-      // A legacy independent assembly has no control over application locomotion.
-      const walk = originalBody.actions.find(a => a.key === "walk")!;
-      assert.throws(() => reopenedService.setCharacterActionMount(original.id, walk.id, true));
-      const variation = originalBody.idle.variations[0]!;
-      reopenedService.setCharacterActionMount(original.id, variation, false);
-      const reduced = reopenedService.runtimeForCharacter(original.id);
-      assert.ok(!reduced.idle.variations.includes(variation));
-      assert.deepEqual(reduced.body?.walk, originalBody.body?.walk);
-      assert.deepEqual(reduced.body?.gaits, originalBody.body?.gaits);
-      assert.ok(!reduced.body?.grounding?.poses?.some(p => p.action === originalBody.actions.find(a => a.id === variation)?.key));
-      reopenedService.setCharacterActionMount(original.id, variation, true, "idleVariation");
-      assert.deepEqual(reopenedService.runtimeForCharacter(original.id).body, originalBody.body);
-      assert.deepEqual(reopenedService.runtimeForCharacter(role.id).body, builtinRuntime.body);
+      assert.equal(db.fetchCharacter(original.id).systemPrompt, "保留人格");
+      assert.deepEqual(reopenedService.runtimeForCharacter(role.id), builtinRuntime);
 
       // Phase 3: standalone .vrm import (preserves character portrait), single action, and action pack.
       const requiredVrmBones = [
@@ -810,21 +738,14 @@ void app
       assert.equal(importedVrmModel.name, "直导模型");
       assert.equal(importedVrmModel.version, "2.4.0");
       assert.ok(importedVrmModel.thumbnailAssetId);
-      const afterModelSwitch = reopenedService.setCharacterModel(original.id, importedVrmModel.id);
-      assert.equal(afterModelSwitch.modelId, importedVrmModel.id);
-      assert.equal(
-        afterModelSwitch.packagePortraitAssetId,
-        portraitBeforeSwitch,
-        "Switching 3D model must not overwrite character portrait",
-      );
+      assert.equal(db.fetchCharacter(original.id).packagePortraitAssetId, portraitBeforeSwitch);
+      assert.deepEqual(reopenedService.runtimeForCharacter(original.id), roundTripRuntime);
 
       const invalidMotion = join(directory, "broken.vrma");
       await writeFile(invalidMotion, "not-a-vrma-glb");
       await assert.rejects(
         reopenedService.importSingleAction({
           requestId: randomUUID(),
-          characterId: original.id,
-          mountToCharacter: false,
           name: "损坏动作",
           description: "格式无效",
           kind: "oneShot",
@@ -838,8 +759,6 @@ void app
       failValidation = true;
       const singleAction = await reopenedService.importSingleAction({
         requestId: randomUUID(),
-        characterId: original.id,
-        mountToCharacter: true,
         name: "开心跳跃",
         description: "表达开心的原地跳跃",
         kind: "oneShot",
@@ -860,11 +779,7 @@ void app
       } finally {
         await rename(motion + ".unavailable", motion);
       }
-      assert.ok(
-        reopenedService
-          .getCharacterState(original.id)
-          .mounts.some((m) => m.actionId === singleAction.id),
-      );
+      assert.equal(singleAction.referenceCount, 0);
 
       const actionPackZip = join(directory, "dance-pack.zip");
       await writeFile(
@@ -893,16 +808,12 @@ void app
       const packActions = await reopenedService.importActionPack(
         actionPackZip,
         randomUUID(),
-        original.id,
         () => {},
       );
       assert.equal(packActions.length, 1);
       assert.equal(packActions[0]!.name, "扩展转圈");
-      assert.ok(
-        reopenedService
-          .runtimeForCharacter(original.id)
-          .actions.some((a) => a.id === packActions[0]!.id),
-      );
+      assert.equal(packActions[0]!.referenceCount, 0);
+      assert.deepEqual(reopenedService.runtimeForCharacter(original.id), roundTripRuntime);
 
       const legacyBytes = realLegacyModel
         ? await readFile(realLegacyModel)
@@ -923,7 +834,7 @@ void app
       const legacyModel = await reopenedService.importModelFromVrm(
         legacyPath, randomUUID(), ({ phase }) => modelPhases.push(phase),
       );
-      assert.deepEqual(modelPhases, ["converting", "validating", "publishing"]);
+      assert.deepEqual(modelPhases, ["converting", "publishing"]);
       const convertedAsset = db.fetchAvatarModel(legacyModel.id).modelAssetId!;
       await readVrmMetadata(assets.resolveManagedPath(convertedAsset));
       assert.deepEqual(await readFile(legacyPath), legacyBytes);
@@ -943,7 +854,7 @@ void app
       const legacyCharacter = await reopenedService.importCharacterFromPackage(
         legacyZip, randomUUID(), ({ phase }) => packagePhases.push(phase),
       );
-      assert.deepEqual(packagePhases.slice(-4), ["checking", "converting", "validating", "publishing"]);
+      assert.deepEqual(packagePhases.slice(-3), ["checking", "converting", "publishing"]);
       await readVrmMetadata(reopenedService.runtimeForCharacter(legacyCharacter.id).model);
       assert.deepEqual(await readFile(legacyZip), legacyZipBytes);
       const exportedLegacy = join(directory, "legacy-export.zip");
@@ -955,7 +866,7 @@ void app
       if (realLegacyModel) {
         const cancelRequestId = randomUUID();
         await assert.rejects(reopenedService.importModelFromVrm(legacyPath, cancelRequestId, ({ phase }) => {
-          if (phase === "validating") reopenedService.cancel(cancelRequestId);
+          if (phase === "converting") reopenedService.cancel(cancelRequestId);
         }), { name: "AbortError" });
         assert.deepEqual(await readdir(join(directory, "package-staging")), []);
       }

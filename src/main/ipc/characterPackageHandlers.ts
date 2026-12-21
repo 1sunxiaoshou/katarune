@@ -1,6 +1,6 @@
 import { OperationRejected, parseRequest } from "../diagnostics/operationRejected";
 import { diagnosticIpcMain } from "../diagnostics/ipc";
-import { BrowserWindow, dialog } from "electron";
+import { openFiles } from "../fileDialogs";
 import {
   PACKAGE_CHANNELS,
   packageIdRequestSchema,
@@ -95,16 +95,13 @@ export function registerCharacterPackageHandlers(
     };
     event.sender.once("destroyed", cancel);
     try {
-      const owner = BrowserWindow.fromWebContents(event.sender);
       const options = {
         properties: ["openFile" as const],
         filters: [
           { name: "角色包", extensions: ["katarune-character", "zip"] },
         ],
       };
-      const selection = owner
-        ? await dialog.showOpenDialog(owner, options)
-        : await dialog.showOpenDialog(options);
+      const selection = await openFiles("characterPackages", event.sender, options);
       if (job.canceled || selection.canceled || !selection.filePaths[0])
         return { canceled: true, package: null };
       event.sender.send(PACKAGE_CHANNELS.progress, { requestId, phase: "reading", files: 0 });
@@ -132,12 +129,10 @@ export function registerCharacterPackageHandlers(
     const releases: (() => void)[] = [];
     try {
       const current = db.fetchCharacter(characterId);
-      const target = packageId ?? current.previousPackageId;
-      if (!target || !current.packageId) throw new OperationRejected("configuration-required", "没有可恢复的原有组合。");
-      if (current.usesPackage !== false) releases.push(service.retain(current.packageId));
-      if (packageId !== null) releases.push(service.retain(target));
+      releases.push(service.retain(current.packageId));
+      releases.push(service.retain(packageId));
       const previousRuntime = service.runtimeForCharacter(characterId);
-      const candidate = packageId === null ? service.legacyRuntime(characterId) : service.runtime(target, characterId);
+      const candidate = service.runtime(packageId, characterId);
       await applySelection(characterId, previousRuntime, candidate,
         () => db.bindCharacterPackage(characterId, packageId));
       return db.fetchCharacter(characterId);

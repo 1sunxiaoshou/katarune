@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog } from "electron";
+import { BrowserWindow } from "electron";
+import { openFiles, saveFile } from "../fileDialogs";
 import {
   CHARACTER_ASSET_CHANNELS,
   characterAssetCharacterRequestSchema,
@@ -26,14 +27,11 @@ export function registerCharacterAssetHandlers(
       characterAssetCharacterRequestSchema,
       value,
     );
-    const owner = BrowserWindow.fromWebContents(event.sender);
     const options = {
       properties: ["openFile" as const],
       filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
     };
-    const selection = owner
-      ? await dialog.showOpenDialog(owner, options)
-      : await dialog.showOpenDialog(options);
+    const selection = await openFiles("characterImages", event.sender, options);
     if (selection.canceled || !selection.filePaths[0]) {
       return { canceled: true, character: null };
     }
@@ -107,7 +105,6 @@ export function registerCharacterAssetHandlers(
       };
       event.sender.once("destroyed", cancel);
       try {
-        const owner = BrowserWindow.fromWebContents(event.sender);
         const options = {
           title: "导入角色包",
           properties: ["openFile" as const],
@@ -115,9 +112,7 @@ export function registerCharacterAssetHandlers(
             { name: "角色包", extensions: ["katarune-character", "zip"] },
           ],
         };
-        const selection = owner
-          ? await dialog.showOpenDialog(owner, options)
-          : await dialog.showOpenDialog(options);
+        const selection = await openFiles("characterPackages", event.sender, options);
         if (job.canceled || selection.canceled || !selection.filePaths[0]) {
           return { canceled: true, character: null };
         }
@@ -163,9 +158,7 @@ export function registerCharacterAssetHandlers(
         properties: ["showOverwriteConfirmation"],
         filters: [{ name: "角色包", extensions: ["zip", "katarune-character"] }],
       };
-      const selection = owner
-        ? await dialog.showSaveDialog(owner, options)
-        : await dialog.showSaveDialog(options);
+      const selection = await saveFile("characterExport", owner, options);
       if (selection.canceled || !selection.filePath) {
         return { canceled: true };
       }

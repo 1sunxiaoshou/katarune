@@ -1,4 +1,4 @@
-import { count, eq, or } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import {
   characterPackageSchema,
   DEFAULT_PACKAGE_ID,
@@ -59,7 +59,7 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
           db
             .select({ n: count() })
             .from(characters)
-            .where(or(eq(characters.packageId, id), eq(characters.previousPackageId, id)))
+            .where(eq(characters.packageId, id))
             .get()?.n ?? 0,
       }),
       sourceHash: row.sourceHash,
@@ -153,19 +153,12 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
         return deleteUnreferencedAssets(tx, previous.map(row => row.assetId));
       });
     },
-    bindCharacterPackage: (characterId: string, packageId: string | null): void => {
-      const current = db.select().from(characters).where(eq(characters.id, characterId)).get();
-      if (!current) throw new Error("角色不存在。");
-      if (packageId !== null) fetchCharacterPackage(packageId);
-      const next = packageId ?? current.previousPackageId;
-      if (!next) throw new Error("当前角色没有可恢复的原有组合。");
-      // Preserve the original source while the user tries any number of whole packages.
-      const previousPackageId = packageId === null
-        ? null
-        : current.usesPackage ? current.previousPackageId : current.packageId;
-      db.update(characters)
-        .set({ packageId: next, usesPackage: packageId !== null, previousPackageId, updatedAt: new Date() })
+    bindCharacterPackage: (characterId: string, packageId: string): void => {
+      fetchCharacterPackage(packageId);
+      const result = db.update(characters)
+        .set({ packageId, updatedAt: new Date() })
         .where(eq(characters.id, characterId)).run();
+      if (!result.changes) throw new Error("角色不存在。");
     },
     deleteCharacterPackage: (id: string): string[] =>
       db.transaction((tx) => {

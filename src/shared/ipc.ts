@@ -132,6 +132,7 @@ export const IPC_CHANNELS = {
   createCharacter: "characters:create",
   deleteCharacter: "characters:delete",
   updateCharacter: "characters:update",
+  pickChatAttachments: "chat-attachments:pick",
   importChatAttachment: "chat-attachments:import",
   referenceChatAttachment: "chat-attachments:reference-file",
   releaseChatAttachment: "chat-attachments:release",
@@ -270,6 +271,16 @@ export const importChatAttachmentRequestSchema = z.strictObject({
 export const releaseChatAttachmentRequestSchema = z.strictObject({
   assetId: z.uuid(),
 });
+
+export const pickedChatFilesSchema = z.array(z.strictObject({
+  path: z.string().check(z.minLength(1), z.maxLength(4096), z.regex(/^[^\u0000]+$/)),
+  name: z.string().check(z.minLength(1), z.maxLength(255)),
+  size: z.number().check(z.int(), z.nonnegative()),
+  type: z.string().check(z.minLength(1), z.maxLength(255)),
+}));
+export type PickedChatFile = Omit<z.infer<typeof pickedChatFilesSchema>[number], "path"> & {
+  reference: (characterId: string) => Promise<Asset>;
+};
 
 export const referenceChatAttachmentRequestSchema = z.strictObject({
   characterId: z.uuid(),
@@ -730,6 +741,7 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   loadThreadMessages(request: ThreadIdRequest): Promise<ThreadMessages>;
   appendThreadMessage(request: AppendThreadMessageRequest): Promise<OperationSuccess>;
   importChatAttachment(request: ImportChatAttachmentRequest): Promise<Asset>;
+  pickChatAttachments(): Promise<PickedChatFile[]>;
   importLocalChatAttachment(characterId: string, file: File): Promise<Asset>;
   releaseChatAttachment(request: ReleaseChatAttachmentRequest): Promise<OperationSuccess>;
   deleteThreadMessages(request: DeleteThreadMessagesRequest): Promise<OperationSuccess>;

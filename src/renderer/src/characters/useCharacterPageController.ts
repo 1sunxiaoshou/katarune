@@ -70,7 +70,7 @@ export function useCharacterPageController({
     const [result] = await Promise.all([window.katarune.listCharacters(), refreshPackages()]);
     if (!mountedRef.current) return;
     setCharacters(result.characters);
-    if (packageId && activeCharacter.usesPackage && activeCharacter.packageId === packageId)
+    if (packageId && activeCharacter.packageId === packageId)
       await setActiveCharacter(activeCharacter.id);
   }, [activeCharacter, refreshPackages, setActiveCharacter]);
 
@@ -301,7 +301,7 @@ export function useCharacterPageController({
   );
 
   const bindPackage = useCallback(
-    (characterId: string, packageId: string | null) =>
+    (characterId: string, packageId: string) =>
       runAssetMutation("bind-package", "切换人物包失败，已保留原形象。", async () => {
         const updated = await window.katarune.bindCharacterPackage({ characterId, packageId });
         await applyUpdatedCharacter(updated);

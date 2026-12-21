@@ -288,6 +288,13 @@
       "when": 1797436800000,
       "tag": "0040_character_shared_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1797523200000,
+      "tag": "0041_package_only_characters",
+      "breakpoints": true
     }
   ]
 }

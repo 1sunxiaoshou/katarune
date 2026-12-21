@@ -28,7 +28,7 @@ namespace Katarune.Avatar
             }
         }
 
-        private readonly OriginalAvatarBinding _binding;
+        private readonly OriginalAvatarBinding.StartMotion _sprintCurve;
         private readonly Dictionary<string, float> _durations = new(StringComparer.Ordinal);
         private readonly Handoff _sprintStart, _runStart, _sprintToRun, _runToWalk;
         private readonly Dictionary<(string from, string to), ExitGate> _gates = new();
@@ -44,12 +44,11 @@ namespace Katarune.Avatar
         internal bool BurstComplete { get; private set; }
         internal bool Active => Key != null;
 
-        internal GroundAnimator(string bodyType, NativePackageMotionSampler sampler,
-            OriginalAvatarBinding binding, Func<string, IPackageMotionSource> resolve)
+        internal GroundAnimator(PrefabLocomotion.Form form, bool replaced,
+            OriginalAvatarBinding.StartMotion sprintCurve, Func<string, IPackageMotionSource> resolve)
         {
-            _binding = binding;
-            var replaced = Array.Exists(binding.pairs, p => p.action == "run" && p.replacement);
-            var profile = bodyType + (replaced ? "Replacement" : "");
+            _sprintCurve = sprintCurve;
+            var profile = form.ToString() + (replaced ? "Replacement" : "");
             var asset = Array.Find(Resources.LoadAll<RuntimeAnimatorController>("Ground"),
                 c => string.Equals(c.name, profile, StringComparison.OrdinalIgnoreCase));
             if (!asset) throw new InvalidDataException("Missing ground controller for bodyType " + profile);
@@ -322,8 +321,8 @@ namespace Katarune.Avatar
                     Enter("idle", false);
             }
 
-            StartRate = Key == "sprint-start" && !switched && dt > 0f && Seconds > previous
-                ? Mathf.Max(0f, _binding.sprintStart.Distance(previous, Seconds, 1f) / dt)
+            StartRate = _sprintCurve != null && Key == "sprint-start" && !switched && dt > 0f && Seconds > previous
+                ? Mathf.Max(0f, _sprintCurve.Distance(previous, Seconds, 1f) / dt)
                 : null;
         }
 

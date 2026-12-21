@@ -90,7 +90,7 @@ interface CharacterEditorProps {
   readonly onClearThumbnail: () => void;
   readonly onFocusNameHandled: () => void;
   readonly onInstallPackage: () => void;
-  readonly onBindPackage: (id: string | null) => void;
+  readonly onBindPackage: (id: string) => void;
   readonly onRemovePackage: (id: string) => Promise<void>;
   readonly onReplacePortrait: () => void;
   readonly onReplaceThumbnail: () => void;
@@ -637,7 +637,7 @@ export function CharacterEditor({
           {activeTab === "actions" && <CharacterActionsPanel
             key={character.id + ":" + character.packageId}
             characterId={character.id}
-            pack={character.usesPackage ? packages.find(p => p.id === character.packageId) : undefined}
+            pack={packages.find(p => p.id === character.packageId)}
           />}
         </TabsContent>
         <TabsContent

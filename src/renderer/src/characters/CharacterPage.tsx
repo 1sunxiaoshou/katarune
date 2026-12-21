@@ -25,7 +25,6 @@ const importStepLabels = {
   extracting: ["解包资源", "已解包资源"],
   checking: ["检查包内资源", "已检查包内资源"],
   converting: ["将 VRM 0.x 转为 1.0", "已转换为 VRM 1.0"],
-  validating: ["在 Unity 中校验资源", "Unity 校验通过"],
   publishing: ["保存人物包", "已保存人物包"],
   activating: ["应用到当前角色", "已应用到当前角色"],
 } satisfies Record<PackageProgress["phase"], [string, string]>;

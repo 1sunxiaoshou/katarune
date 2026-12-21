@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, nativeImage, shell } from "electron";
+import { saveFile } from "../fileDialogs";
+import { BrowserWindow, nativeImage, shell } from "electron";
 import { writeFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { chatFileRequestSchema, chatFileResultSchema } from "../../shared/agentTools";
@@ -39,7 +40,7 @@ export function registerAgentToolHandlers(service: Pick<AgentToolsService, "read
     if (request.action === "save") {
       const window = BrowserWindow.fromWebContents(event.sender);
       if (!window) throw new Error("文件窗口已关闭。");
-      const destination = await dialog.showSaveDialog(window, { defaultPath: filename, properties: ["showOverwriteConfirmation"] });
+      const destination = await saveFile("chatSave", window, { defaultPath: filename, properties: ["showOverwriteConfirmation"] });
       if (destination.canceled || !destination.filePath) return { ...result, cancelled: true };
       await writeFile(destination.filePath, file.data);
     } else {

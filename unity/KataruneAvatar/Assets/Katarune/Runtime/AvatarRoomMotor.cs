@@ -77,17 +77,8 @@ namespace Katarune.Avatar
         private bool _pendingJump, _pendingDash, _sprintHeld;
         private bool _startedJump, _landed;
         private string _lastState, _boundClip;
-        private bool _sprintMirror;
         private float _lastGroundPhase;
         private bool _lastGroundMirror;
-
-        private void EndSprintStart()
-        {
-            if (_motion?.SprintStartId != null && _motion.CurrentActionId == _motion.SprintStartId)
-                _motion.CancelAction(_motion.SprintStartId);
-            if (_motion?.MovementTransition is "sprint-start" or "dash") _motion.PlayMovementTransition(null);
-            if (_machine?.Moving != true) FinishManualGait();
-        }
 
         private void OnMovementMarker(string key, bool transition)
         {
@@ -102,6 +93,11 @@ namespace Katarune.Avatar
             if (_motion.CurrentActionId != null && !_motion.DanceActive) _motion.CancelAction();
             _manualGaitId = null;
             _motion.FollowGround();
+            if (!_groundPhysics && _boundClip != _motion.MovementTransition)
+            {
+                _boundClip = _motion.MovementTransition;
+                if (_boundClip != null) _machine.BindClip(_motion.TransitionDuration);
+            }
         }
 
         private void PlayStateClip(string key, PackageMotionInstance.AirPose air = default)
@@ -166,7 +162,6 @@ namespace Katarune.Avatar
         }
         internal bool Sprinting { get; private set; }
         private string _manualGaitId;
-        private string _jumpAction;
         private int _simulationFrame = -1;
         private int _manualStepFrame = -1;
         internal PackageMotionInstance Motion => _motion;
@@ -200,7 +195,8 @@ namespace Katarune.Avatar
             if (_motion != null) _motion.MovementMarker += OnMovementMarker;
             var hasBounds = restBounds.size.y > .1f;
             StandingRootY = motion.Body?.standingRootY ?? (hasBounds ? transform.position.y - restBounds.min.y : 0f);
-            _groundPhysics = Ground != null ? GroundPhysicsProfile.Load(Ground.Profile) : null;
+            // A shared animation clock does not opt the VRM capsule into native jump or brake physics.
+            _groundPhysics = motion.UsesOriginalAvatar ? GroundPhysicsProfile.Load(Ground.Profile) : null;
             if (motion.UsesOriginalAvatar)
                 _originalFeet = new OriginalFootPlacement(motion, _groundPhysics);
             else if (motion.Grounding != null) _feet = new AvatarFootPlacement(motion);
@@ -212,7 +208,7 @@ namespace Katarune.Avatar
                 ? body.radius
                 : Mathf.Clamp(height * .15f, .08f, Mathf.Min(.45f, height * .4f));
             // OriginalAvatar bundles do not carry the native prefab component.
-            var preset = Ground != null ? PrefabLocomotion.For(motion.BodyForm) :
+            var preset = motion.UsesOriginalAvatar ? PrefabLocomotion.For(motion.BodyForm) :
                 TryGetComponent<PrefabLocomotion>(out var movement) ? PrefabLocomotion.For(movement.form) : null;
             _gaits = preset?.WithSpeeds(motion.BodyProfile);
             _profile = Resources.Load<RoomMovementProfile>("RoomMovementProfile");
@@ -248,14 +244,12 @@ namespace Katarune.Avatar
         {
             _motion?.LeaveGround();
             _intent = default;
-            _stoppedRunPhase = null;
             _inPlaceHeading = default;
             _motion?.SetPivot(0f, 1f, 0f);
             if (Ground != null && _motion.MovementTransition != null) _motion.PlayMovementTransition(null);
             _command = default;
             _pendingDash = _pendingJump = _sprintHeld = false;
             Sprinting = false;
-            if (_boundClip is "sprint-start" or "dash") EndSprintStart();
             _lastState = _boundClip = null;
             FinishManualGait();
         }
@@ -280,7 +274,6 @@ namespace Katarune.Avatar
         }
 
         private GroundMoveIntent _intent;
-        private float? _stoppedRunPhase;
         private RoomHeading _inPlaceHeading;
         internal float CameraSpeedRatio => _machine?.CameraSpeedRatio ?? 1f;
         internal bool CameraWalking => _machine?.TargetsWalk == true;
@@ -331,8 +324,6 @@ namespace Katarune.Avatar
             StopNavigation();
             StopManualMotion();
             _motion?.PlayMovementTransition(null);
-            if (_jumpAction != null && _motion?.CurrentActionId == _jumpAction) _motion.CancelAction(_jumpAction);
-            _jumpAction = null;
             _startedJump = _landed = false;
             _simulationFrame = -1;
             _manualStepFrame = -1;
@@ -367,7 +358,7 @@ namespace Katarune.Avatar
                 _body.transform.SetPositionAndRotation(feet, transform.rotation);
                 _body.gameObject.SetActive(true);
                 _lastPosition = feet;
-                _machine = new PlayerMovementStateMachine(_body, _capsule, _profile, _gaits, _motion.Air, _groundPhysics);
+                _machine = new PlayerMovementStateMachine(_body, _capsule, _profile, _gaits, _groundPhysics ? _motion.Air : null, _groundPhysics);
             }
             if (!command.Active && _command.Active) StopManualMotion();
             // Latch input for Present() to step heading and kinematic movement on the same frame.
@@ -400,7 +391,7 @@ namespace Katarune.Avatar
                 _lastGroundPhase = Ground.Phase;
                 _lastGroundMirror = Ground.Mirror;
             }
-            _machine.SelectState(dt, command, speed, _pendingDash, gait != null, Ground, entryMirror);
+            _machine.SelectState(dt, command, speed, _pendingDash, gait != null, _groundPhysics ? Ground : null, entryMirror);
             if (Ground != null && command.Active && _machine.Grounded && !_machine.Landed)
             {
                 var request = _machine.GroundRequest;
@@ -415,7 +406,8 @@ namespace Katarune.Avatar
                     : _motion.GaitPhase;
                 Ground.Step(request, _machine.GroundMirror, _machine.GroundEntryOffset, dt,
                     resumeAction, resumePhase, entryMirror);
-                _machine.Advance(Ground.StartRate, Ground.BurstComplete);
+                if (_groundPhysics) _machine.Advance(Ground.StartRate, Ground.BurstComplete);
+                else _machine.Advance();
             }
             else
             {
@@ -466,182 +458,51 @@ namespace Katarune.Avatar
 
             var landed = _landed && _machine.Landed;
             _landed = false;
-            if (!command.Active)
+            if (!command.Active || Ground == null)
             {
                 _startedJump = false;
-                if (_motion.MovementTransition == "fall-loop") _motion.PlayMovementTransition(null);
-                if (Grounded) _jumpAction = null;
                 return;
-            }
-            if (Ground != null)
-            {
-                _lastState = _machine.StateName;
-                Sprinting = _machine.TargetsSprint;
-                if (Ground.Active && !_startedJump && !landed)
-                {
-                    _boundClip = null;
-                    FollowGround();
-                    return;
-                }
-                if (_startedJump)
-                {
-                    _startedJump = false;
-                    if (_motion.CurrentActionId != null && !_motion.DanceActive) _motion.CancelAction();
-                    _manualGaitId = null;
-                    _jumpAction = null;
-                    var takeoff = _machine.TakeoffGait;
-                    var jumpKey = takeoff switch
-                    {
-                        "walk" => "jump-walk",
-                        "run" => "jump-run",
-                        "sprint" => "jump-sprint",
-                        _ => "jump"
-                    };
-                    var mirror = takeoff == null ? EntryMirror()
-                        : _motion.JumpMirror(takeoff, _lastGroundPhase) is bool jumpMarker
-                            ? jumpMarker ^ _lastGroundMirror : _motion.LeftFootBehind;
-                    _boundClip = null;
-                    _motion.PlayMovementTransition(jumpKey, mirror);
-                }
-                if (!Grounded)
-                {
-                    if (_machine.Falling && _motion.MovementTransition != "fall-loop" && !_motion.JumpStillPlaying(null, dt))
-                        _motion.StartFalling(null);
-                    return;
-                }
-                var groundAir = landed ? _motion.CaptureAirPose(null) : default;
-                if (_motion.MovementTransition == "fall-loop") _motion.PlayMovementTransition(null);
-                if (landed)
-                {
-                    if (_motion.CurrentActionId != null && !_motion.DanceActive) _motion.CancelAction();
-                    _manualGaitId = null;
-                    PlayStateClip(_machine.LandingClip, groundAir);
-                }
-                return;
-            }
-            var entered = _lastState != _machine.StateName;
-            var fromSprintStart = entered && (_boundClip is "sprint-start" or "dash");
-            if (fromSprintStart || (!_machine.Dashing && _motion.SprintStartId != null && _motion.CurrentActionId == _motion.SprintStartId))
-            {
-                EndSprintStart();
-                _boundClip = null;
             }
             _lastState = _machine.StateName;
             Sprinting = _machine.TargetsSprint;
-            var desired = _machine.Moving ? SelectManualGait(Sprinting, _machine.TargetsWalk) :
-                landed && Ground == null &&
-                    !_machine.HardLanding && !_machine.Rolling && command.WorldDirection.sqrMagnitude > .0001f
-                    ? SelectManualGait(command.Sprint, command.SlowWalk) : null;
-            var previous = _manualGaitId == _motion.CurrentActionId ? prior : null;
-            var phase = _motion.GaitPhase;
-            if (entered && _machine.Stopping)
-                _stoppedRunPhase = previous?.action == "run" ? phase : null;
-            var resumePhase = entered && _machine.Running ? _stoppedRunPhase : null;
-            if (!_machine.Stopping) _stoppedRunPhase = null;
-            if (_machine.Dashing)
+            if (Ground.Active && !_startedJump && !landed)
             {
-                if (entered)
-                {
-                    _sprintMirror = prior != null && _motion.LeftFootBehind;
-                    FinishManualGait();
-                    _motion.StartSprint(_sprintMirror);
-                    _boundClip = _motion.MovementTransition;
-                    if (_gaits == null) _machine.BindClip(_motion.TransitionDuration);
-                }
+                FollowGround();
                 return;
             }
             if (_startedJump)
             {
                 _startedJump = false;
-                var mirror = (fromSprintStart || prior != null) &&
-                    ((_motion.MovementTransition == null ? _motion.JumpMirror(prior?.action, phase) : null)
-                        ?? _motion.LeftFootBehind);
+                if (_motion.CurrentActionId != null && !_motion.DanceActive) _motion.CancelAction();
+                _manualGaitId = null;
                 var takeoff = _machine.TakeoffGait;
-                if (Ground != null && takeoff == null) mirror = EntryMirror();
-                // JumpForRunL opens with the opposite stride to walk and sprint.
-                if (Ground != null && takeoff is ("walk" or "run" or "sprint"))
-                    mirror = _motion.MovementTransition == null && _motion.JumpMirror(prior?.action, phase) is bool jumpMarker
-                        ? jumpMarker ^ _motion.Mirrored(prior?.action) : mirror;
-                var gaitId = takeoff != null ? SelectManualGait(takeoff == "sprint", takeoff == "walk") :
-                    fromSprintStart ? SelectManualGait(true, false) : _manualGaitId;
-                _jumpAction = _motion.BodyProfile?.JumpActionId(gaitId);
-                var from = fromSprintStart ? "sprint-start" : _motion.MovementTransition ?? prior?.action;
-                FinishManualGait();
-                if (_jumpAction != null) _motion.StartJump(_jumpAction, mirror, from);
+                var jumpKey = takeoff switch
+                {
+                    "walk" => "jump-walk",
+                    "run" => "jump-run",
+                    "sprint" => "jump-sprint",
+                    _ => "jump"
+                };
+                var mirror = takeoff == null ? EntryMirror()
+                    : _motion.JumpMirror(takeoff, _lastGroundPhase) is bool jumpMarker
+                        ? jumpMarker ^ _lastGroundMirror : _motion.LeftFootBehind;
+                _boundClip = null;
+                _motion.PlayMovementTransition(jumpKey, mirror);
             }
             if (!Grounded)
             {
-                if (_machine.Falling && _motion.MovementTransition != "fall-loop" && !_motion.JumpStillPlaying(_jumpAction, dt) &&
-                    (_motion.CurrentActionId == null || _motion.CurrentActionId == _jumpAction || prior != null))
-                {
-                    FinishManualGait();
-                    _motion.StartFalling(_jumpAction);
-                }
+                if (_machine.Falling && _motion.MovementTransition != "fall-loop" && !_motion.JumpStillPlaying(null, dt))
+                    _motion.StartFalling(null);
                 return;
             }
-            var air = landed ? _motion.CaptureAirPose(_jumpAction) : default;
+            var groundAir = landed ? _motion.CaptureAirPose(null) : default;
             if (_motion.MovementTransition == "fall-loop") _motion.PlayMovementTransition(null);
-            if (landed && _jumpAction != null)
+            if (landed)
             {
-                if (_motion.CurrentActionId == _jumpAction) _motion.CancelAction(_jumpAction);
-                _jumpAction = null;
+                if (_motion.CurrentActionId != null && !_motion.DanceActive) _motion.CancelAction();
+                _manualGaitId = null;
+                PlayStateClip(_machine.LandingClip, groundAir);
             }
-            if (desired != null)
-            {
-                if (_motion.CurrentActionId != desired) _motion.RequestAction(desired);
-                _manualGaitId = desired;
-            }
-            else FinishManualGait();
-
-            var current = _motion.Gait;
-            if (!landed && current == null && _motion.CurrentActionId != null) return;
-            if (landed && Ground != null)
-                PlayStateClip(_machine.LandingClip, air);
-            else if (landed)
-                PlayStateClip(_machine.Rolling ? "roll" : _machine.HardLanding ? "land-high" :
-                    command.WorldDirection.sqrMagnitude < .0001f || command.SlowWalk ? "land-low" :
-                    command.Sprint ? "land-sprint" : "land-run", air);
-            else if (resumePhase.HasValue && current?.action == "run" && _machine.ResumingRun)
-            {
-                _motion.ResumeRun(resumePhase.Value);
-            }
-            else if (fromSprintStart && Sprinting && current != null)
-                _motion.MatchSprintStride(_sprintMirror, _gaits?.SprintPhase ?? .45f);
-            else if (Ground == null && fromSprintStart && current?.action == "run")
-                _motion.ReturnToRun(_gaits, true, _sprintMirror, phase);
-            else if (entered && _machine.Stopping)
-            {
-                var left = _gaits != null && _machine.StopKey == "sprint"
-                    ? !_motion.LeftFootBehind
-                    : fromSprintStart ? !_sprintMirror : phase < .5f;
-                PlayStateClip(_machine.StopKey + (left ? "-stop-left" : "-stop-right"));
-            }
-            else if (Ground != null)
-            {
-                // State-specific entries above own all original-package gait transitions.
-                if (current != null && _motion.MovementTransition is "land-high" or "land-low")
-                    _motion.PlayMovementTransition(null);
-            }
-            // The body lane blends from the cached landing pose into the new gait.
-            // Do not keep a stationary recovery layered over moving legs.
-            else if (current != null && previous == null && _motion.MovementTransition is "land-high" or "land-low")
-                _motion.PlayMovementTransition(null);
-            else if (current != null && previous == null && !(_motion.MovementTransition?.StartsWith("land-") ?? false))
-                _motion.PlayMovementTransition(current.action switch
-                {
-                    "run" => "run-start", "sprint" => "sprint-start", _ => null
-                });
-            else if (previous?.action == "walk" && current?.action == "run")
-                _motion.PlayMovementTransition("run-start",
-                    _motion.LeftFootBehind);
-            else if (previous?.action == "sprint" && current?.action == "run")
-                _motion.ReturnToRun(_gaits, false, _motion.LeftFootBehind, phase);
-            else if (previous?.action == "run" && current?.action == "walk")
-                _motion.PlayMovementTransition("run-to-walk",
-                    _motion.LeftFootBehind);
-            if (_gaits != null)
-                _motion.SyncBrake(_gaits, _machine.Braking ? _machine.BrakeTime : -1f, _machine.BrakeDuration,
-                    _profile.brakeBlendSeconds, _profile.brakePlayback);
         }
 
         private void LateUpdate() => ApplyGrounding(Time.deltaTime);

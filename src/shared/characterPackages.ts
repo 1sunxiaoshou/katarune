@@ -314,8 +314,7 @@ export const packageListSchema = z.array(characterPackageSchema);
 export const packageIdRequestSchema = z.strictObject({ id: packageIdSchema });
 export const packageBindSchema = z.strictObject({
   characterId: z.uuid(),
-  // null restores this character's own saved combination, resolved by the main process.
-  packageId: packageIdSchema.nullable(),
+  packageId: packageIdSchema,
 });
 export type PackageBindRequest = z.infer<typeof packageBindSchema>;
 export const packageImportRequestSchema = z.strictObject({
@@ -327,7 +326,7 @@ export const packageImportResultSchema = z.strictObject({
 });
 export const packageProgressSchema = z.strictObject({
   requestId: z.uuid(),
-  phase: z.enum(["reading", "extracting", "checking", "converting", "validating", "publishing", "activating"]),
+  phase: z.enum(["reading", "extracting", "checking", "converting", "publishing", "activating"]),
   files: z.number().int().nonnegative(),
 });
 export type PackageProgress = z.infer<typeof packageProgressSchema>;

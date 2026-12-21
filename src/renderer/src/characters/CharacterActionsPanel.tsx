@@ -35,8 +35,8 @@ export function CharacterActionsPanel({ characterId, pack }: {
     return (
       <div className="character-appearance-panel">
         <div className="character-asset-empty">
-          <strong>尚未绑定人物包</strong>
-          <p>请先在「形象」中为角色选择人物包，即可管理它的动作。</p>
+          <strong>未找到当前人物包</strong>
+          <p>请在「形象」中选择已安装的人物包。</p>
         </div>
       </div>
     );
@@ -221,7 +221,7 @@ function ActionLibraryView({ characterId, pack }: { characterId: string; pack: C
         {visible.map((item) => {
           const entry = "enabled" in item ? item : null;
           const roleBadge = !entry ? baseRoles.get(item.key) : undefined;
-          const usage = entry?.usedBy.join("、") || "原有组合";
+          const usage = entry?.usedBy.join("、");
           const description = entry && !entry.available
             ? "文件缺失，请重新导入"
             : item.description || "暂无描述";

@@ -124,7 +124,6 @@ export function openDatabase({
       .insert(characters)
       .values({
         id: defaultCharacterConfig.character.id,
-        usesPackage: true,
         name: defaultCharacterConfig.character.name,
         portraitAssetId:
           defaultCharacterConfig.character.portrait?.assetId ?? null,

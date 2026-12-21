@@ -1,5 +1,4 @@
 import { resolveBody, type BodyLibrary } from "./bodyLibrary.ts";
-import type { CharacterActionRole } from "../../shared/characterAssets";
 import { OperationRejected } from "../diagnostics/operationRejected.ts";
 import type {
   ActionPlayback,
@@ -103,72 +102,17 @@ export function withSharedActions(
   return { ...base, actions, aiWhitelist: { actions: grants, expressions: base.aiWhitelist.expressions } };
 }
 
-export function assembleCharacterRuntimePackage(input: {
-  characterId: string;
-  modelId: string;
-  modelVersion: string;
-  modelPath: string;
-  idleBaseAction: RuntimeAssemblyAction | null;
-  reservedKeys?: readonly string[];
-  mountedActions: readonly {
-    action: RuntimeAssemblyAction;
-    role: CharacterActionRole;
-  }[];
-}): RuntimeCharacterPackage {
-  const orderedActions: RuntimeAssemblyAction[] = [];
-  const seenIds = new Set<string>();
-
-  if (input.idleBaseAction) {
-    seenIds.add(input.idleBaseAction.id);
-    orderedActions.push(input.idleBaseAction);
-  }
-  for (const mount of input.mountedActions) {
-    if (seenIds.has(mount.action.id)) continue;
-    seenIds.add(mount.action.id);
-    orderedActions.push(mount.action);
-  }
-
-  const usedKeys = new Set(input.reservedKeys);
-  const actions: RuntimeCharacterPackage["actions"] = orderedActions.map(
-    (action) => ({
-      id: action.id,
-      key: disambiguateActionKey(action.key, action.id, usedKeys),
-      name: action.name,
-      description: action.description,
-      playback: resolvePlayback(action.playback, action.resolvePath),
-    }),
-  );
-
-  const variations = input.mountedActions
-    .filter(
-      (mount) =>
-        mount.role === "idleVariation" &&
-        mount.action.id !== input.idleBaseAction?.id,
-    )
-    .map((mount) => mount.action.id);
-
-  return {
-    formatVersion: 3,
-    id: input.modelId,
-    version: input.modelVersion,
-    model: input.modelPath,
-    expressions: [],
-    aiWhitelist: { actions: [], expressions: [] },
-    actions,
-    idle: {
-      ...(input.idleBaseAction ? { base: input.idleBaseAction.id } : {}),
-      variations,
-    },
-    bindings: [],
-  };
-}
-
 export function createRuntimeCharacterPackage(
   pack: PackageContents,
   resolvePath: ResolvePath,
   library?: BodyLibrary,
 ): RuntimeCharacterPackage {
-  const { manifest, inherited, programActionIds } = resolveBody(pack, library);
+  // Keep the source manifest intact. The application supplies the default rig profile
+  // when assembling a VRM, including packages imported before bodyType was available.
+  const bodyType = pack.manifest.bodyType ?? (library && pack.manifest.model.toLowerCase().endsWith(".vrm") ? "girl" : undefined);
+  const { manifest, inherited, programActionIds } = resolveBody(
+    { ...pack, manifest: { ...pack.manifest, bodyType } }, library,
+  );
   const actions = pack.actions.map(action => ({
     ...action,
     playback: resolvePlayback(action.playback, resolvePath),
@@ -196,7 +140,7 @@ export function createRuntimeCharacterPackage(
     version: manifest.version,
     model,
     ...(manifest.model.endsWith(".prefab.bundle") ? { prefab: true } : {}),
-    ...(pack.manifest.bodyType ? { bodyType: pack.manifest.bodyType } : {}),
+    ...(bodyType ? { bodyType } : {}),
     // resolveBody removes the release metadata. Send the validated package's own
     // motion table as JSON so Unity can preserve optional fields and reject unknowns.
     ...(pack.manifest.native?.motion ? { originalMotionJson: JSON.stringify(pack.manifest.native.motion) } : {}),

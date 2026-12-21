@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { KataruneAttachmentAdapter } from "../src/renderer/src/chat/KataruneAttachmentAdapter";
+import { KataruneAttachmentAdapter, PickedAttachment } from "../src/renderer/src/chat/KataruneAttachmentAdapter";
 import type { Asset, KataruneApi } from "../src/shared/ipc";
 
 const assetId = "11111111-1111-4111-8111-111111111111";
@@ -25,6 +25,16 @@ function readyAttachment(overrides: Partial<Asset> = {}): Asset {
 }
 
 describe("KataruneAttachmentAdapter", () => {
+  it("references a picked file using its disk size without reading a placeholder blob", async () => {
+    const reference = vi.fn(async () => readyAttachment());
+    const file = new PickedAttachment({ name: "数据.dat", type: "application/octet-stream", size: 3, reference });
+    const adapter = new KataruneAttachmentAdapter(characterId);
+    const pending = await adapter.add({ file });
+    expect(reference).toHaveBeenCalledWith(characterId);
+    expect(pending.file?.size).toBe(3);
+    expect((await adapter.send(pending)).content[0]?.data).toBe(`katarune-asset://asset/${assetId}`);
+  });
+
   it("passes the File to preload and sends only an asset URL", async () => {
     const importLocalChatAttachment = vi.fn(async () => readyAttachment());
     const releaseChatAttachment = vi.fn(async () => ({ success: true as const }));

@@ -452,8 +452,8 @@ namespace Katarune.Avatar
                 }
                 // The companion borrows the body bundle from this source. Do not
                 // mix a mirrored body with the ordinary accessory clip.
-                if (owner._original && key != null && lease?.Mirror &&
-                    Array.Exists(owner._original.pairs, p => p.action == key + "+Mirror" && p.auxiliary))
+                if (key != null && lease?.Mirror && (!owner._original ||
+                    Array.Exists(owner._original.pairs, p => p.action == key + "+Mirror" && p.auxiliary)))
                 {
                     Mirror = new Source(owner, lease.Mirror, key + "+Mirror", null);
                 }

@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, open, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -6,7 +6,6 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as yauzl from "yauzl";
 import { z } from "zod";
-import { nativeIds } from "./nativeRoster.ts";
 import { OperationRejected } from "../diagnostics/operationRejected.ts";
 import {
   isPackagePath,
@@ -21,20 +20,6 @@ export async function hashFile(
   const hash = createHash("sha256");
   await pipeline(createReadStream(path), hash, { signal });
   return hash.digest("hex");
-}
-// Legacy development samples have no native release manifest. Restrict these to local builds.
-export async function trustedPrefab(
-  directory: string | undefined,
-  digest: string,
-  signal: AbortSignal,
-): Promise<string> {
-  if (directory) {
-    for (const id of nativeIds) {
-      const path = join(directory, id + ".prefab.bundle");
-      if (existsSync(path) && await hashFile(path, signal) === digest) return path;
-    }
-  }
-  throw new OperationRejected("unsupported-media", "仅开发环境允许安装本机构建的原生人物。");
 }
 
 export async function copyAndHashFile(

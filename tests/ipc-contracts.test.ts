@@ -46,6 +46,7 @@ describe("shared IPC contracts", () => {
     const activeCharacter = {
       id: characterId,
       name: "测试角色",
+      packageId: "builtin:default",
       portraitAssetId: "00000000-0000-4000-8000-000000000002",
       useDefaultSpeechModel: false, useDefaultSpeechVoice: false,
       modelConfigId: null,

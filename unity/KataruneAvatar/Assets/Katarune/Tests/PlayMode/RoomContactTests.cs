@@ -210,7 +210,7 @@ namespace Katarune.Avatar.Tests
         [TestCase(30, false)]
         [TestCase(50, true)]
         [TestCase(120, false)]
-        public void TurningSprintAndBrakingFollowBodyHeading(int fps, bool usePreset)
+        public void TravelFollowsInputWhileBodyTurnsAndBrakingFollowsHeading(int fps, bool usePreset)
         {
             var mode = Physics.simulationMode;
             var profile = ScriptableObject.CreateInstance<RoomMovementProfile>();
@@ -239,13 +239,14 @@ namespace Katarune.Avatar.Tests
                     machine.Tick(dt, new AvatarMoveCommand(direction, sprint, false, false), 0f, dash);
                     Physics.Simulate(dt);
                     var forward = body.rotation * Vector3.forward;
+                    var travel = direction == Vector3.zero ? forward : direction.normalized;
                     var displacement = Vector3.ProjectOnPlane(body.position - start, Vector3.up);
                     if (displacement.sqrMagnitude > 1e-6f)
-                        Assert.That(Vector3.Dot(displacement.normalized, forward), Is.GreaterThan(.999f), machine.StateName);
+                        Assert.That(Vector3.Dot(displacement.normalized, travel), Is.GreaterThan(.999f), machine.StateName);
                     var lag = Vector3.Angle(direction, forward);
                     var velocity = Vector3.ProjectOnPlane(machine.Velocity, Vector3.up);
                     if (velocity.sqrMagnitude > .001f)
-                        Assert.That(Vector3.Dot(velocity.normalized, forward),
+                        Assert.That(Vector3.Dot(velocity.normalized, travel),
                             Is.GreaterThan(.9999f), machine.StateName);
                     return lag;
                 }
@@ -289,7 +290,7 @@ namespace Katarune.Avatar.Tests
                     }
                     Assert.That(machine.Pivot.Angle, Is.Zero);
                     var horizontal = Vector3.ProjectOnPlane(machine.Velocity, Vector3.up);
-                    Assert.That(Vector3.Dot(horizontal.normalized, facing), Is.GreaterThan(.999f));
+                    Assert.That(Vector3.Dot(horizontal.normalized, target), Is.GreaterThan(.999f));
                 }
             }
             finally
@@ -475,9 +476,10 @@ namespace Katarune.Avatar.Tests
             var model = AvatarDefaultAssets.EditorModelPath(Application.dataPath);
             var root = Path.GetDirectoryName(Path.GetDirectoryName(model));
             var package = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(root, "manifest.json")));
-            var library = Path.Combine(Path.GetDirectoryName(root), "body-types", "stock");
+            var libraries = Path.Combine(Path.GetDirectoryName(root), "body-types");
+            var library = Path.Combine(libraries, File.Exists(Path.Combine(libraries, "current", "manifest.json")) ? "current" : "stock");
             var catalog = JsonUtility.FromJson<BodyCatalog>(File.ReadAllText(Path.Combine(library, "manifest.json")));
-            var inherited = catalog.profiles.Single().actions;
+            var inherited = catalog.profiles.Single(p => p.bodyType == package.bodyType).actions;
             foreach (var action in inherited) action.playback.motion = Path.Combine(library, action.playback.motion);
             package.actions = package.actions.Concat(inherited).ToArray();
             package.idle.@base = "idle";
@@ -488,7 +490,7 @@ namespace Katarune.Avatar.Tests
             if (!allPoses) package.body.grounding.poses = Array.Empty<AvatarPackageStance>();
             package.actions = package.actions.Where(a => a.key == package.idle.@base || a.key == package.body.walk.action ||
                 package.body.gaits.Any(g => a.key == g.action) || package.body.grounding.poses.Any(p => a.key == p.action) ||
-                (allGaits && a.key is "jump" or "fall-loop" or "land-low" or "land-high" or "land-run" or "land-sprint" or "sprint-start" or "run-start" or "run-stop-left" or "run-stop-right" or "turn-left" or "turn-right")).ToArray();
+                LocomotionController.IsMovement(a.key) || a.key is "turn-left" or "turn-right").ToArray();
             foreach (var action in package.actions)
             {
                 action.id = Guid.NewGuid().ToString();
@@ -542,12 +544,20 @@ namespace Katarune.Avatar.Tests
 
                 var walk = package.actions.Single(a => a.key == package.body.walk.action).id;
                 Assert.That(facade.RequestAction(walk).Outcome, Is.EqualTo(AvatarActionRequestOutcome.Started));
-                float deadline = Time.realtimeSinceStartup + 4f;
+                float deadline = Time.realtimeSinceStartup + 9f;
                 while (facade.Snapshot.Motion.CurrentActionId == walk && Time.realtimeSinceStartup < deadline)
                     yield return null;
                 Debug.Log($"Walk ended at {model.position:F5} action={facade.Snapshot.Motion.CurrentActionId}");
                 Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.Not.EqualTo(walk));
-                Assert.That(model.position.z, Is.InRange(.97f, 1.16f), "Stop at the front of the wardrobe");
+                var world = host.GetComponent<AvatarImmersiveBackdrop>().ActiveWorld;
+                var door = world.Find("Door").GetComponent<BoxCollider>();
+                Assert.That(model.position.z, Is.EqualTo(door.bounds.min.z - package.body.radius).Within(.08f),
+                    "Walk across the room and stop at the entrance");
+                rig.AdvancePresentation(1f);
+                var eye = rig.CaptureFraming().CameraPosition;
+                Assert.That(eye.z, Is.LessThan(door.bounds.min.z));
+                Assert.That(Vector3.Distance(eye, model.position), Is.GreaterThan(1.5f),
+                    "Showcase should find a clear angle near a wall");
                 Assert.That(rug.transform.root.position, Is.EqualTo(Vector3.zero));
                 rig.SetPresentationMode(false, "fullbody");
                 Assert.That(model.position, Is.EqualTo(origin));
@@ -561,7 +571,7 @@ namespace Katarune.Avatar.Tests
                 yield return null;
                 var lowest = model.position.y;
                 var highest = model.position.y;
-                deadline = Time.realtimeSinceStartup + 5f;
+                deadline = Time.realtimeSinceStartup + 14f;
                 while (facade.Snapshot.Motion.CurrentActionId == walk && Time.realtimeSinceStartup < deadline)
                 {
                     yield return null;
@@ -571,10 +581,10 @@ namespace Katarune.Avatar.Tests
                 Debug.Log($"Reverse walk ended at {model.position:F5}, root travel Y={highest - lowest:F5}");
                 Assert.That(highest - lowest, Is.LessThan(.005f), "Rug relief must not lift the capsule");
                 Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.Not.EqualTo(walk));
-                var floor = Object.FindObjectsByType<BoxCollider>(FindObjectsSortMode.None)
-                    .Single(item => item.size.x > 4f && item.size.y < .05f);
-                Assert.That(model.position.z, Is.InRange(floor.bounds.min.z + package.body.radius, -1.3f),
-                    "Cross the rug without crossing the far wall, even when sliding past furniture");
+                var floor = world.Find("Floor").GetComponent<BoxCollider>();
+                var rail = world.Find("Terrace rail").GetComponent<BoxCollider>();
+                Assert.That(model.position.z, Is.EqualTo(rail.bounds.max.z + package.body.radius).Within(.08f),
+                    "Walk through the arch and stop inside the terrace railing");
                 Assert.That(model.position.y - package.body.standingRootY,
                     Is.EqualTo(floor.bounds.max.y).Within(.006f), "Capsule follows the wood floor beneath the rug");
 
@@ -618,28 +628,38 @@ namespace Katarune.Avatar.Tests
                 rig.SetBackground("apricot-room");
                 rig.SetPresentationMode(true, "center");
                 yield return new WaitForSecondsRealtime(.3f);
+                // The full-body camera can pass above the console and directly into its vase.
+                var world = host.GetComponent<AvatarImmersiveBackdrop>().ActiveWorld;
+                var vase = world.Find("Vase1").GetComponent<MeshRenderer>().bounds;
+                var start = vase.center + Vector3.back * .62f;
+                Assert.That(Physics.SphereCast(start, .1f, Vector3.forward, out var decor, .62f,
+                    AvatarImmersiveBackdrop.VisibleSurfaceMask, QueryTriggerInteraction.Ignore), Is.True);
+                Assert.That(decor.point.z, Is.LessThanOrEqualTo(vase.min.z + .01f),
+                    "The camera must stop before the visible surface, even above the tabletop");
                 rig.SetImmersiveControlEnabled(true);
-                rig.ApplyOrbitDelta(0f, -10f, -6f);
                 void Settle()
                 {
                     for (var i = 0; i < 180; i++) rig.AdvancePresentation(1f / 60f);
                 }
                 Settle();
-                Assert.That(Shader.GetGlobalFloat("_KataruneThirdPerson"), Is.EqualTo(1f));
+                Assert.That(rig.CaptureFraming().CameraPosition.z,
+                    Is.EqualTo(-4f * Mathf.Cos(10f * Mathf.Deg2Rad)).Within(.2f));
+                rig.ApplyOrbitDelta(0f, -10f, -6f);
+                Settle();
                 var rear = rig.CaptureFraming();
                 void AssertClearance(Vector3 position, Vector3 direction, string obstacle)
                 {
                     var pivot = new Vector3(position.x, position.y, 0f);
-                    Assert.That(Physics.Raycast(pivot, direction, out var hit, 5f,
+                    Assert.That(Physics.Raycast(pivot, direction, out var hit, 7f,
                         Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), Is.True, obstacle);
                     var gap = Vector3.Dot(hit.point - position, direction);
                     Assert.That(gap, Is.InRange(.04f, .1f), obstacle);
                 }
-                AssertClearance(rear.CameraPosition, Vector3.back, "Rear wall");
+                Assert.That(rear.CameraPosition.z, Is.EqualTo(-6f).Within(.15f), "Open arch clears the zoomed-out camera");
                 rig.ApplyOrbitDelta(180f, 0f);
                 Settle();
                 var front = rig.CaptureFraming();
-                AssertClearance(front.CameraPosition, Vector3.forward, "Wardrobe");
+                AssertClearance(front.CameraPosition, Vector3.forward, "Door");
 
                 rig.ApplyOrbitDelta(-180f, 0f, 12f);
                 Settle();
@@ -658,8 +678,7 @@ namespace Katarune.Avatar.Tests
                 Settle();
                 Assert.That(Vector3.Distance(rig.CaptureFraming().CameraPosition, free), Is.LessThan(.005f));
                 rig.SetImmersiveControlEnabled(false);
-                Assert.That(Shader.GetGlobalFloat("_KataruneThirdPerson"), Is.Zero);
-                Debug.Log($"ORBIT rear={rear.CameraPosition.z:F3} wardrobe={front.CameraPosition.z:F3} close={close.z:F3} restored={free.z:F3}");
+                Debug.Log($"ORBIT rear={rear.CameraPosition.z:F3} door={front.CameraPosition.z:F3} close={close.z:F3} restored={free.z:F3}");
             }
             finally
             {
@@ -668,10 +687,11 @@ namespace Katarune.Avatar.Tests
             }
         }
 
-        [Test]
-        public void MovementRangeSkyCoversTransparentCameraAtFarCorner()
+        [TestCase(MovementRange.Id, -30, 1, -38)]
+        [TestCase("apricot-room", 3, 1, -9)]
+        public void SkyCoversTransparentCameraAtBoundary(string background, float x, float y, float z)
         {
-            var world = Object.Instantiate(Resources.Load<GameObject>(AvatarBackgroundCatalog.Find(MovementRange.Id).Path));
+            var world = Object.Instantiate(Resources.Load<GameObject>(AvatarBackgroundCatalog.Find(background).Path));
             var camera = new GameObject("Sky coverage").AddComponent<Camera>();
             var target = RenderTexture.GetTemporary(96, 54, 24, RenderTextureFormat.ARGB32);
             var pixels = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
@@ -684,8 +704,8 @@ namespace Katarune.Avatar.Tests
                 camera.backgroundColor = Color.clear;
                 camera.farClipPlane = 100f;
                 camera.targetTexture = target;
-                camera.transform.position = new Vector3(-30, 1, -38);
-                camera.transform.LookAt(new Vector3(51, 61, 54));
+                camera.transform.position = new Vector3(x, y, z);
+                camera.transform.LookAt(background == MovementRange.Id ? new Vector3(51, 61, 54) : new Vector3(0, 4, -18));
                 camera.Render();
                 RenderTexture.active = target;
                 pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
@@ -761,10 +781,6 @@ namespace Katarune.Avatar.Tests
                 while (!loading.IsCompleted) yield return null;
                 Assert.That(loading.GetAwaiter().GetResult().Outcome, Is.EqualTo(AvatarLoadOutcome.Loaded));
 
-                var walkId = package.actions.Single(a => a.key == "walk").id;
-                var runId = package.actions.Single(a => a.key == "run").id;
-                var sprintId = package.actions.Single(a => a.key == "sprint").id;
-                var jumpId = package.actions.Single(a => a.key == "jump").id;
                 var origin = rig.CaptureFraming().ShowcaseAvatar.position;
 
                 rig.SetBackground("apricot-room");
@@ -778,15 +794,15 @@ namespace Katarune.Avatar.Tests
 
                 var world = host.GetComponent<AvatarImmersiveBackdrop>().ActiveWorld;
                 var rest = new AvatarMoveCommand(Vector3.zero, false, false, false);
-                var auto = motor.Navigate(world, rest, false, new Vector3(0f, 0f, -.8f), .02f);
-                Assert.That(auto.WorldDirection.z, Is.LessThan(-.5f), "ApricotRoom supports point navigation");
+                var auto = motor.Navigate(world, rest, false, new Vector3(0f, 0f, -8f), .02f);
+                Assert.That(auto.WorldDirection.z, Is.LessThan(-.5f), "The terrace is reachable through the arch");
                 Assert.That(auto.SlowWalk, Is.True);
                 motor.Navigate(world, rest, true, null, .02f);
                 Assert.That(motor.Navigating, Is.True);
                 // Default WASD uses Run and turns toward camera-relative forward (+Z from behind the avatar).
                 rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":0,""jumpSeq"":0}");
                 for (var elapsed = 0f; elapsed < .35f; elapsed += Time.deltaTime) yield return null;
-                Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.EqualTo(runId));
+                Assert.That(motor.Motion.AnimatorMovement, Is.EqualTo("run-start"));
                 Assert.That(motor.Navigating, Is.False, "Manual input takes priority");
                 Assert.That(motor.Motion.MovementTransition, Is.EqualTo("run-start"));
                 Assert.That(model.position.z, Is.GreaterThan(origin.z + .5f), "W moves away from camera into the room");
@@ -794,20 +810,22 @@ namespace Katarune.Avatar.Tests
 
                 // Holding Ctrl switches to slow Walk; holding Shift overrides to Sprint.
                 rig.ApplyRemoteMoveInput(@"{""x"":1,""z"":0,""sprint"":false,""walkHeld"":true,""walkToggleSeq"":0,""jumpSeq"":0}");
-                for (var elapsed = 0f; elapsed < .1f; elapsed += Time.deltaTime) yield return null;
-                Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.EqualTo(walkId));
+                var walkLimit = Time.realtimeSinceStartup + 1.5f;
+                while (motor.Motion.AnimatorMovement != "walk" && Time.realtimeSinceStartup < walkLimit) yield return null;
+                Assert.That(motor.Motion.AnimatorMovement, Is.EqualTo("walk"));
 
                 rig.ApplyRemoteMoveInput(@"{""x"":-1,""z"":0,""sprint"":true,""walkHeld"":true,""walkToggleSeq"":0,""jumpSeq"":0}");
-                for (var elapsed = 0f; elapsed < .1f; elapsed += Time.deltaTime) yield return null;
-                Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.EqualTo(package.actions.Single(a => a.key == "sprint-start").id));
+                var dashLimit = Time.realtimeSinceStartup + .65f;
+                while (motor.Motion.AnimatorMovement != "sprint-start" && Time.realtimeSinceStartup < dashLimit) yield return null;
+                Assert.That(motor.Motion.AnimatorMovement, Is.EqualTo("sprint-start"));
                 Assert.That(motor.Motion.MovementTransition, Is.EqualTo("sprint-start"));
                 var launchLimit = Time.realtimeSinceStartup + 1.2f;
-                while (facade.Snapshot.Motion.CurrentActionId != sprintId && Time.realtimeSinceStartup < launchLimit)
+                while (motor.Motion.AnimatorMovement != "sprint" && Time.realtimeSinceStartup < launchLimit)
                     yield return null;
-                Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.EqualTo(sprintId));
+                Assert.That(motor.Motion.AnimatorMovement, Is.EqualTo("sprint"));
                 Assert.That(motor.Motion.MovementTransition, Is.Not.EqualTo("sprint-start"));
 
-                Assert.That(rig.CaptureFraming().CameraFieldOfView, Is.EqualTo(60f).Within(.01f));
+                Assert.That(rig.CaptureFraming().CameraFieldOfView, Is.EqualTo(50f).Within(.01f));
                 // Space triggers vertical jump arc and returns cleanly to ground.
                 var groundY = model.position.y;
                 rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":0,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":0,""jumpSeq"":1}");
@@ -824,7 +842,7 @@ namespace Katarune.Avatar.Tests
                 Assert.That(sawAirborne, Is.True);
                 Assert.That(peakY - groundY, Is.InRange(.7f, .95f));
                 Assert.That(motor.Grounded, Is.True);
-                Assert.That(facade.Snapshot.Motion.CurrentActionId, Is.EqualTo(jumpId).Or.Null);
+                Assert.That(motor.Motion.MovementTransition, Is.EqualTo("land-low"));
 
                 rig.ApplyOrbitDelta(0f, -85f, -5f);
                 for (var i = 0; i < 60; i++) rig.AdvancePresentation(1f / 60f);

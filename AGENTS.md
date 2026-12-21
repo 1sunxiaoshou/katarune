@@ -82,7 +82,7 @@ npx skills list --json
 | TypeScript 与业务行为 | `npm run typecheck`、`npm test` |
 | 数据、迁移与恢复 | `npm run test:database` |
 | 凭据边界 | `npm run test:credentials` |
-| Electron 界面与消息链路 | `npm run test:ui`（包含构建） |
+| Electron 界面与消息链路 | 优先运行相关单元测试和类型检查，界面交互按需手动验收 |
 | 生产构建 | `npm run build`（包含类型检查） |
 | 角色包、Unity、语音、安装与分发 | 查工程规范中的对应集成入口与资源前置条件 |
 

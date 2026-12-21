@@ -9,7 +9,7 @@ namespace Katarune.Avatar.Tests
     public sealed class OriginalSettingsTests
     {
         private static string Settings => File.ReadAllText(
-            Path.Combine(Application.dataPath, "Katarune/Editor/OriginalMotion.json"));
+            Path.Combine(Application.dataPath, "Katarune/Resources/OriginalMotion.json"));
 
         [Test]
         public void BundledControllerMatchesRuntimeStateAndMirrorBindings()
@@ -111,7 +111,7 @@ namespace Katarune.Avatar.Tests
         public void OriginalGaitsUseSourcePhaseAcrossWindowsAndLoopSeams()
         {
             var config = OriginalMotionSettings.Parse(File.ReadAllText(
-                Path.Combine(Application.dataPath, "Katarune/Editor/OriginalMotion.json")));
+                Path.Combine(Application.dataPath, "Katarune/Resources/OriginalMotion.json")));
             var jump = config.air.leftJump;
             Assert.That(jump.Mirror("walk", .49f), Is.True);
             Assert.That(jump.Mirror("walk", .5f), Is.False);

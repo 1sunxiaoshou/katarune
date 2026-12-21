@@ -59,6 +59,7 @@ function createDatabase(
     fetchCharacter: vi.fn(() => ({
       id: characterId,
       name: "测试角色",
+      packageId: "builtin:default",
       portraitAssetId: null,
       useDefaultSpeechModel: false, useDefaultSpeechVoice: false,
       modelConfigId: modelId,

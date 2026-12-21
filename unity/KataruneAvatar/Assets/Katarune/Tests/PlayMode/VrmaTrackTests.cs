@@ -13,6 +13,41 @@ namespace Katarune.Avatar.Tests
     public sealed class VrmaTrackTests
     {
         [UnityTest]
+        public IEnumerator VrmReplacementUsesTheSharedMovementGraph()
+        {
+            var path = WriteFixture();
+            using var facade = AvatarRuntimePlayModeTests.CreateLocalRuntime("VRMA replacement", out var host);
+            try
+            {
+                var package = RoomContactTests.LoadRoomActions(allGaits: true);
+                var walk = Array.Find(package.actions, action => action.key == "walk");
+                walk.playback.motion = path;
+                // Unused slots may be absent. Later requests must still address their authored state.
+                package.actions = Array.FindAll(package.actions, action => action.key != "fall-loop");
+                var loading = facade.LoadPackageAsync(package);
+                while (!loading.IsCompleted) yield return null;
+                var result = loading.GetAwaiter().GetResult();
+                Assert.That(result.Outcome, Is.EqualTo(AvatarLoadOutcome.Loaded), result.Error);
+                var avatar = host.GetComponent<AvatarSceneRig>().CaptureFraming().ShowcaseAvatar;
+                var motion = avatar.GetComponent<AvatarRoomMotor>().Motion;
+                Assert.That(motion.UsesOriginalAvatar, Is.False);
+                Assert.That(motion.Ground.Profile, Is.EqualTo("Girl"));
+                motion.Tick(1f / 60);
+                motion.RequestAction(walk.id);
+                motion.Tick(1f / 60);
+                Assert.That(motion.AnimatorMovement, Is.EqualTo("walk"));
+                Assert.That(motion.AnimatorTargetWeight, Is.InRange(.001f, .999f));
+                for (var i = 0; i < 12; i++) motion.Tick(1f / 60);
+                Assert.That(motion.AnimatorTargetWeight, Is.EqualTo(1f).Within(.001f));
+                Assert.That(motion.AnimationTracks.Expressions.ContainsKey(ExpressionKey.Happy), Is.True);
+                motion.RequestAction(motion.BodyProfile.RunActionId);
+                motion.Tick(1f / 60);
+                Assert.That(motion.AnimatorMovement, Is.EqualTo("run"));
+            }
+            finally { UnityEngine.Object.Destroy(host); File.Delete(path); }
+        }
+
+        [UnityTest]
         public IEnumerator NativeCurvesSamplePresetCustomAndIndependentLookAtRootWithoutHumanoid()
         {
             var path = WriteFixture(version: null); VrmaSource source = null;

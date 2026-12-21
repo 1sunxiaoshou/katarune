@@ -7,7 +7,6 @@ import {
   modelConfigSchema,
   type Character,
 } from "../../shared/ipc";
-import { DEFAULT_MODEL_ID } from "../../shared/characterAssets";
 import { VALIDATION_THREAD_ID } from "./constants";
 import { deleteUnreferencedAssets } from "./characterAssetRepository";
 import { appState, assets, characters, characterPackages, modelConfigs, threads } from "./schema";
@@ -53,7 +52,6 @@ export function createCharacterRepository(
       portraitFocusX: _x,
       portraitFocusY: _y,
       portraitZoom: _zoom,
-      actionsInitialized: _init,
       ...current
     } = character;
     return characterSchema.parse({
@@ -127,9 +125,7 @@ export function createCharacterRepository(
             id,
             name,
             portraitAssetId: portraitAsset?.id ?? null,
-            modelId: DEFAULT_MODEL_ID,
             packageId,
-            usesPackage: true,
             modelConfigId,
             speechModelConfigId,
             speechVoice,

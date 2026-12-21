@@ -37,7 +37,7 @@ export async function originalPackage(root, catalogRoot = bodyRoot, specOverride
   const spec = specOverride ?? await loadSpec();
   const id = spec.id ?? "marionette";
   const model = join(root, `${id}.prefab.bundle`);
-  const motion = spec.motion ?? JSON.parse(await readFile(new URL("../unity/KataruneAvatar/Assets/Katarune/Editor/OriginalMotion.json", import.meta.url), "utf8"));
+  const motion = spec.motion ?? JSON.parse(await readFile(new URL("../unity/KataruneAvatar/Assets/Katarune/Resources/OriginalMotion.json", import.meta.url), "utf8"));
   let expressions = originalExpressions;
   try {
     const info = JSON.parse(await readFile(model + ".info.json", "utf8"));

@@ -14,9 +14,6 @@ export const avatarModelIdSchema = z.union([
   z.uuid(),
 ]);
 
-export const characterActionRoleSchema = z.enum(["active", "idleVariation"]);
-export type CharacterActionRole = z.infer<typeof characterActionRoleSchema>;
-
 const trimmedText = (max: number, multiline = false) =>
   z
     .string()
@@ -42,7 +39,6 @@ export const avatarModelSchema = z.strictObject({
   license: z.string().nullable(),
   portraitAssetId: z.uuid().nullable(),
   thumbnailAssetId: z.uuid().nullable(),
-  referenceCount: z.number().int().nonnegative(),
 });
 export type AvatarModel = z.infer<typeof avatarModelSchema>;
 export const avatarModelListSchema = z.array(avatarModelSchema);
@@ -59,22 +55,6 @@ export const avatarActionSchema = z.strictObject({
 });
 export type AvatarAction = z.infer<typeof avatarActionSchema>;
 export const avatarActionListSchema = z.array(avatarActionSchema);
-
-export const characterActionMountSchema = z.strictObject({
-  actionId: z.uuid(),
-  role: characterActionRoleSchema,
-});
-export type CharacterActionMount = z.infer<typeof characterActionMountSchema>;
-
-export const characterAssetStateSchema = z.strictObject({
-  characterId: z.uuid(),
-  modelId: avatarModelIdSchema,
-  customPortraitAssetId: z.uuid().nullable(),
-  customThumbnailAssetId: z.uuid().nullable(),
-  idleBaseActionId: z.uuid().nullable(),
-  mounts: z.array(characterActionMountSchema),
-});
-export type CharacterAssetState = z.infer<typeof characterAssetStateSchema>;
 
 export const updateAvatarActionRequestSchema = z
   .strictObject({

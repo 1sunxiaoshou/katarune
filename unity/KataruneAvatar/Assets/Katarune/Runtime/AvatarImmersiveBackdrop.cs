@@ -5,7 +5,6 @@ using UnityEngine.Rendering;
 namespace Katarune.Avatar
 {
     // Screen backgrounds and optional world-space Prefabs share the avatar camera.
-    // The world stays at its authored origin and scale. Only the camera cutaway follows the actor.
     [DefaultExecutionOrder(1000)]
     public sealed class AvatarImmersiveBackdrop : MonoBehaviour
     {
@@ -17,16 +16,12 @@ namespace Katarune.Avatar
         private float _opacity;
         private float _motionTime;
         private bool _visible;
-        private static readonly int StageId = Shader.PropertyToID("_KataruneStage");
-        private static readonly int ThirdPersonId = Shader.PropertyToID("_KataruneThirdPerson");
-        private bool _thirdPerson;
         internal const int FootSurfaceLayer = 8;
         // A continuous support surface for the capsule and navigation only.
         internal const int StairSupportLayer = 9;
         internal const int VisibleSurfaceMask = Physics.DefaultRaycastLayers & ~(1 << StairSupportLayer);
         private GameObject _world;
         private MeshRenderer _renderer;
-        private Vector3 _actorPosition;
         internal Transform ActiveWorld => HasActiveWorld ? _world.transform : null;
         internal bool HasActiveWorld => _world != null && _world.activeSelf;
 
@@ -56,10 +51,6 @@ namespace Katarune.Avatar
                 {
                     world = sceneWorld != null ? sceneWorld : Instantiate(prefab);
                     world.SetActive(false);
-                    // Keep fine rug relief for shoe probes. The capsule travels on the flat floor.
-                    foreach (var surface in world.GetComponentsInChildren<MeshCollider>(true))
-                        if (surface.sharedMesh != null && surface.sharedMesh.name == "Rug")
-                            surface.gameObject.layer = FootSurfaceLayer;
                 }
                 EnsureSurface();
             }
@@ -84,30 +75,11 @@ namespace Katarune.Avatar
             Resources.Load<Shader>(AvatarBackgroundCatalog.ShaderPath)
                 ?? throw new InvalidOperationException("背景合成 Shader 缺失。"));
 
-        internal void SetThirdPerson(bool enabled)
-        {
-            if (_thirdPerson == enabled) return;
-            _thirdPerson = enabled;
-            Shader.SetGlobalFloat(ThirdPersonId, enabled ? 1f : 0f);
-        }
-
-        internal void SetActorPosition(Vector3 position)
-        {
-            _actorPosition = position;
-            UpdateStage();
-        }
-
-        private void UpdateStage()
-        {
-            if (_world == null) return;
-            Shader.SetGlobalVector(StageId, new Vector4(_actorPosition.x, 0f, _actorPosition.z, 1f));
-            _world.SetActive(_opacity > 0f);
-        }
-
         internal void SetVisible(bool visible)
         {
             if (visible && _material == null) SetBackground(BackgroundId);
             _visible = visible;
+            if (_world != null && visible) _world.SetActive(true);
         }
 
         private void EnsureSurface()
@@ -140,12 +112,11 @@ namespace Katarune.Avatar
             _motionTime += Mathf.Max(0f, deltaTime);
             _material.SetFloat("_MotionTime", _motionTime);
             _surface.SetActive(_opacity > 0f && _world == null);
-            UpdateStage();
+            if (_world != null) _world.SetActive(_visible || _opacity > 0f);
         }
 
         private void OnDestroy()
         {
-            SetThirdPerson(false);
             Release(_world);
             Release(_surface);
             Release(_mesh);

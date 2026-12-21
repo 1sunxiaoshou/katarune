@@ -78,10 +78,13 @@ namespace Katarune.Avatar
                 AnimationPlayableOutput.Create(_graph, "State", animator).SetSourcePlayable(_controller);
                 var clips = new Dictionary<string, AnimationClip>();
                 foreach (var clip in asset.animationClips) clips[clip.name] = clip;
-                foreach (var (key, state) in States)
+                for (int i = 0; i < States.Length; ++i)
                 {
-                    var branch = new Branch { Key = key, Index = _branches.Count + 1,
+                    var (key, state) = States[i];
+                    // Animator requests are serialized by slot, even when a library omits a clip.
+                    var branch = new Branch { Key = key, Index = i + 1,
                         Hash = Animator.StringToHash("Base Layer." + state), Source = resolve(key) };
+                    if (branch.Source == null && key is ("fall-loop" or "roll")) continue;
                     if (branch.Source == null || !_controller.HasState(0, branch.Hash))
                         throw new InvalidDataException("缺少移动状态或动作 " + key);
                     _branches.Add(key, branch);

@@ -46,7 +46,7 @@ async function extract(
 }
 describe("character package import boundary", () => {
   it("validates normalized air data independently of body type and rejects legacy cuts", async () => {
-    const base = JSON.parse(await readFile("unity/KataruneAvatar/Assets/Katarune/Editor/OriginalMotion.json", "utf8"));
+    const base = JSON.parse(await readFile("unity/KataruneAvatar/Assets/Katarune/Resources/OriginalMotion.json", "utf8"));
     const parse = (bodyType: string, motion: unknown) => parsePackageManifest(JSON.stringify({
       ...manifest, model: "avatar/model.prefab.bundle", bodyType,
       native: {

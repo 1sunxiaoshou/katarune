@@ -15,7 +15,7 @@ interface CharacterAppearancePanelProps {
   readonly onClearPortrait: () => void;
   readonly onReplaceThumbnail: () => void;
   readonly onClearThumbnail: () => void;
-  readonly onBindPackage: (id: string | null) => void;
+  readonly onBindPackage: (id: string) => void;
   readonly onInstallPackage: () => void;
   readonly onRemovePackage: (id: string) => Promise<void>;
 }
@@ -37,7 +37,6 @@ export function CharacterAppearancePanel({
   const thumbnailAssetId = character.packageThumbnailAssetId ?? portraitAssetId;
   const hasCustomPortrait = character.customPortraitAssetId != null;
   const hasCustomThumbnail = character.customThumbnailAssetId != null;
-  const legacy = character.usesPackage === false;
 
   return (
     <div className="character-appearance-panel">
@@ -131,29 +130,8 @@ export function CharacterAppearancePanel({
           切换模型和整套动作，保留人格、声音与记忆。
         </p>
         <div className="character-asset-list" role="group" aria-label="已安装的人物包">
-          {(legacy || character.previousPackageId) && (
-            <div className="character-asset-row" data-selected={legacy}>
-              <button
-                type="button"
-                aria-pressed={legacy}
-                disabled={busy}
-                className="character-asset-row-main"
-                data-testid="body-package-original"
-                onClick={() => { if (!legacy) onBindPackage(null); }}
-              >
-                <span className="character-model-thumb"><RotateCcwIcon aria-hidden="true" /></span>
-                <span className="character-asset-row-copy">
-                  <span className="character-asset-row-title">
-                    <strong>原有自定义组合</strong>
-                    {legacy && <span className="character-asset-badge" data-tone="active">当前</span>}
-                  </span>
-                  <small>{legacy ? "切换人物包后仍可选回" : "恢复此角色原有的模型与动作"}</small>
-                </span>
-              </button>
-            </div>
-          )}
           {packages.map((pack) => {
-            const selected = !legacy && pack.id === character.packageId;
+            const selected = pack.id === character.packageId;
             const previewId = pack.thumbnailAssetId ?? pack.portraitAssetId;
             const deleteDisabled = busy || selected || pack.builtin || pack.referenceCount > 0;
             const deleteTitle = pack.builtin

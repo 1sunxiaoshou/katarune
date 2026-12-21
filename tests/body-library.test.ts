@@ -25,6 +25,15 @@ function assemble(fields: Record<string, unknown>, source = library) {
 }
 
 describe("application body library", () => {
+  it("assigns the Girl library to untyped VRMs without replacing their calibration", () => {
+    const body = { ...girl.body, height: 1.48 };
+    const runtime = assemble({ bodyType: undefined, body: { height: body.height, radius: body.radius, standingRootY: body.standingRootY } });
+    expect(runtime.bodyType).toBe("girl");
+    expect(runtime.body).toEqual(body);
+    expect(runtime.programActionIds).toEqual(girl.actions.map(a => a.id));
+    expect(runtime.idle.base).toBe(girl.actions.find(a => a.key === "idle")!.id);
+  });
+
   it("merges native floor calibration without changing shared gait data", () => {
     const before = structuredClone(girl.body);
     const native = {

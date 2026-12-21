@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { basename, extname } from "node:path";
-import { BrowserWindow, dialog, type WebContents } from "electron";
+import type { WebContents } from "electron";
+import { openFiles } from "../fileDialogs";
 import {
   CHARACTER_ASSET_CHANNELS as channels,
   actionImportFileKindSchema,
@@ -22,9 +23,9 @@ const filters: Record<ActionImportFileKind, { name: string; extensions: string[]
 };
 
 async function pick(sender: WebContents, kind: ActionImportFileKind) {
-  const owner = BrowserWindow.fromWebContents(sender);
+  const group = kind === "pack" ? "actionPacks" : kind === "motion" ? "motions" : "performance";
   const options: Electron.OpenDialogOptions = { properties: ["openFile"], filters: [filters[kind]] };
-  const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+  const result = await openFiles(group, sender, options);
   const path = result.canceled || sender.isDestroyed() ? undefined : result.filePaths[0];
   if (path && !filters[kind].extensions.includes(extname(path).slice(1).toLowerCase()))
     throw new OperationRejected("unsupported-media", "请选择受支持的" + filters[kind].name + "。");
@@ -82,7 +83,7 @@ export function registerActionLibraryHandlers(
     const path = resolvePicked(sender, packToken, "pack");
     return runImport(sender, requestId, async (progress, canceled) => {
       if (canceled()) return [];
-      const result = await service.importActionPack(path, requestId, null, progress);
+      const result = await service.importActionPack(path, requestId, progress);
       files.get(sender)?.delete(packToken);
       return result;
     });
@@ -93,7 +94,7 @@ export function registerActionLibraryHandlers(
     const resolve = (token: string, kind: ActionImportFileKind) => resolvePicked(sender, token, kind);
     return runImport(sender, input.requestId, async progress => {
       const result = await service.importSingleAction({
-        requestId: input.requestId, characterId: input.characterId, mountToCharacter: false,
+        requestId: input.requestId,
         name: input.name, description: input.description, kind: input.kind,
         ...(input.layer && { layer: input.layer }),
         ...(input.blendSeconds !== undefined && { blendSeconds: input.blendSeconds }),

@@ -79,7 +79,7 @@ namespace Katarune.Avatar.Tests
                             var direction = AvatarSceneRig.ResolveCameraRelativeDirection(camera, Vector2.up);
                             render(new AvatarMoveCommand(direction, false, true, false));
                             var travel = Vector3.ProjectOnPlane(motor.PracticeVelocity, Vector3.up);
-                            Assert.That(Vector3.Dot(root.transform.forward, travel.normalized), Is.GreaterThan(.999f));
+                            Assert.That(Vector3.Dot(direction.normalized, travel.normalized), Is.GreaterThan(.999f));
                             Assert.IsNull(motion.PivotClip);
                             peak = Mathf.Max(peak, Mathf.Abs(Mathf.DeltaAngle(root.transform.eulerAngles.y, camera.eulerAngles.y)));
                         }
@@ -399,6 +399,8 @@ namespace Katarune.Avatar.Tests
             var folder = System.Environment.GetEnvironmentVariable("KATARUNE_ORIGINAL_SOURCE")
                 ?? "Assets/KataruneLocal/OriginalSample";
             if (!File.Exists(folder + "/Character.prefab")) Assert.Ignore("Requires the original rig sample.");
+            var bodyFolder = System.Environment.GetEnvironmentVariable("KATARUNE_ORIGINAL_BODY_SOURCE") ?? folder;
+            var auxiliaryFolder = Directory.Exists(folder + "/Animations") ? folder + "/Animations" : folder;
             var root = Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/Character.prefab"));
             try
             {
@@ -415,7 +417,7 @@ namespace Katarune.Avatar.Tests
                 {
                     action = gait,
                     auxiliary = UnityEditor.AssetDatabase.LoadAssetAtPath<AnimationClip>(
-                        folder + "/Ani_Avatar_Girl_Claymore_MarionetteNew_" + gait + ".anim")
+                        auxiliaryFolder + "/Ani_Avatar_Girl_Claymore_MarionetteNew_" + gait + ".anim")
                 }).ToArray();
                 var left = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                 var right = animator.GetBoneTransform(HumanBodyBones.RightFoot);
@@ -425,7 +427,7 @@ namespace Katarune.Avatar.Tests
                 foreach (var gait in new[] { "WalkCycle", "RunCycle" })
                 {
                     var clip = UnityEditor.AssetDatabase.LoadAssetAtPath<AnimationClip>(
-                        folder + "/Ani_Avatar_Girl_" + gait + ".anim");
+                        bodyFolder + "/Ani_Avatar_Girl_" + gait + ".anim");
                     using var source = sampler.Create(clip, gait);
                     var maxSkirt = 0f;
                     var rest = skirt.localRotation;
@@ -577,11 +579,12 @@ namespace Katarune.Avatar.Tests
                 Step();
                 var sprint = new AvatarMoveCommand(Vector3.forward, true, false, false);
                 Step(sprint);
-                Assert.That(motion.CurrentActionId, Is.EqualTo(motion.SprintStartId));
+                Assert.That(motion.Ground.Profile, Is.EqualTo("Girl"));
+                Assert.That(motion.AnimatorMovement, Is.EqualTo("sprint-start"));
                 Assert.That(motion.Gait, Is.Null, "SprintBS owns the body before the loop");
                 Step(new AvatarMoveCommand(Vector3.forward, false, false, true));
-                Assert.That(motion.MovementTransition, Is.Null);
-                Assert.That(motion.CurrentActionId, Is.EqualTo(package.actions.Single(a => a.key == "jump").id));
+                Assert.That(motion.MovementTransition, Is.EqualTo("jump-sprint"));
+                Assert.That(motion.AnimatorMovement, Is.EqualTo("jump-sprint"));
                 for (var i = 0; i < 60; i++) Step(new AvatarMoveCommand(Vector3.zero, false, false, false));
                 Assert.That(motor.Grounded, Is.True);
                 Assert.That(motion.Gait, Is.Null, "A cancelled launch cannot resume after landing");
@@ -741,12 +744,17 @@ namespace Katarune.Avatar.Tests
                 Physics.SyncTransforms();
                 Step();
                 var forward = new AvatarMoveCommand(Vector3.forward, false, false, false);
-                for (int i = 0; i < 12; i++) Step(forward);
+                // Scripted requests carry their loop phase independently of the manual ground clock.
+                motion.RequestAction(motion.BodyProfile.RunActionId);
+                for (int i = 0; i < 12; i++) Step();
                 var runPhase = motion.GaitPhase;
                 Assert.That(runPhase, Is.GreaterThan(.01f));
                 motion.RequestAction(motion.BodyProfile.WalkActionId);
                 Assert.That(motion.GaitPhase, Is.EqualTo(runPhase).Within(.0001f), "Run to walk keeps contact phase");
+                var walkSeconds = motion.GaitDuration;
                 Step(new AvatarMoveCommand(Vector3.forward, false, true, false));
+                Assert.That(motion.Ground.Key, Is.EqualTo("walk"));
+                Assert.That(motion.Ground.Phase, Is.EqualTo(Mathf.Repeat(runPhase + dt / walkSeconds, 1f)).Within(.001f));
                 Step(forward);
                 Assert.That(motion.MovementTransition, Is.EqualTo("run-start"), "WalkToRun plays RunBS");
                 Step(new AvatarMoveCommand(Vector3.left + Vector3.back, false, false, false));
@@ -758,10 +766,10 @@ namespace Katarune.Avatar.Tests
 
                 Step(new AvatarMoveCommand(Vector3.zero, false, false, true));
                 for (var i = 0; i < 30; i++) Step(new AvatarMoveCommand(Vector3.zero, false, false, false));
-                Assert.That(motion.MovementTransition, Is.Null, "A level jump keeps its own descent");
+                Assert.That(motion.AnimatorMovement, Is.EqualTo("jump"), "A level jump keeps its own descent");
                 ground.transform.position += Vector3.down * 4;
                 Physics.SyncTransforms();
-                for (var i = 0; i < 60 && motion.MovementTransition == null; i++)
+                for (var i = 0; i < 60 && motion.MovementTransition != "fall-loop"; i++)
                     Step(new AvatarMoveCommand(Vector3.zero, false, false, false));
                 Assert.That(motion.MovementTransition, Is.EqualTo("fall-loop"));
                 for (var i = 0; i < 60; i++) Step();

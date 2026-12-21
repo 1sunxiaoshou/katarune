@@ -1,4 +1,5 @@
 import * as z from "zod/mini";
+import { packageIdSchema } from "./characterPackages";
 import { speechVoiceSchema } from "./speech";
 
 const characterNameSchema = z.string().check(z.minLength(1), z.maxLength(50));
@@ -25,13 +26,9 @@ export const characterSchema = z
   .strictObject({
     id: z.uuid(),
     name: characterNameSchema,
-    packageId: z.optional(z.string()),
-    usesPackage: z.optional(z.boolean()),
-    previousPackageId: z.optional(z.nullable(z.string())),
-    modelId: z.optional(z.string()),
+    packageId: packageIdSchema,
     customPortraitAssetId: z.optional(z.nullable(z.uuid())),
     customThumbnailAssetId: z.optional(z.nullable(z.uuid())),
-    idleBaseActionId: z.optional(z.nullable(z.uuid())),
     packagePortraitAssetId: z.optional(z.nullable(z.uuid())),
     packageThumbnailAssetId: z.optional(z.nullable(z.uuid())),
     portraitAssetId: z.nullable(z.uuid()),
