@@ -20,7 +20,7 @@ import {
   Volume2Icon,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -449,6 +449,20 @@ function ModelSettings({ provider, models, availableModelIds, onChanged, discove
   const [discovering, setDiscovering] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [modelToDelete, setModelToDelete] = useState<ModelConfig | null>(null);
+  // Compare saved rows before filtering so searches and tab changes never look like deletions.
+  const [renderedModels, setRenderedModels] = useState(models);
+  const currentIds = new Set(models.map(model => model.id));
+  const removing = renderedModels.some(model => !currentIds.has(model.id));
+  useLayoutEffect(() => {
+    if (models === renderedModels) return;
+    if (!removing || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setRenderedModels(models);
+      return;
+    }
+    const timer = window.setTimeout(() => setRenderedModels(models), 180);
+    return () => window.clearTimeout(timer);
+  }, [models, renderedModels, removing]);
+
   const notificationKeyPrefix = `settings.models:${provider.id}`;
 
   const setToolEnabled = async (tool: ProviderToolDescriptor, enabled: boolean): Promise<void> => {
@@ -648,14 +662,14 @@ function ModelSettings({ provider, models, availableModelIds, onChanged, discove
   };
 
   const modelRows = (categoryValue: ModelCategory): React.JSX.Element => {
-    const visibleModels = models.filter((model) =>
+    const visibleModels = renderedModels.filter((model) =>
       (categoryValue === "all" || model.modelType === categoryValue) &&
       matchesSearch(searchQuery, [
         model.displayName,
         model.modelId,
       ]),
     );
-    const configuredModelIds = new Set(models.map((model) => model.modelId));
+    const configuredModelIds = new Set([...models, ...renderedModels].map(model => model.modelId));
     const visibleDiscoveredModels = discoveredModels.filter((model) =>
       !configuredModelIds.has(model.id) &&
       (categoryValue === "all" || model.modelType === categoryValue) &&
@@ -679,8 +693,10 @@ function ModelSettings({ provider, models, availableModelIds, onChanged, discove
       <div className="grid gap-2">
         {visibleModels.map((model) => (
           <div
-            className={`group/model ${PROVIDER_LIST_ROW_CLASS} text-foreground`}
+            className={`settings-model-row group/model ${PROVIDER_LIST_ROW_CLASS} text-foreground`}
             data-testid="model-row"
+            data-removing={!currentIds.has(model.id) || undefined}
+            inert={!currentIds.has(model.id)}
             key={model.id}
           >
             <span className="flex min-w-0 items-center gap-2">

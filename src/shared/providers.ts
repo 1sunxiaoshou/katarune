@@ -13,6 +13,11 @@ export const PROVIDER_TYPES = [
 
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
 
+export function usesOfficialFishAudio(provider: { providerType: ProviderType; baseUrl: string | null }): boolean {
+  return provider.providerType === "fish-audio" &&
+    (provider.baseUrl === null || new URL(provider.baseUrl).href === "https://api.fish.audio/");
+}
+
 export const DEEPSEEK_API_ORIGIN = "https://api.deepseek.com";
 
 export function providerToolEnabled(settings: Readonly<Record<string, unknown>> | null, key: string): boolean {

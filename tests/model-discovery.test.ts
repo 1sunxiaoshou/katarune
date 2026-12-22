@@ -22,7 +22,14 @@ function provider(overrides: Partial<ProviderConfig>): ProviderConfig {
 
 describe("Provider model discovery", () => {
   it("discovers the Fish Audio TTS backends without treating voices as models", async () => {
-    const fetchImplementation = vi.fn();
+    const fetchImplementation = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ paths: {
+        "/v1/tts": { post: { parameters: [
+          { in: "query", name: "model", schema: { enum: ["ignore"] } },
+          { in: "header", name: "model", schema: { enum: ["s3-pro", "future-tts", "s3-pro"] } },
+        ] } },
+      } }),
+    );
     const result = await discoverProviderModels(
       provider({ providerType: "fish-audio" }),
       "fish-key",
@@ -33,13 +40,29 @@ describe("Provider model discovery", () => {
       source: "provider",
       warning: null,
       models: [
-        { id: "s2.1-pro-free", modelType: "speechModel" },
-        { id: "s2.1-pro", modelType: "speechModel" },
-        { id: "s2-pro", modelType: "speechModel" },
-        { id: "s1", modelType: "speechModel" },
+        { id: "s3-pro", displayName: "Fish Audio S3 Pro", modelType: "speechModel" },
+        { id: "future-tts", modelType: "speechModel" },
       ],
     });
-    expect(fetchImplementation).not.toHaveBeenCalled();
+    expect(fetchImplementation).toHaveBeenCalledTimes(1);
+    expect(fetchImplementation).toHaveBeenCalledWith(
+      "https://docs.fish.audio/api-reference/openapi.json", { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it.each([
+    () => new Response(null, { status: 503 }),
+    () => Response.json({ paths: { "/v1/tts": { post: { parameters: [
+      { in: "header", name: "model", schema: { enum: [] } },
+    ] } } } }),
+  ])("warns and uses built-in Fish Audio models if discovery fails", async response => {
+    const result = await discoverProviderModels(
+      provider({ providerType: "fish-audio" }), undefined, async () => response(),
+    );
+    expect(result.warning).toContain("内置列表");
+    expect(result.models.map(model => model.id)).toEqual([
+      "s3-pro-free", "s3-pro", "drama-3", "s2.1-pro-free", "s2.1-pro", "s2-pro", "s1",
+    ]);
   });
 
   it("reads an OpenAI-compatible model list without exposing the credential", async () => {
