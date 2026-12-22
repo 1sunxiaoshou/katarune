@@ -12,9 +12,10 @@ namespace Katarune.Avatar.Editor
     {
         private static readonly string[] Sections = { "BS", "Loop", "AS" };
 
-        private static void StageSignatureClips(ILookup<string,string> clips, string id,
-            string model, Dictionary<string,string> selected, HashSet<(string, string)> segments)
+        private static void StageSignatureClips(ILookup<string,string> clips, Sample sample,
+            Dictionary<string,string> selected, HashSet<(string, string)> segments)
         {
+            var (id, model) = (sample.id, sample.model);
             void Take(string name, string key, bool segmented)
             {
                 var source = clips["Ani_" + model + "_" + name].SingleOrDefault();
@@ -22,7 +23,7 @@ namespace Katarune.Avatar.Editor
                 Stage(source, Root + id + "/" + key + ".anim");
                 if (!segmented) selected.Add(key, id);
             }
-            void Signature(string name, string key, bool optional = false)
+            void Signature(string name, string key)
             {
                 var prefix = "Ani_" + model + "_" + name;
                 if (Sections.Any(part => clips.Contains(prefix + "_" + part)))
@@ -31,12 +32,18 @@ namespace Katarune.Avatar.Editor
                     selected.Add(key, id);
                     segments.Add((id, key));
                 }
-                else if (!optional || clips.Contains(prefix)) Take(name, key, false);
+                else Take(name, key, false);
             }
 
-            Signature("Show_01", "show-01");
-            Signature("Show_02", "show-02");
-            Signature("TeamConfig_01", "entrance", optional: true);
+            foreach (var action in sample.actions)
+            {
+                var key = (string)action["key"];
+                var clip = (string)action["clip"];
+                if (!AvatarCapabilityDeclaration.ValidKey(key) || selected.ContainsKey(key) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(clip ?? "", @"\A[A-Za-z0-9_+-]+\z"))
+                    throw new InvalidDataException("无效或重复的角色动作 " + key);
+                Signature(clip, key);
+            }
         }
 
         // Idle variations and entrances are finite. Preserve authored keyframe

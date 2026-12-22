@@ -171,7 +171,7 @@ namespace Katarune.Avatar.Tests
             _root.AddComponent<OriginalAvatarBinding>().skeleton = animator.transform;
             Object.DestroyImmediate(animator);
             var config = _root.AddComponent<KataruneCharacter>();
-            NativeCharacterBuilder.BindMarionetteFace(config);
+            NativeCharacterBuilder.BindOriginalFace(config, requirePupilMesh: true);
             var gaze = new OriginalGaze(_root.transform, head, neck, config);
             var skins = _root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             var pupil = skins.Single(s => s.name == "Pupil");

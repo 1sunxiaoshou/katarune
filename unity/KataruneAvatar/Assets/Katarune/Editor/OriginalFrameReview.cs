@@ -135,8 +135,10 @@ namespace Katarune.Avatar.Editor
                             ?? "Assets/KataruneLocal/OriginalSample";
                         var slot = NativeCharacterBuilder.BodyMotionSlots().FirstOrDefault(s => s.key == item.Key);
                         var sourceName = pair.auxiliary.name;
-                        if (!sourceName.StartsWith("Ani_Avatar_", StringComparison.Ordinal) && slot.suffix != null)
-                            sourceName = "Ani_Avatar_Girl_Claymore_MarionetteNew_" + slot.suffix + suffix;
+                        if (!sourceName.StartsWith("Ani_Avatar_", StringComparison.Ordinal) && slot.suffix != null &&
+                            Directory.Exists(folder))
+                            sourceName = Directory.GetFiles(folder, "Ani_Avatar_*_" + slot.suffix + suffix + ".anim")
+                                .Select(Path.GetFileNameWithoutExtension).SingleOrDefault() ?? sourceName;
                         var original = sourceName.StartsWith("Ani_Avatar_", StringComparison.Ordinal)
                             ? AssetDatabase.LoadAssetAtPath<AnimationClip>(folder + "/" + sourceName + ".anim")
                             : null;

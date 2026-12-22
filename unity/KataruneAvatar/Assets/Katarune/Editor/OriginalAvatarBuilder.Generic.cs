@@ -55,6 +55,8 @@ namespace Katarune.Avatar.Editor
 
             var cfg = JObject.Parse(File.ReadAllText(configPath));
             var id = (string)cfg["id"] ?? throw new InvalidDataException("Missing id");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,39}\z"))
+                throw new InvalidDataException("角色标识无效。");
             var modelName = (string)cfg["modelName"] ?? throw new InvalidDataException("Missing modelName");
             var bodyType = ((string)cfg["bodyType"] ?? throw new InvalidDataException("Missing bodyType")).ToLowerInvariant();
             var bodyFolder = char.ToUpperInvariant(bodyType[0]) + bodyType[1..];
@@ -81,27 +83,49 @@ namespace Katarune.Avatar.Editor
             {
                 root.name = id;
 
-                // Remove non-character helper meshes (EffectMesh, EyeStar)
-                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true).ToArray())
-                {
-                    if (renderer is not SkinnedMeshRenderer || renderer.name is "EyeStar" or "EffectMesh" ||
-                        renderer.name.StartsWith("Eff_", StringComparison.Ordinal) ||
-                        renderer.name.StartsWith("SkillObj_", StringComparison.Ordinal))
-                        Object.DestroyImmediate(renderer);
-                }
-
                 // Collect active material names and build URP NativeToon / NativeIris materials
-                var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                var matNames = renderers
+                var allRenderers = root.GetComponentsInChildren<Renderer>(true);
+                var renderers = allRenderers.OfType<SkinnedMeshRenderer>().ToArray();
+                var overrides = (cfg["materials"] as JObject)?.ToObject<Dictionary<string, string>>()
+                    ?? new Dictionary<string, string>();
+                foreach (var value in overrides.Values)
+                    if (string.IsNullOrWhiteSpace(value) || value.Contains("..") ||
+                        !(value.StartsWith("Assets/", StringComparison.Ordinal) && value.EndsWith(".mat")) &&
+                        !System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[a-zA-Z0-9_-]+\z"))
+                        throw new InvalidDataException("请指定材质资源名或工程内的 .mat 文件。");
+                var matNames = allRenderers
                     .SelectMany(r => r.sharedMaterials)
                     .Where(m => m)
                     .Select(m => m.name)
                     .Concat(renderers.Where(r => r.name == "Pupil").Select(_ => "Pupil"))
-                    .Distinct(StringComparer.Ordinal)
+                    .Except(overrides.Keys, StringComparer.Ordinal)
+                    .Concat(overrides.Values.Where(v => !v.EndsWith(".mat")))
                     .ToArray();
                 var expressionOverlays = new HashSet<string>(StringComparer.Ordinal);
                 var materials = NativeToonStudy.CreateMaterials(scratch, toonSource, matNames, expressionOverlays);
+                foreach (var pair in overrides)
+                {
+                    var replacement = pair.Value.EndsWith(".mat")
+                        ? AssetDatabase.LoadAssetAtPath<Material>(pair.Value)
+                        : materials.TryGetValue(pair.Value, out var mapped) ? mapped : null;
+                    if (!replacement) throw new InvalidDataException("缺少指定材质 " + pair.Key);
+                    materials[pair.Key] = replacement;
+                }
 
+                foreach (var renderer in allRenderers)
+                {
+                    renderer.sharedMaterials = renderer.sharedMaterials.Select(m =>
+                        m && materials.TryGetValue(m.name, out var replacement) ? replacement
+                        : renderer.name == "Pupil" && materials.TryGetValue("Pupil", out var pupilMat) ? pupilMat : m).ToArray();
+                    // Raw FBX helper meshes may only have placeholder materials. Preserve their geometry
+                    // but never draw an unconverted surface over the authored character.
+                    if (renderer.sharedMaterials.Any(m => m &&
+                        AssetDatabase.GetAssetPath(m).EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        renderer.enabled = false;
+                        Debug.LogWarning($"未转换的 FBX 材质，已保留并停用 {renderer.name}，请提供 URP 材质。");
+                    }
+                }
                 foreach (var skin in renderers)
                 {
                     skin.updateWhenOffscreen = true;
@@ -115,10 +139,6 @@ namespace Katarune.Avatar.Editor
                     {
                         skin.sharedMesh = NativeCharacterBuilder.ExpressionBrowMesh(skin.sharedMesh, scratch + "/");
                     }
-                    skin.sharedMaterials = skin.sharedMaterials.Select(m =>
-                        m && materials.TryGetValue(m.name, out var replacement) ? replacement
-                        : skin.name == "Pupil" && materials.TryGetValue("Pupil", out var pupilMat) ? pupilMat : m).ToArray();
-
                     if (skin.name == "Body" &&
                         (File.Exists(Path.Combine(toonSource, skin.name + ".uvmap.bin")) ||
                          File.Exists(Path.Combine(toonSource, skin.name + ".uv3"))))
@@ -179,7 +199,7 @@ namespace Katarune.Avatar.Editor
 
                 var auxPrefix = $"{animationsDir}/Ani_{modelName}_";
                 var bodyPrefix = $"{sharedBodyDir}/Ani_Avatar_{bodyFolder}_";
-                var useInstalledBody = (bool?)cfg["useInstalledBody"] ?? false;
+                var useInstalledBody = (bool?)cfg["useInstalledBody"] ?? true;
                 original.bodyType = bodyType;
                 AnimationClip Motion(string key)
                 {
@@ -284,14 +304,18 @@ namespace Katarune.Avatar.Editor
                 }
 
                 var copies = new List<(string source, string name)>();
-                var actionDefs = (cfg["actions"] as JArray)?.Select(item => (
-                    key: (string)item["key"],
-                    sections: item["sections"].Values<string>().ToArray()
-                )).ToArray() ?? Array.Empty<(string key, string[] sections)>();
-                if (actionDefs.Length > 0)
+                var actions = cfg["actions"] as JArray ?? new JArray();
+                var keys = new HashSet<string>();
+                foreach (var action in actions)
                 {
-                    AddSignatures(original, auxPrefix, scratch, guid, paths, pairs, bundles, copies, actionDefs, strictTrackMatch: false);
+                    var key = (string)action["key"];
+                    if (!AvatarCapabilityDeclaration.ValidKey(key) || !keys.Add(key) ||
+                        action["sections"] is not JArray sections || sections.Count == 0 ||
+                        sections.Any(s => !System.Text.RegularExpressions.Regex.IsMatch((string)s ?? "", @"\A[a-zA-Z0-9_+-]+\z")))
+                        throw new InvalidDataException("专属动作标识或分段无效。");
                 }
+                AddSignatures(original, auxPrefix, scratch, guid, paths, pairs, bundles, copies, actions.Select(item => (
+                    key: (string)item["key"], sections: item["sections"].Values<string>().ToArray())));
 
                 original.paths = paths.ToArray();
                 original.pairs = pairs.ToArray();
@@ -315,7 +339,7 @@ namespace Katarune.Avatar.Editor
                 foreach (var (built, name) in copies)
                     File.Copy(Path.Combine(output, built), Path.Combine(output, name), true);
                 CharacterPrefabBuilder.WriteModelInfo(output, finalModel, root);
-                Debug.Log($"ORIGINAL_READY id={id} bones={bones.Count} paths={paths.Count} pairs={pairs.Count} actions={actionDefs.Length}");
+                Debug.Log($"ORIGINAL_READY id={id} bones={bones.Count} paths={paths.Count} pairs={pairs.Count} actions={actions.Count}");
             }
             finally
             {

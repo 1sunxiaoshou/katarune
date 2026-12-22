@@ -14,39 +14,39 @@ namespace Katarune.Avatar.Editor
     public static partial class NativeCharacterBuilder
     {
         private const string Root = "Assets/KataruneLocal/PrefabCharacters/";
-        // Editor, pack scripts and the development-only importer share one allowlist.
+        // Optional offline FBX converter. The authored prefab and original-avatar builders
+        // are independent of this input catalog.
         private sealed class Sample
         {
             public string id, model, type;
-            public string[] props;
-            public bool floating;
+            public bool floating, openEyeSockets, skinOnFourthBand;
+            public JArray actions;
+            public JToken Action(string key) => actions.FirstOrDefault(a => (string)a["key"] == key);
         }
 
-        private static readonly Sample[] Models = ReadRoster();
+        private static Sample[] Models = Array.Empty<Sample>();
 
         private static Sample[] ReadRoster()
         {
-            var path = Path.Combine(Application.dataPath, "../../../src/main/characters/nativeRoster.json");
+            var source = Environment.GetEnvironmentVariable("KATARUNE_CHARACTER_SOURCE");
+            var path = Path.Combine(source ?? "", "nativeRoster.json");
             var ids = new HashSet<string> { "default", "desktop", "girl", "loli", "lady" };
             var models = new List<Sample>();
             foreach (var row in JArray.Parse(File.ReadAllText(path)))
             {
                 string id = (string)row["id"], model = (string)row["model"];
-                var props = row["props"]?.ToObject<string[]>() ?? Array.Empty<string>();
                 if (!Regex.IsMatch(id ?? "", @"\A[a-z][a-z0-9-]{0,39}\z") ||
-                    !ids.Add(id) || !Regex.IsMatch(model ?? "", @"\AAvatar_(Girl|Lady|Loli)_[A-Za-z0-9_]+\z") ||
-                    props.Any(p => !Regex.IsMatch(p ?? "", @"\A[A-Za-z0-9_]+\z")))
-                    throw new InvalidDataException("开发人物清单中的角色或道具标识无效。");
-                models.Add(new Sample { id = id, model = model, type = model.Split('_')[1], props = props,
-                    floating = (bool?)row["floating"] ?? false });
+                    !ids.Add(id) || !Regex.IsMatch(model ?? "", @"\AAvatar_(Girl|Lady|Loli)_[A-Za-z0-9_]+\z"))
+                    throw new InvalidDataException("素材目录中的角色标识无效。");
+                models.Add(new Sample { id = id, model = model, type = model.Split('_')[1],
+                    floating = (bool?)row["floating"] ?? false, openEyeSockets = (bool?)row["openEyeSockets"] ?? false,
+                    skinOnFourthBand = (bool?)row["skinOnFourthBand"] ?? false, actions = (JArray)row["actions"] ?? new JArray() });
             }
-            if (models.Count == 0) throw new InvalidDataException("开发人物清单为空。");
+            if (models.Count == 0) throw new InvalidDataException("素材目录中的角色清单为空。");
             return models.ToArray();
         }
 
-        internal static bool HasModel(string id) => Models.Any(m => m.id == id);
-
-        internal static void BindMarionetteFace(KataruneCharacter config) => BindOriginalFace(config, requirePupilMesh: true);
+        private static bool HasModel(string id) => Models.Any(m => m.id == id);
 
         internal static void BindOriginalFace(KataruneCharacter config, bool requirePupilMesh = false)
         {
@@ -206,7 +206,6 @@ namespace Katarune.Avatar.Editor
                 var (id, name) = (sample.id, sample.model);
                 var fbx = files.Single(f => Path.GetFileName(f) == name + ".fbx");
                 Stage(fbx, Root + id + "/model.fbx");
-                StageProps(id, Path.Combine(Path.GetDirectoryName(fbx), "Props"));
                 var standby = files.SingleOrDefault(f => Path.GetFileName(f) == "Ani_" + name + "_Standby.anim");
                 if (standby != null) Stage(standby, Root + id + "/accessory-standby.anim");
                 foreach (var png in Directory.GetFiles(Path.GetDirectoryName(fbx), "*.png", SearchOption.TopDirectoryOnly))
@@ -256,7 +255,7 @@ namespace Katarune.Avatar.Editor
                     Replace(gait.ToLowerInvariant() + "-stop-right", gait + "ToIdleR");
                 Replace("step-low-right", "JumpUpstairsLowR");
                 Replace("step-high-right", "JumpUpstairsHighR");
-                StageSignatureClips(clips, id, model, selected, segments);
+                StageSignatureClips(clips, sample, selected, segments);
             }
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
             return selections;
@@ -285,7 +284,7 @@ namespace Katarune.Avatar.Editor
                 if (!built.Add(dir + key)) continue;
                 // Imported full rigs can be much larger than the baked clips.
                 // Bound peak memory when authoring all forms in one batch.
-                if (built.Count % 32 == 0 || key is "show-01" or "show-02" or "entrance")
+                if (built.Count % 32 == 0 || segments.Contains((type, key)))
                 {
                     AssetDatabase.SaveAssets();
                     EditorUtility.UnloadUnusedAssetsImmediate();
@@ -333,7 +332,8 @@ namespace Katarune.Avatar.Editor
                     tracks.Validate(clip.length);
                     EditorUtility.SetDirty(tracks);
                 }
-                builds.Add(SourceTrackBuilder.Bundle(type.ToLowerInvariant() + "/" + key + ".bundle", dir + key + ".asset", tracks));
+                builds.Add(SourceTrackBuilder.Bundle(type.ToLowerInvariant() + "/" + key + ".bundle",
+                    dir + key + ".asset", tracks));
             }
         }
 
@@ -456,7 +456,7 @@ namespace Katarune.Avatar.Editor
             return AssetDatabase.LoadAssetAtPath<Mesh>(path);
         }
 
-        private static Material Toon(string dir, string role, Shader shader)
+        private static Material Toon(string dir, string role, Shader shader, bool skinOnFourthBand)
         {
             var path = dir + role + ".mat";
             var m = new Material(shader) { name = role };
@@ -481,7 +481,7 @@ namespace Katarune.Avatar.Editor
                 // Faces have an SDF instead of the body material-ID mask. Use
                 // the skin row from the corresponding body's shadow ramp.
                 m.SetFloat("_UseCustomMaterialType", 1f);
-                m.SetFloat("_CustomMaterialType", dir == Root + "marionette/" ? .7f : 1f);
+                m.SetFloat("_CustomMaterialType", skinOnFourthBand ? .7f : 1f);
                 m.SetTexture("_FaceLightMap", Find("FaceSDF","FaceLightmap"));
                 m.SetTexture("_FaceShadow", Find("Face01_Shadow","Face_Shadow"));
             }
@@ -547,7 +547,6 @@ namespace Katarune.Avatar.Editor
             var skinInk = new Color(.52f, .35f, .33f);
             var fabricInk = new Color(.30f, .26f, .35f);
             var hairInk = new Color(.28f, .18f, .15f);
-            var skinOnFourthBand = dir == Root + "marionette/";
             m.SetColor("_OutlineColor", region == "Hair" ? hairInk : skinOnFourthBand ? fabricInk : skinInk);
             m.SetColor("_OutlineColor2", skinOnFourthBand ? skinInk : fabricInk);
             m.SetColor("_OutlineColor3", new Color(.39f, .36f, .45f));
@@ -682,11 +681,10 @@ namespace Katarune.Avatar.Editor
 
         private static GameObject ImportRig(string dir, GameObject root)
         {
-            var id = root.name;
             var importer = (ModelImporter)AssetImporter.GetAtPath(dir + "model.fbx");
-            if (importer.globalScale != 100f || importer.importAnimation || (id == "marionette" && importer.weldVertices))
+            if (importer.globalScale != 100f || importer.importAnimation || importer.weldVertices)
             {
-                if (id == "marionette") importer.weldVertices = false;
+                importer.weldVertices = false;
                 importer.globalScale = 100f;
                 importer.importAnimation = false;
                 importer.SaveAndReimport();
@@ -715,6 +713,7 @@ namespace Katarune.Avatar.Editor
             var root = new GameObject(id);
             try
             {
+                var sample = Models.Single(m => m.id == id);
                 var modelRoot = ImportRig(dir, root);
                 var humanoid = Bind(root);
                 var shader = Shader.Find("URPGenshinToon");
@@ -724,12 +723,16 @@ namespace Katarune.Avatar.Editor
                 var outlineIndex = 0;
                 foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
                 {
-                    if (renderer is not SkinnedMeshRenderer skin || renderer.name is "EyeStar" or "EffectMesh")
+                    if (renderer is not SkinnedMeshRenderer skin)
                     {
-                        UnityEngine.Object.DestroyImmediate(renderer);
+                        if (renderer.sharedMaterials.Any(m => m && m.shader && m.shader.name == "Standard"))
+                        {
+                            renderer.enabled = false;
+                            Debug.LogWarning($"未转换的 FBX 材质，已保留并停用 {renderer.name}。");
+                        }
                         continue;
                     }
-                    if (id == "marionette" && skin.name == "Face_Eye")
+                    if (sample.openEyeSockets && skin.name == "Face_Eye")
                         skin.sharedMesh = OpenEyeSockets(skin.sharedMesh, dir);
                     if (skin.sharedMesh.GetBlendShapeIndex("Brow_Default") >= 0)
                         skin.sharedMesh = ExpressionBrowMesh(skin.sharedMesh, dir);
@@ -741,7 +744,7 @@ namespace Katarune.Avatar.Editor
                     {
                         var role = m.name.Split("_Mat_").Last();
                         if (!materials.TryGetValue(role, out var mat))
-                            materials[role] = mat = Toon(dir,role,shader);
+                            materials[role] = mat = Toon(dir, role, shader, sample.skinOnFourthBand);
                         return mat;
                     }).ToArray();
                     var outlined = skin.sharedMaterials.Where(m => m.IsKeywordEnabled("_SPECULAR") &&
@@ -761,14 +764,13 @@ namespace Katarune.Avatar.Editor
                 Debug.Log($"NATIVE {id} size={bounds} foot={humanoid.LeftFoot.position:F3} hips={humanoid.Hips.position:F3}");
                 if (!(height > .65f && height < 2.5f)) throw new InvalidDataException("Check FBX scale " + id);
                 modelRoot.transform.position -= Vector3.up * bounds.min.y;
-                BindAccessoriesAndColliders(humanoid, height, Models.Single(m => m.id == id).model, dir);
-                BindProps(id, root, humanoid);
+                BindAccessoriesAndColliders(humanoid, height, sample.model, dir);
                 var movement = root.AddComponent<PrefabLocomotion>();
                 movement.form = Enum.Parse<PrefabLocomotion.Form>(type);
                 var path = dir + "character.prefab";
                 root.SetActive(false);
                 if (!PrefabUtility.SaveAsPrefabAsset(root, path)) throw new InvalidDataException(path);
-                builds.Add(CharacterPrefabBuilder.Model(id, path));
+                builds.Add(CharacterPrefabBuilder.Model(id, path, BindSampleFace));
                 var scale = humanoid.Hips.position.y / .82f;
                 var body = new AvatarPackageBody {
                     height=height, radius=height*.14f,
@@ -786,6 +788,7 @@ namespace Katarune.Avatar.Editor
             if (string.IsNullOrEmpty(output)) throw new InvalidOperationException("Set KATARUNE_CHARACTER_OUTPUT");
             Directory.CreateDirectory(output);
             var segments = new HashSet<(string, string)>();
+            Models = ReadRoster();
             var selections = Import(segments);
             foreach (var file in Directory.GetFiles(Root,"*.png",SearchOption.AllDirectories))
             {
@@ -837,13 +840,15 @@ namespace Katarune.Avatar.Editor
                     playback=new AvatarPackagePlayback { motion=selections[id][key].ToLowerInvariant()+"/"+key+".bundle",
                         kind=Loop(key) ? "loop" : "oneShot", layer="body", blendSeconds=.16f }
                 }).ToArray();
+                var sample = Models.FirstOrDefault(m => m.id == id);
+                string Role(string key) => (string)sample?.Action(key)?["role"];
                 var package = new AvatarCharacterPackage {
-                    id=id, model=id+".prefab.bundle", prefab=HasModel(id), body=bodies[id], actions=actions, version="1.0.0",
+                    id=id, model=id+".prefab.bundle", prefab=HasModel(id), bodyType=sample?.type.ToLowerInvariant(), body=bodies[id], actions=actions, version="1.0.0",
                     idle=new AvatarPackageIdle {
                         @base=actions.Single(a => a.key=="idle").id,
-                        variations=actions.Where(a => a.key is "show-01" or "show-02").Select(a => a.id).ToArray()
+                        variations=actions.Where(a => Role(a.key) == "variation").Select(a => a.id).ToArray()
                     },
-                    entrance=actions.FirstOrDefault(a => a.key=="entrance")?.id,
+                    entrance=actions.FirstOrDefault(a => Role(a.key) == "entrance")?.id,
                     bindings=Array.Empty<AvatarActionBinding>()
                 };
                 var manifest = JObject.Parse(JsonUtility.ToJson(package));
@@ -862,7 +867,7 @@ namespace Katarune.Avatar.Editor
         {
             if (!PrefabClothBridge.Available)
                 throw new InvalidOperationException("未检测到 Magica Cloth 2。");
-            foreach (var sample in Models)
+            foreach (var sample in ReadRoster())
             {
                 var path = Root + sample.id + "/character.prefab";
                 if (!File.Exists(path)) continue;

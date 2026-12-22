@@ -6,8 +6,7 @@ using UnityEngine;
 
 namespace Katarune.Avatar
 {
-    // Only the local prefab owns the meshes, textures, anchors and timings.
-    // Incoming actions never supply transform paths or object references.
+    // Play only tracks baked into the character prefab.
     [DisallowMultipleComponent]
     public sealed class PrefabProps : MonoBehaviour
     {
@@ -16,10 +15,6 @@ namespace Katarune.Avatar
         {
             public GameObject model;
             public Texture2D[] textures;
-            public string action;
-            public float start, end;
-            public Transform anchor, other;
-            public Vector3 offset;
             public Transform motionRoot, scaleBone;
             public Segment[] segments = Array.Empty<Segment>();
         }
@@ -117,24 +112,17 @@ namespace Katarune.Avatar
                     !item.model.GetComponentInChildren<Renderer>(true) ||
                     item.textures == null || item.textures.Length is 0 or > 64 || item.textures.Any(t => !t))
                     throw new InvalidDataException("请检查人物专属道具的模型与贴图。");
-                if (item.segments is { Length: > 0 })
+                if (item.segments == null || item.segments.Length > 16)
+                    throw new InvalidDataException("道具动画片段无效。");
+                if (item.segments.Length == 0) continue;
+                if (!item.motionRoot || !item.motionRoot.IsChildOf(item.model.transform) ||
+                    (item.scaleBone && !item.scaleBone.IsChildOf(item.motionRoot)))
+                    throw new InvalidDataException("道具动画节点无效。");
+                foreach (var segment in item.segments)
                 {
-                    if (item.segments.Length > 16 || !string.IsNullOrEmpty(item.action) ||
-                        !item.motionRoot || !item.motionRoot.IsChildOf(item.model.transform) ||
-                        (item.scaleBone && !item.scaleBone.IsChildOf(item.motionRoot)))
-                        throw new InvalidDataException("道具动画节点无效。");
-                    foreach (var segment in item.segments)
-                    {
-                        if (segment == null) throw new InvalidDataException("缺少道具动画片段。");
-                        segment.Validate(item.motionRoot);
-                    }
-                    continue;
+                    if (segment == null) throw new InvalidDataException("缺少道具动画片段。");
+                    segment.Validate(item.motionRoot);
                 }
-                if (string.IsNullOrEmpty(item.action)) continue;
-                if (!item.anchor || !item.anchor.IsChildOf(transform) || (item.other && !item.other.IsChildOf(transform)) ||
-                    !float.IsFinite(item.offset.sqrMagnitude) || !float.IsFinite(item.start) || !float.IsFinite(item.end) ||
-                    item.start < 0 || item.end <= item.start)
-                    throw new InvalidDataException("请检查人物专属道具的挂点与时间。");
             }
         }
 
@@ -143,30 +131,15 @@ namespace Katarune.Avatar
             if (!float.IsFinite(seconds)) action = null;
             foreach (var item in items)
             {
-                if (item.segments is { Length: > 0 })
+                var active = false;
+                foreach (var segment in item.segments)
                 {
-                    var active = false;
-                    foreach (var segment in item.segments)
-                    {
-                        var local = seconds - segment.start;
-                        if (segment.action != action || local < 0 || local >= segment.duration) continue;
-                        active = segment.Apply(item, local);
-                        break;
-                    }
-                    if (item.model.activeSelf != active) item.model.SetActive(active);
-                    continue;
+                    var local = seconds - segment.start;
+                    if (segment.action != action || local < 0 || local >= segment.duration) continue;
+                    active = segment.Apply(item, local);
+                    break;
                 }
-                var visible = !string.IsNullOrEmpty(action) && item.action == action &&
-                    seconds >= item.start && seconds < item.end;
-                if (visible)
-                {
-                    var origin = item.other ? (item.anchor.position + item.other.position) * .5f : item.anchor.position;
-                    var prop = item.model.transform;
-                    prop.position = origin + transform.TransformVector(item.offset);
-                    var weight = Mathf.Min(seconds - item.start, item.end - seconds) / .18f;
-                    prop.localScale = Vector3.one * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(weight));
-                }
-                if (item.model.activeSelf != visible) item.model.SetActive(visible);
+                if (item.model.activeSelf != active) item.model.SetActive(active);
             }
         }
     }

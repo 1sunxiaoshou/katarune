@@ -77,16 +77,13 @@ namespace Katarune.Avatar.Editor
             return variant;
         }
 
-        internal static AssetBundleBuild Model(string id, string source)
+        internal static AssetBundleBuild Model(string id, string source, Action<KataruneCharacter> initialize = null)
         {
             const string folder = Staging + "/Authoring";
             if (!AssetDatabase.IsValidFolder(Staging)) AssetDatabase.CreateFolder("Assets/KataruneLocal", "CharacterPrefabs");
             if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder(Staging, "Authoring");
             var path = $"{folder}/{id}.prefab";
-            var prefab = PrepareVariant(source, path, config =>
-            {
-                if (NativeCharacterBuilder.HasModel(id)) NativeCharacterBuilder.BindSampleFace(config);
-            });
+            var prefab = PrepareVariant(source, path, initialize);
             CharacterPrefab.Validate(prefab);
             var shapes = prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true).Sum(r => r.sharedMesh ? r.sharedMesh.blendShapeCount : 0);
             Debug.Log($"KATARUNE_PREFAB {id} renderers={prefab.GetComponentsInChildren<Renderer>(true).Length} vrm={prefab.GetComponent<Vrm10Instance>() != null} shapes={shapes} bindings={prefab.GetComponent<KataruneCharacter>().bindings.Length}");
@@ -117,7 +114,7 @@ namespace Katarune.Avatar.Editor
             var builds = new List<AssetBundleBuild>();
             foreach (var id in ids.Split(',').Distinct())
             {
-                if (id != "default" && !NativeCharacterBuilder.HasModel(id))
+                if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,39}\z"))
                     throw new InvalidDataException("未知的本地人物。");
                 var path = id == "default" ? ImportDefault() : $"Assets/KataruneLocal/PrefabCharacters/{id}/character.prefab";
                 if (!File.Exists(path)) throw new FileNotFoundException($"请先准备 {id} 的本地 Prefab。");

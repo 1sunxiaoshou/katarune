@@ -91,9 +91,16 @@ namespace Katarune.Avatar.Editor
 
             foreach (var key in materialKeys.Distinct(StringComparer.Ordinal))
             {
+                if (string.IsNullOrEmpty(key) || key.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || key is "." or "..")
+                    throw new InvalidDataException("无效的材质名称。");
                 var jsonPath = Path.Combine(source, key + ".json");
                 if (!File.Exists(jsonPath)) continue;
                 var data = JObject.Parse(File.ReadAllText(jsonPath));
+                bool Has(string slot) => data["tex"].Any(t => (string)t["slot"] == slot && (long)t["ptr"]["id"] != 0);
+                // Leave unsupported effect surfaces unconverted instead of shading them as skin.
+                if (!Has("_LightMapTex") && !Has("_ParallaxLayer1Tex") &&
+                    (Has("_BaseTex") || Has("_MaskTex") || Has("_DissolveTex"))) continue;
+                if (!Has("_MainTex") && !Has("_ParallaxLayer1Tex")) continue;
                 if (expressionOverlays != null &&
                     data["floats"].Any(f => (string)f["Key"] == "_FacialUVExpressionEnable" && (float)f["Value"] > 0.5f) &&
                     data["tex"].Any(t => (string)t["slot"] == "_FacialExpAtlasTex" && (long)t["ptr"]["id"] != 0))

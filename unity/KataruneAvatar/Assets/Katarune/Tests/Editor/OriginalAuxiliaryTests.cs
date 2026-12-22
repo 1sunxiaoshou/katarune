@@ -11,7 +11,11 @@ namespace Katarune.Avatar.Tests
         [Test]
         public void SkirtHasTrailingSampleBeyondStopTime()
         {
-            const string path = "Assets/KataruneLocal/OriginalSample/Ani_Avatar_Girl_Claymore_MarionetteNew_Standby.anim";
+            var directory = Environment.GetEnvironmentVariable("KATARUNE_ORIGINAL_SOURCE") ?? "Assets/KataruneLocal/OriginalSample";
+            if (System.IO.Directory.Exists(directory + "/Animations")) directory += "/Animations";
+            if (!System.IO.Directory.Exists(directory)) Assert.Ignore("本地未导入原始待机。");
+            var path = System.IO.Directory.GetFiles(directory, "Ani_Avatar_*_*_*_Standby.anim").SingleOrDefault();
+            if (path == null) Assert.Ignore("本地未导入原始待机。");
             var raw = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
             if (!raw) Assert.Ignore("本地未导入原始待机。");
             var stop = AnimationUtility.GetAnimationClipSettings(raw).stopTime;

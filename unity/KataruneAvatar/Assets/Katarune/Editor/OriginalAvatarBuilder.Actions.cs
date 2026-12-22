@@ -10,21 +10,10 @@ namespace Katarune.Avatar.Editor
 {
     public static partial class OriginalAvatarBuilder
     {
-        private static void AddSignatures(OriginalAvatarBinding binding, string source, string scratch, string guid,
-            SortedSet<string> paths, List<OriginalAvatarBinding.Pair> pairs,
-            List<AssetBundleBuild> bundles, List<(string source, string name)> copies) =>
-            AddSignatures(binding, source + "/MarionetteActions/Ani_Avatar_Girl_Claymore_MarionetteNew_", scratch, guid,
-                paths, pairs, bundles, copies, new[]
-                {
-                    ("show-01", new[] { "Show_01" }),
-                    ("show-02", new[] { "Show_02" }),
-                    ("entrance", new[] { "TeamConfig_01_BS", "TeamConfig_01_Loop", "TeamConfig_01_AS" }),
-                }, strictTrackMatch: true);
-
         private static void AddSignatures(OriginalAvatarBinding binding, string clipPrefix, string scratch, string guid,
             SortedSet<string> paths, List<OriginalAvatarBinding.Pair> pairs,
             List<AssetBundleBuild> bundles, List<(string source, string name)> copies,
-            IEnumerable<(string key, string[] sections)> definitions, bool strictTrackMatch)
+            IEnumerable<(string key, string[] sections)> definitions)
         {
             var shapes = binding.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                 .SelectMany(r => Enumerable.Range(0, r.sharedMesh.blendShapeCount)
@@ -33,7 +22,7 @@ namespace Katarune.Avatar.Editor
                     (s.mesh, property: "blendShape." + unchecked((uint)Animator.StringToHash(s.shape)), s.shape) })
                 .Distinct().ToDictionary(s => (s.mesh, s.property), s => s.shape);
             var activeRenderers = new HashSet<string>(
-                binding.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r => r.name),
+                binding.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.enabled).Select(r => r.name),
                 StringComparer.Ordinal);
             AnimationClip Load(string suffix)
             {
@@ -44,7 +33,7 @@ namespace Katarune.Avatar.Editor
                 return clip;
             }
 
-            void Add(string key, params string[] sections)
+            void Add(string key, string[] sections)
             {
                 var parts = sections.Select(Load).ToArray();
                 var rate = parts[0].frameRate;
@@ -65,8 +54,8 @@ namespace Katarune.Avatar.Editor
                     }
                     else if (b.type == typeof(SkinnedMeshRenderer) && shapes.TryGetValue((b.path, b.propertyName), out var shape))
                         face.Add(new OriginalAvatarBinding.Shape { name = shape, weight = Curve(parts, durations, b) });
-                    else if (!strictTrackMatch && (b.path is "EffectMesh" or "EyeStar" || !activeRenderers.Contains(b.path)))
-                        continue;
+                    else if (!activeRenderers.Contains(b.path))
+                        Debug.LogWarning($"未匹配专属轨道 {key}/{b.path}/{b.propertyName}，请检查配套资源。");
                     else throw new InvalidDataException($"未匹配的专属轨道 {key}/{b.type}/{b.path}/{b.propertyName}");
                 }
                 var aux = Join(key + "-aux", parts, durations, auxiliary.ToArray());

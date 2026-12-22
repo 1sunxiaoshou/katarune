@@ -418,7 +418,7 @@ namespace Katarune.Avatar.Tests
                 {
                     action = gait,
                     auxiliary = UnityEditor.AssetDatabase.LoadAssetAtPath<AnimationClip>(
-                        auxiliaryFolder + "/Ani_Avatar_Girl_Claymore_MarionetteNew_" + gait + ".anim")
+                        Directory.GetFiles(auxiliaryFolder, "Ani_Avatar_*_*_*_" + gait + ".anim").Single())
                 }).ToArray();
                 var left = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
                 var right = animator.GetBoneTransform(HumanBodyBones.RightFoot);

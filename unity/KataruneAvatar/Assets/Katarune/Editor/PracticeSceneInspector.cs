@@ -37,7 +37,7 @@ namespace Katarune.Avatar.Editor
             using (new EditorGUI.DisabledScope(EditorApplication.isPlaying))
             {
                 EditorGUI.BeginChangeCheck();
-                Field("character", "测试人物");
+                Field("characterId", "测试人物 ID");
                 if (EditorGUI.EndChangeCheck())
                 {
                     serializedObject.ApplyModifiedProperties();

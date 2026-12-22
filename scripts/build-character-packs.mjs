@@ -1,27 +1,18 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadBodyLibrary } from "../src/main/characters/bodyLibrary.ts";
-import { parseActionPackManifest, parsePackageManifest, readImageHeader } from "../src/main/characters/packageArchive.ts";
+import { hashFile, parseActionPackManifest, parsePackageManifest, readImageHeader } from "../src/main/characters/packageArchive.ts";
 import { createRuntimeCharacterPackage } from "../src/main/characters/runtimeCharacterPackage.ts";
 import { writePackageZip } from "../src/main/characters/zipWriter.ts";
 import { packageAnimationFiles, packageAudioFiles, packageCameraFiles, packageSubtitleFiles } from "../src/shared/characterPackages.ts";
-import { bodyRoot, installBodyCatalog } from "./body-types.mjs";
+import { bodyRoot } from "./body-types.mjs";
 import { preflight } from "./character-preflight.mjs";
 import { loadNativeCharacter } from "./native-character.mjs";
-import { nativeIds, nativeEntry } from "../src/main/characters/nativeRoster.ts";
-
-const labels = { "show-01": "休闲待机 01", "show-02": "休闲待机 02", entrance: "编队入场" };
-const expressions = [
-  ["happy", "开心", "微笑时的眉眼", "Brow_Smily"],
-  ["shy", "害羞", "略带羞涩", "Brow_Shy"],
-  ["sad", "难过", "为事情感到担忧", "Brow_Trouble"],
-  ["angry", "生气", "对事情表示不满", "Brow_Angry"],
-  ["surprised", "惊讶", "听到意外的消息", "Brow_Up"],
-].map(([key, name, description, source]) => ({ key, name, description, source }));
+import { nativeRosterSchema } from "../src/main/characters/nativeRoster.ts";
 
 const staging = resolve(".test-dist/pack-staging");
 const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
@@ -52,10 +43,14 @@ export async function images(pkg, folder) {
   return { portrait, thumbnail };
 }
 
-export async function writeArchive(manifest, fileFor, destination) {
-  const paths = new Set([manifest.model, manifest.portrait, manifest.thumbnail,
+function pathsFor(manifest) {
+  return new Set([manifest.model, manifest.portrait, manifest.thumbnail,
     ...packageAnimationFiles(manifest), ...packageAudioFiles(manifest),
     ...packageCameraFiles(manifest), ...packageSubtitleFiles(manifest)].filter(Boolean));
+}
+
+export async function writeArchive(manifest, fileFor, destination) {
+  const paths = pathsFor(manifest);
   await writePackageZip([
     { name: "manifest.json", data: JSON.stringify(manifest, null, 2) + "\n" },
     ...[...paths].map(name => ({ name, filePath: fileFor(name) })),
@@ -63,23 +58,25 @@ export async function writeArchive(manifest, fileFor, destination) {
   console.log(basename(destination), manifest.actions.length, "项动作");
 }
 
-export async function nativePackage(id, library, source = nativeFolder) {
+async function nativePackage(entry, library, source = nativeFolder) {
+  const { id } = entry;
   const raw = await loadNativeCharacter(id, source);
-  const entry = nativeEntry(id);
   const files = new Map([["avatar/model.prefab.bundle", raw.model]]);
   const own = raw.actions.filter(a => a.playback.motion === join(source, id, a.key + ".bundle"));
   const entrance = own.find(a => a.id === raw.entrance)?.key;
   const manifest = parsePackageManifest(JSON.stringify({
     formatVersion: 3, version: raw.version, name: entry.name,
+    native: { packageId: entry.packageId, platform: "StandaloneWindows64",
+      modelSha256: await hashFile(raw.model, new AbortController().signal) },
     portrait: "avatar/portrait.png", thumbnail: "avatar/thumbnail.png", model: "avatar/model.prefab.bundle",
     bodyType: entry.bodyType, body: raw.body, entrance,
     idle: { variations: raw.idle.variations.map(id => own.find(a => a.id === id)?.key) },
-    expressions, aiWhitelist: { actions: [], expressions: expressions.map(e => e.key) },
+    expressions: entry.expressions, aiWhitelist: entry.aiWhitelist,
     actions: own.map(({ key, playback }) => {
       const motion = "actions/" + key + "/motion.bundle";
       files.set(motion, playback.motion);
-      return { key, name: labels[key] ?? key, description: key === "entrance" ? "首次显示形象时播放。" :
-        key.startsWith("show-") ? "空闲时自动播放。" : "人物专属体型动作。", playback: { ...playback, motion } };
+      const action = entry.actions.find(a => a.key === key);
+      return { key, name: action?.name ?? key, description: action?.description ?? key, playback: { ...playback, motion } };
     }),
   }));
   const actions = manifest.actions.map(a => ({ ...a, id: randomUUID() }));
@@ -89,10 +86,30 @@ export async function nativePackage(id, library, source = nativeFolder) {
   return { manifest, runtime, files };
 }
 
+// A complete authored folder only needs validation and ZIP assembly. No Unity,
+// portrait generation, catalog update or character-specific defaults.
+async function packFolder(folder, destination) {
+  const root = resolve(folder);
+  const manifestPath = join(root, "manifest.json");
+  if (!(await lstat(manifestPath)).isFile()) throw new Error("清单必须是普通文件。");
+  const manifest = parsePackageManifest(await readFile(manifestPath, "utf8"));
+  const files = new Map();
+  for (const file of pathsFor(manifest)) {
+    let path = root;
+    for (const part of file.split("/")) {
+      path = join(path, part);
+      if ((await lstat(path)).isSymbolicLink()) throw new Error("资源路径不能使用符号链接 " + file);
+    }
+    if (!(await lstat(path)).isFile()) throw new Error("资源必须是普通文件 " + file);
+    files.set(file, path);
+  }
+  if (manifest.native && manifest.native.modelSha256 !== await hashFile(files.get(manifest.model), new AbortController().signal))
+    throw new Error("模型摘要与清单不匹配。");
+  await writeArchive(manifest, file => files.get(file), resolve(destination ?? root + ".katarune-character"));
+}
+
 async function buildPacks() {
   await mkdir(staging, { recursive: true });
-  const library = await loadBodyLibrary(bodyRoot);
-  await installBodyCatalog(library.root, join(output, "body-types"));
   const root = resolve("resources/characters/default-package");
   const builtin = parsePackageManifest(await readFile(join(root, "manifest.json"), "utf8"));
   await writeArchive(builtin, path => join(root, path), join(output, "default.katarune-character"));
@@ -101,8 +118,13 @@ async function buildPacks() {
     const manifest = parseActionPackManifest(await readFile(join(dir, "manifest.json"), "utf8"));
     await writeArchive(manifest, path => join(dir, path), join(output, key + ".zip"));
   }
-  for (const id of nativeIds) {
-    const { manifest, runtime, files } = await nativePackage(id, library);
+  const source = process.env.KATARUNE_CHARACTER_SOURCE;
+  if (!source) return;
+  const roster = nativeRosterSchema.parse(JSON.parse(await readFile(join(source, "nativeRoster.json"), "utf8")));
+  const library = await loadBodyLibrary(bodyRoot);
+  for (const entry of roster) {
+    const { id } = entry;
+    const { manifest, runtime, files } = await nativePackage(entry, library);
     const temp = await mkdtemp(join(staging, id + "-"));
     try {
       const { portrait, thumbnail } = await images(runtime, temp);
@@ -114,4 +136,4 @@ async function buildPacks() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
-  await buildPacks();
+  await (process.argv[2] ? packFolder(process.argv[2], process.argv[3]) : buildPacks());

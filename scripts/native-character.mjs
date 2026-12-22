@@ -2,13 +2,11 @@ import { readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { bodyProfileSchema } from "../src/shared/characterPackages.ts";
 import { z } from "zod";
-import { nativeIds, nativeEntry } from "../src/main/characters/nativeRoster.ts";
 import { loadDefaultRuntimePackage } from "./load-default-package.mjs";
 import { characterDeclarationFields, validateWhitelist, actionKeySchema, packageText } from "../src/shared/characterCapabilities.ts";
 
 // Developer fixtures built by NativeCharacterBuilder. No renderer-provided paths.
-const ids = z.enum(nativeIds);
-export const prefabId = z.union([ids, z.literal("default")]);
+export const prefabId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 
 export async function loadPrefabCharacter(id) {
   prefabId.parse(id);
@@ -30,7 +28,7 @@ const clip = z.object({
   }),
 });
 const manifest = z.strictObject({
-  formatVersion: z.literal(3), id: ids, version: z.string(),
+  formatVersion: z.literal(3), id: prefabId, bodyType: z.enum(["girl", "lady", "loli"]), version: z.string(),
   model: z.string(), body: bodyProfileSchema, prefab: z.boolean().optional(),
   entrance: z.union([z.uuid(), z.literal("")]).optional(),
   actions: z.array(clip).min(1).max(256),
@@ -48,7 +46,7 @@ const manifest = z.strictObject({
 });
 
 export async function loadNativeCharacter(id, folder = resolve(".test-dist/native-characters")) {
-  ids.parse(id);
+  prefabId.parse(id);
   const data = manifest.parse(JSON.parse(await readFile(join(folder, id + ".json"), "utf8")));
   if (data.id !== id || data.model !== id + ".prefab.bundle") throw new Error("Prefab 人物包标识不匹配");
   if (new Set(data.actions.map(a => a.key)).size !== data.actions.length ||
@@ -59,7 +57,7 @@ export async function loadNativeCharacter(id, folder = resolve(".test-dist/nativ
   data.model = join(folder, data.model);
   data.prefab = true;
   if (!data.entrance) delete data.entrance;
-  const body = nativeEntry(id).bodyType;
+  const body = data.bodyType;
   for (const { key, playback } of data.actions) {
     if (playback.motion !== body + "/" + key + ".bundle" && playback.motion !== id + "/" + key + ".bundle") {
       throw new Error("动作与人物或体型不匹配 " + key);

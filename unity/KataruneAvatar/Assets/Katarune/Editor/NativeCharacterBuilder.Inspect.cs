@@ -27,8 +27,7 @@ namespace Katarune.Avatar.Editor
                 @"\AAvatar_(Girl|Lady|Loli)_[A-Za-z0-9_]+\.fbx\z")).OrderBy(f => f, StringComparer.Ordinal))
             {
                 var model = Path.GetFileNameWithoutExtension(file);
-                var sample = Models.SingleOrDefault(m => m.model == model);
-                var id = sample?.id ?? model.Split('_').Last().ToLowerInvariant();
+                var id = model.Split('_').Last().ToLowerInvariant();
                 var temp = "Assets/KataruneLocal/RigCheck-" + Guid.NewGuid().ToString("N");
                 var row = new JObject { ["model"] = model };
                 report.Add(row);

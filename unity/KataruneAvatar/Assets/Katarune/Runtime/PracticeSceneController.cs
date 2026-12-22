@@ -12,8 +12,7 @@ namespace Katarune.Avatar
     [DisallowMultipleComponent, DefaultExecutionOrder(-100)]
     public sealed class PracticeSceneController : MonoBehaviour
     {
-        public enum Character { 桑多涅, 哥伦比娅, 可莉 }
-        public Character character;
+        public string characterId;
         public Transform spawnPoint;
         public Camera previewCamera;
         public GameObject court;
@@ -30,21 +29,18 @@ namespace Katarune.Avatar
         [Range(25, 95)] public float fieldOfView = 60;
         public bool showCollider, showFootIK, showVelocity = true, showAnimation = true;
         internal AvatarRoomMotor Motor { get; private set; }
-        internal string CharacterId => character switch
-        {
-            Character.桑多涅 => "marionette", Character.哥伦比娅 => "columbina", Character.可莉 => "klee",
-            _ => throw new InvalidDataException("未知的练习场角色")
-        };
+        internal string CharacterId => Regex.IsMatch(characterId ?? "", @"\A[a-z][a-z0-9-]{0,39}\z") ? characterId : "";
         internal string PrefabPath => $"Assets/KataruneLocal/PrefabCharacters/{CharacterId}/character.prefab";
         private static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../../../.test-dist/native-characters"));
-        internal bool PackageReady => File.Exists(Path.Combine(Folder, CharacterId + ".json")) &&
+        internal bool PackageReady => CharacterId.Length > 0 && File.Exists(Path.Combine(Folder, CharacterId + ".json")) &&
             File.Exists(Path.Combine(Folder, CharacterId + ".prefab.bundle"));
         private AvatarSceneRig _rig;
         private string _status = "正在载入人物包…";
 
         public void ResetSpeeds()
         {
-            var preset = PrefabLocomotion.For(character == Character.可莉 ? PrefabLocomotion.Form.Loli : PrefabLocomotion.Form.Girl);
+            if (!PackageReady) return;
+            var preset = PrefabLocomotion.For(Enum.Parse<PrefabLocomotion.Form>(ReadPackage().bodyType, true));
             walk = preset.Walk;
             run = preset.Run;
             sprint = preset.Sprint;
@@ -67,7 +63,8 @@ namespace Katarune.Avatar
                 package.actions == null || package.actions.Length is < 1 or > 256)
                 throw new InvalidDataException("练习场人物包不匹配");
             package.model = Path.Combine(folder, package.model);
-            var form = character == Character.可莉 ? "loli" : "girl";
+            var form = package.bodyType;
+            if (form is not ("girl" or "lady" or "loli")) throw new InvalidDataException("请重新构建带体型信息的练习场人物包。");
             foreach (var action in package.actions)
             {
                 var clip = action?.playback;

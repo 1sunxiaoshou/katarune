@@ -3,14 +3,14 @@ import { once } from "node:events";
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { buildBodyCatalog, installBodyCatalog } from "./body-types.mjs";
-import { nativeIds } from "../src/main/characters/nativeRoster.ts";
-import { loadNativeCharacter, loadPrefabCharacter, prefabId } from "./native-character.mjs";
+import { buildBodyCatalog } from "./body-types.mjs";
+import { nativeRosterSchema } from "../src/main/characters/nativeRoster.ts";
+import { loadNativeCharacter, prefabId } from "./native-character.mjs";
 import { packageAnimationFiles, packageAudioFiles, packageCameraFiles, packageSubtitleFiles } from "../src/shared/characterPackages.ts";
 
 const prefabs = process.argv[2] === "--prefabs";
-const ids = prefabs ? process.argv.slice(3).map(id => prefabId.parse(id)) : [...nativeIds];
-if (!ids.length) ids.push("default");
+const ids = prefabs ? process.argv.slice(3).map(id => prefabId.parse(id)) : [];
+if (prefabs && !ids.length) ids.push("default");
 const args = process.argv.slice(2);
 const inspect = !prefabs && args.includes("--inspect");
 if (inspect) args.splice(args.indexOf("--inspect"), 1);
@@ -23,6 +23,10 @@ if (!prefabs && (args.length > 1 || args[0]?.startsWith("--")))
   throw new Error("用法：npm run build:characters -- [素材目录] [--tracks auto|all|body 或 --inspect]");
 const source = args[0] ?? process.env.KATARUNE_CHARACTER_SOURCE;
 if (!prefabs && (!source || !(await stat(source)).isDirectory())) throw new Error("请指定包含人物模型和通用动画的目录。");
+if (!prefabs && !inspect) {
+  const roster = nativeRosterSchema.parse(JSON.parse(await readFile(join(source, "nativeRoster.json"), "utf8")));
+  ids.push(...roster.map(row => row.id));
+}
 const output = resolve(inspect ? ".test-dist/native-rigs" : prefabs ? ".test-dist/character-prefabs" : ".test-dist/native-characters");
 const builder = prefabs ? "CharacterPrefabBuilder" : "NativeCharacterBuilder";
 const project = resolve("unity/KataruneAvatar");
@@ -55,16 +59,22 @@ if (inspect) {
 } else {
   if (!prefabs) {
     await buildBodyCatalog(output);
-    await installBodyCatalog(output);
+    console.log("体型库已输出到构建目录，可用 npm run body:update 单独安装。");
   }
   for (const id of ids) {
-    const pkg = prefabs ? await loadPrefabCharacter(id) : await loadNativeCharacter(id);
+    if (prefabs) {
+      const model = join(output, id + ".prefab.bundle");
+      if (!(await stat(model)).size) throw new Error("缺少人物 Prefab 资源。");
+      console.log(id + ".prefab.bundle");
+      continue;
+    }
+    const pkg = await loadNativeCharacter(id);
     const files = [pkg.model, ...packageAnimationFiles(pkg), ...packageAudioFiles(pkg),
       ...packageCameraFiles(pkg), ...packageSubtitleFiles(pkg)];
     await Promise.all(files.map(async path => {
       const file = await stat(path);
       if (!file.isFile() || !file.size) throw new Error("缺少有效的人物资源文件。");
     }));
-    console.log(`${id} · ${pkg.actions.length} 个动作 · npm run dev:movement -- ${prefabs ? "prefab:" : ""}${id}`);
+    console.log(`${id} · ${pkg.actions.length} 个动作 · npm run dev:movement -- ${id}`);
   }
 }
