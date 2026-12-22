@@ -325,23 +325,60 @@ const alibabaDiscovery = createHttpModelDiscovery({
   normalizeModels: normalizeOpenAiModels,
 });
 
-const FISH_AUDIO_TTS_MODELS = [
-  { id: "s2.1-pro-free", displayName: "Fish Audio S2.1 Pro Free" },
-  { id: "s2.1-pro", displayName: "Fish Audio S2.1 Pro" },
-  { id: "s2-pro", displayName: "Fish Audio S2 Pro" },
-  { id: "s1", displayName: "Fish Audio S1" },
-] as const;
+const fishAudioFallbackIds = [
+  "s3-pro-free", "s3-pro", "drama-3", "s2.1-pro-free", "s2.1-pro", "s2-pro", "s1",
+];
 
-const fishAudioDiscovery: ProviderModelDiscovery = async () =>
-  discoveredModelListSchema.parse({
-    models: FISH_AUDIO_TTS_MODELS.map((model) => ({
-      ...model,
+const fishAudioSpec = z.object({
+  paths: z.object({
+    "/v1/tts": z.object({
+      post: z.object({ parameters: z.array(z.unknown()) }),
+    }),
+  }),
+});
+const fishAudioModelHeader = z.object({
+  in: z.literal("header"),
+  name: z.literal("model"),
+  schema: z.object({
+    enum: z.array(z.string().check(z.regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)))
+      .check(z.minLength(1), z.maxLength(5000)),
+  }),
+});
+
+function fishAudioDisplayName(id: string): string {
+  const name = id.split("-").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return `Fish Audio ${name}`;
+}
+
+const fishAudioDiscovery: ProviderModelDiscovery = async ({ fetchImplementation }) => {
+  let ids = fishAudioFallbackIds;
+  let warning: string | null = null;
+  try {
+    // Public documentation is independent of the configured API host and credentials.
+    const response = await fetchImplementation("https://docs.fish.audio/api-reference/openapi.json", {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error("Fish Audio OpenAPI unavailable");
+    const spec = fishAudioSpec.parse(await response.json());
+    const header = spec.paths["/v1/tts"].post.parameters
+      .map(parameter => fishAudioModelHeader.safeParse(parameter))
+      .find(result => result.success);
+    if (!header) throw new Error("Missing Fish Audio model header");
+    ids = [...new Set(header.data.schema.enum)];
+  } catch {
+    warning = "无法读取 Fish Audio 官方模型列表，已使用内置列表，可能与当前支持的模型不一致。";
+  }
+  return discoveredModelListSchema.parse({
+    models: ids.map(id => ({
+      id,
+      displayName: fishAudioDisplayName(id),
       modelType: "speechModel" as const,
       typeSource: null,
     })),
     source: "provider",
-    warning: null,
+    warning,
   });
+};
 
 function fishAudioBaseUrl(context: ProviderModelDiscoveryContext): string {
   return (context.provider.baseUrl ?? "https://api.fish.audio").replace(
@@ -425,18 +462,10 @@ async function discoverFishAudioVoices(
 }
 
 const fishAudioInspector: ProviderModelInspector = async (context, modelId) => {
-  const model = FISH_AUDIO_TTS_MODELS.find((item) => item.id === modelId);
-  if (model === undefined) {
-    return {
-      modelType: null,
-      displayName: null,
-      metadata: null,
-      suggestedSettings: null,
-    };
-  }
+  // Voice inventory is shared by current and previously saved TTS models.
   return {
     modelType: "speechModel",
-    displayName: model.displayName,
+    displayName: fishAudioDisplayName(modelId),
     metadata: await discoverFishAudioVoices(context),
     suggestedSettings: speechModelSettingsSchema.parse({
       defaultVoiceId: null,

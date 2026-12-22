@@ -14,8 +14,12 @@ const discovery: DiscoveredModelList = { source: "provider", warning: null, mode
 ] };
 function repository() {
   const models: ModelConfig[] = [];
-  const database: Pick<DatabaseRuntime, "listModelConfigs" | "createModelConfig"> = {
+  const database: Pick<DatabaseRuntime, "listModelConfigs" | "createModelConfig" | "deleteModelConfig"> = {
     listModelConfigs: () => ({ modelConfigs: models }),
+    deleteModelConfig: vi.fn(id => {
+      const index = models.findIndex(model => model.id === id);
+      if (index !== -1) models.splice(index, 1);
+    }),
     createModelConfig: vi.fn((request) => {
       const model = { ...request, id: `saved-${models.length}`, modelType: request.modelType!, metadata: request.metadata ?? null, createdAt: new Date(), updatedAt: new Date() };
       models.push(model);
@@ -27,6 +31,39 @@ function repository() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("automatic model import", () => {
+  it.each([
+    [null, null, true],
+    ["https://api.fish.audio/", null, true],
+    ["https://api.fish.audio/proxy", null, false],
+    ["https://custom.example.invalid", null, false],
+    [null, "fallback", false],
+  ] as const)("only removes missing Fish Audio models for a live default catalog (%s, %s)", async (baseUrl, warning, remove) => {
+    const { database, models } = repository();
+    const fish = { ...provider, providerType: "fish-audio" as const, baseUrl };
+    const saved = {
+      providerConfigId: fish.id, modelType: "speechModel" as const, displayName: "Custom",
+      enabled: false, metadata: null, settings: { defaultVoiceId: "voice" },
+    };
+    const old = database.createModelConfig({ ...saved, modelId: "old-tts" });
+    const kept = database.createModelConfig({ ...saved, modelId: "current-tts" });
+    const other = database.createModelConfig({ ...saved, providerConfigId: "other", modelId: "old-tts" });
+    await importDiscoveredModels(database, fish, undefined, { source: "provider", warning: null, models: [] });
+    expect(database.deleteModelConfig).not.toHaveBeenCalled();
+    await importDiscoveredModels(database, fish, undefined, {
+      source: "provider", warning, models: [
+        { id: "current-tts", displayName: null, modelType: "speechModel", typeSource: null },
+      ],
+    });
+    if (warning) {
+      await importDiscoveredModels(database, fish, undefined, {
+        source: "provider", warning, models: [
+          { id: "stale-tts", displayName: null, modelType: "speechModel", typeSource: null },
+        ],
+      });
+    }
+    expect(models).toEqual(remove ? [kept, other] : [old, kept, other]);
+  });
+
   it("imports known categories without repeated discovery, preserves unknowns, and retains speech defaults", async () => {
     const fetch = vi.fn(() => { throw new Error("Unexpected network request"); });
     vi.stubGlobal("fetch", fetch);

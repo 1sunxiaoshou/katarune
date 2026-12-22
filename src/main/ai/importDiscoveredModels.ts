@@ -1,3 +1,4 @@
+import { usesOfficialFishAudio } from "../../shared/providers";
 import type { DiscoveredModelList, ProviderConfig } from "../../shared/ipc";
 import type { DatabaseRuntime } from "../database/database";
 import { inspectModelForPersistence } from "./modelInspection";
@@ -6,15 +7,30 @@ import { getProviderDefinition } from "./providerDefinitions";
 // Only the provider's inventory can be imported automatically. A public catalog
 // fallback does not establish which models this account can actually access.
 export async function importDiscoveredModels(
-  database: Pick<DatabaseRuntime, "listModelConfigs" | "createModelConfig">,
+  database: Pick<DatabaseRuntime, "listModelConfigs" | "createModelConfig" | "deleteModelConfig">,
   provider: ProviderConfig,
   apiKey: string | undefined,
   discovery: DiscoveredModelList,
 ): Promise<DiscoveredModelList> {
   if (discovery.source !== "provider") return discovery;
-  const existing = new Set(database.listModelConfigs().modelConfigs
-    .filter((model) => model.providerConfigId === provider.id)
-    .map((model) => model.modelId));
+  // Do not re-import retired models from the built-in fallback after a failed refresh.
+  if (provider.providerType === "fish-audio" && discovery.warning !== null) return discovery;
+  const saved = database.listModelConfigs().modelConfigs
+    .filter(model => model.providerConfigId === provider.id);
+  const existing = new Set(saved.map(model => model.modelId));
+  // Only a complete, live Fish Audio inventory is authoritative for the default endpoint.
+  if (
+    usesOfficialFishAudio(provider) &&
+    discovery.models.length > 0 &&
+    discovery.models.every(model => model.modelType === "speechModel")
+  ) {
+    const listed = new Set(discovery.models.map(model => model.id));
+    for (const model of saved) {
+      if (model.modelType === "speechModel" && !listed.has(model.modelId)) {
+        database.deleteModelConfig(model.id);
+      }
+    }
+  }
   let failed = 0;
   for (const model of discovery.models) {
     if (model.modelType === null || existing.has(model.id)) continue;
