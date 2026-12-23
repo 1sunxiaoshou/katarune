@@ -17,7 +17,7 @@ describe("character AI whitelist", () => {
     }
   });
 
-  it("passes definitions and the independent action and expression lists directly to the Player", () => {
+  it("derives playable actions from the catalog and retains expression grants", () => {
     const expressions = [expression, { ...expression, key: "greet", source: "Happy" }];
     const aiWhitelist = { actions: ["greet", "sad-water"], expressions: ["shy"] };
     const manifest = characterPackageManifestSchema.parse({
@@ -29,7 +29,7 @@ describe("character AI whitelist", () => {
     });
     const actions = manifest.actions.map((a, id) => ({ ...a, id: String(id) }));
     const runtime = createRuntimeCharacterPackage({ id: "builtin:default", manifest, actions }, file => file);
-    expect(runtime.aiWhitelist).toEqual(aiWhitelist);
+    expect(runtime.aiWhitelist).toEqual({ actions: actions.map(a => a.key), expressions: ["shy"] });
     expect(runtime.expressions).toEqual(expressions);
     expect(runtime.actions).toHaveLength(manifest.actions.length);
   });

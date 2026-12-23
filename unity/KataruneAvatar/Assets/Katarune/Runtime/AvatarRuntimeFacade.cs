@@ -52,9 +52,9 @@ namespace Katarune.Avatar
         {
             ThrowIfDisposed(); return _session.LoadPackageAsync(package, () => _presentation, token);
         }
-        public Task UpdateSharedActionAsync(AvatarSharedActionChange change, CancellationToken token = default)
+        public Task UpdateActionAsync(AvatarActionChange change, CancellationToken token = default)
         {
-            ThrowIfDisposed(); return _session.UpdateSharedActionAsync(change, token);
+            ThrowIfDisposed(); return _session.UpdateActionAsync(change, token);
         }
         public Task ValidatePackageAsync(AvatarCharacterPackage package, CancellationToken token = default)
         {

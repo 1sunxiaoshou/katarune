@@ -476,8 +476,7 @@ namespace Katarune.Avatar.Tests
             var model = AvatarDefaultAssets.EditorModelPath(Application.dataPath);
             var root = Path.GetDirectoryName(Path.GetDirectoryName(model));
             var package = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(root, "manifest.json")));
-            var libraries = Path.Combine(Path.GetDirectoryName(root), "body-types");
-            var library = Path.Combine(libraries, File.Exists(Path.Combine(libraries, "current", "manifest.json")) ? "current" : "stock");
+            var library = Path.Combine(Path.GetDirectoryName(root), "body-types");
             var catalog = JsonUtility.FromJson<BodyCatalog>(File.ReadAllText(Path.Combine(library, "manifest.json")));
             var inherited = catalog.profiles.Single(p => p.bodyType == package.bodyType).actions;
             foreach (var action in inherited) action.playback.motion = Path.Combine(library, action.playback.motion);

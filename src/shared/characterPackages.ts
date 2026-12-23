@@ -128,15 +128,8 @@ export const packageActionSchema = z.strictObject({
 });
 export type PackageAction = z.infer<typeof packageActionSchema>;
 const unitWeight = z.number().min(0).max(1);
-// Older v3 packs may still include shoe geometry and support intervals.
-const contactInterval = z.tuple([unitWeight, unitWeight]).refine(
-  ([start, end]) => start !== end && Math.abs(start - end) < 1,
-  "支撑区间必须包含落地和抬脚两个不同的时刻。",
-);
 const strideSchema = z.strictObject({
   cycleMeters: z.number().min(0.1).max(8),
-  left: contactInterval.optional(),
-  right: contactInterval.optional(),
 });
 const gaitSchema = z.strictObject({
   action: actionKey,
@@ -145,10 +138,6 @@ const gaitSchema = z.strictObject({
 });
 const groundingSchema = z.strictObject({
   ankleHeight: z.number().min(0.01).max(0.35),
-  heel: z.number().min(0).max(0.18).optional(),
-  toe: z.number().min(0.02).max(0.4).optional(),
-  halfWidth: z.number().min(0.01).max(0.14).optional(),
-  toeLift: z.number().min(0).max(0.12).optional(),
   maxPelvisOffset: z.number().min(0.01).max(0.25),
   poses: z.array(z.strictObject({ action: actionKey, left: unitWeight, right: unitWeight })).max(256).optional(),
 });
@@ -172,8 +161,6 @@ export function validateBodyProfile(
   if (body.radius * 2 >= body.height)
     context.addIssue({ code: "custom", path: ["body", "radius"], message: "碰撞体直径必须小于高度。" });
   const { walk, gaits, grounding } = body;
-  if (grounding?.toeLift !== undefined && grounding.toeLift >= grounding.ankleHeight)
-    context.addIssue({ code: "custom", path: ["body", "grounding", "toeLift"], message: "鞋尖上翘量须小于脚踝高度。" });
   const configured = new Set<string>();
   const checkBody = (key: string, path: (string | number)[], moving: boolean) => {
     const clip = actions.get(key)?.playback;

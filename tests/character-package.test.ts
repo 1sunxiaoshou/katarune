@@ -96,7 +96,7 @@ describe("character package import boundary", () => {
       return JSON.parse(result.stdout);
     };
     expect(await check(false)).toMatchObject({ ok: true, bindings: [{ matched: true }],
-      ai: { actions: [], performances: ["show"], expressions: [] } });
+      ai: { actions: ["wave"], performances: ["show"], expressions: [] } });
     expect(await check(true)).toMatchObject({ ok: false, ai: null, errors: expect.arrayContaining([
       expect.stringContaining("wave.vrma"), expect.stringContaining("show.vrma"), expect.stringContaining("Missing"),
     ]) });
@@ -138,12 +138,12 @@ describe("character package import boundary", () => {
       action("walk", "loop", { enter: "start.vrma" }), action("walk", "loop", { exit: "stop.vrma" }),
     ]) expect(() => parse(body, movement)).toThrow();
   });
-  it("validates shoe dimensions, distinct movement loops and per-foot contact intervals", () => {
-    const stride = { cycleMeters: 1.26, left: [0.46, 0.94], right: [0.96, 0.44] };
+  it("validates grounding, distinct movement loops and stride distances", () => {
+    const stride = { cycleMeters: 1.26 };
     const walk = { action: "walk", metersPerSecond: 1.1, stride };
     const run = { action: "run", metersPerSecond: 4, stride };
     const pose = { action: "wave", left: 1, right: 0.2 };
-    const grounding = { ankleHeight: 0.1, heel: 0.03, toe: 0.16, halfWidth: 0.04, toeLift: 0.01,
+    const grounding = { ankleHeight: 0.1,
       maxPelvisOffset: 0.09, poses: [pose] };
     const body = { standingRootY: 0.027, height: 1.4, radius: 0.21, walk, gaits: [run], grounding };
     const parse = (change: Record<string, unknown>) => parsePackageManifest(JSON.stringify({
@@ -158,11 +158,10 @@ describe("character package import boundary", () => {
     };
     expect(parse(minimal).body).toMatchObject(minimal);
     for (const change of [
-      { left: [0, 1] }, { left: [0.1, 0.1] }, { left: [0.1] }, { right: [1.1, 0.3] },
-      { right: [0, -0.1] }, { cycleMeters: 0 }, { cycleMeters: 10 },
+      { left: [0.46, 0.94] }, { cycleMeters: 0 }, { cycleMeters: 10 },
     ]) expect(() => parse({ walk: { ...walk, stride: { ...stride, ...change } } })).toThrow();
     for (const change of [
-      { toeLift: 0.1 }, { halfWidth: 0 }, { maxPelvisOffset: 0.6 }, { poses: [pose, pose] },
+      { toeLift: 0.01 }, { halfWidth: 0.04 }, { maxPelvisOffset: 0.6 }, { poses: [pose, pose] },
       { poses: [{ ...pose, left: -1 }] }, { poses: [{ ...pose, right: 1.1 }] },
       ...["run", "walk", "nod", "idle", "show", "unknown"].map(action => ({ poses: [{ ...pose, action }] })),
     ]) expect(() => parse({ grounding: { ...grounding, ...change } })).toThrow();

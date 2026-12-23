@@ -635,7 +635,6 @@ export function CharacterEditor({
           value="actions"
         >
           {activeTab === "actions" && <CharacterActionsPanel
-            key={character.id + ":" + character.packageId}
             characterId={character.id}
             pack={packages.find(p => p.id === character.packageId)}
           />}

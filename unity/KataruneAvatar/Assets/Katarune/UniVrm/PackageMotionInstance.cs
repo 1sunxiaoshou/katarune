@@ -1178,7 +1178,13 @@ namespace Katarune.Avatar
             }
             // Stage takes the last displayed pose, including an interrupted blend.
             // World keeps the authored transition graph and per-pair timing.
-            if (_stage) state.Seconds = StageMotion.BlendSeconds;
+            if (_stage || (_package?.programActionIds != null &&
+                ((previousId != null && !_package.programActionIds.Contains(previousId)) ||
+                 (state.ActionId != null && !_package.programActionIds.Contains(state.ActionId)))))
+            {
+                state.Seconds = StageMotion.BlendSeconds;
+                if (layer == PackageActionLayer.Body) { _timedBlend = false; _outgoing = null; }
+            }
             else if (layer == PackageActionLayer.Body && _original)
             {
                 var from = interrupted ?? previousKey;
@@ -1331,45 +1337,91 @@ namespace Katarune.Avatar
             instance._controller.Add(new PackageActionDefinition(action.id, loop, scheduled,
                 clips.Enter?.Duration ?? 0f, clips.Exit?.Duration ?? 0f, playback.blendSeconds, layer));
             instance._actions.Add(new AvatarActionInfo(action.id, action.name, loop ? 0f : scheduled,
-                action.description, playback.kind, action.key, package.bindings?.FirstOrDefault(b => b.actionId == action.id)?.role, layer == PackageActionLayer.Head ? "head" : layer == PackageActionLayer.UpperBody ? "upperBody" : "body", package.entrance == action.id || package.idle?.@base == action.id || (package.idle?.variations?.Contains(action.id) ?? false)));
+                action.description, playback.kind, action.key, package.bindings?.FirstOrDefault(b => b.actionId == action.id)?.role, layer == PackageActionLayer.Head ? "head" : layer == PackageActionLayer.UpperBody ? "upperBody" : "body", package.idle?.@base == action.id));
         }
 
-        internal async Task UpdateSharedActionAsync(AvatarCharacterPackage package, AvatarSharedActionChange change, CancellationToken token)
+        private readonly HashSet<string> _disabled = new(StringComparer.Ordinal);
+        private readonly List<AvatarPackageAction> _retiring = new();
+        private AvatarCharacterPackage _package;
+        private bool _loadingAction;
+
+        private void SetEnabled(string id, bool enabled)
         {
-            token.ThrowIfCancellationRequested();
-            if (_disposed || change == null || package.id != change.packageId || !Guid.TryParse(change.actionId, out _))
-                throw new InvalidDataException("共享动作与当前形象不匹配。");
-            var id = change.actionId;
-            var actions = package.actions ?? Array.Empty<AvatarPackageAction>();
-            var grants = package.aiWhitelist.actions;
-            var existing = actions.FirstOrDefault(a => a.id == id);
-            var action = change.enabled ? change.action : existing;
-            if (action == null || action.id != id || !AvatarCapabilityDeclaration.ValidKey(action.key) ||
-                !(action.key == "shared-" + id || action.key.StartsWith("shared-" + id + "-", StringComparison.Ordinal)))
-                throw new InvalidDataException("共享动作标识无效。");
-            if (change.enabled)
-            {
-                if (existing != null || actions.Length >= 288 || grants.Length >= 256 || actions.Any(a => a.key == action.key))
-                    throw new InvalidDataException("共享动作重复或超过数量上限。");
-                try { await AddActionAsync(this, package, action, token, live: true); }
-                catch { ReleaseUnusedSources(actions); throw; }
-                package.actions = actions.Append(action).ToArray();
-                package.aiWhitelist.actions = grants.Append(action.key).ToArray();
-            }
+            if (enabled) _disabled.Remove(id);
             else
             {
-                if (!grants.Contains(action.key) || package.bindings?.Any(b => b.actionId == id) == true)
-                    throw new InvalidDataException("无法移除包内动作。");
-                if (_danceId == id) EndDance(true);
+                _disabled.Add(id);
+                _controller.Retire(id);
+            }
+            if (_package.entrance == id) _entrance = enabled ? id : null;
+            if (_package.idle?.variations?.Contains(id) == true)
+            {
+                _variations.Remove(id);
+                if (enabled) _variations.Add(id);
+            }
+        }
+
+        internal async Task UpdateActionAsync(AvatarCharacterPackage package, AvatarActionChange change, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (_disposed || change == null || package != _package || package.id != change.packageId ||
+                !Guid.TryParse(change.actionId, out _) || package.programActionIds?.Contains(change.actionId) == true)
+                throw new InvalidDataException("动作与当前形象不匹配。");
+            var id = change.actionId;
+            var actions = package.actions;
+            var grants = package.aiWhitelist.actions;
+            var existing = actions.FirstOrDefault(a => a.id == id);
+            var action = change.shared && change.enabled ? change.action : existing;
+            if (action == null || action.id != id || !AvatarCapabilityDeclaration.ValidKey(action.key) ||
+                (change.shared && !(action.key == "shared-" + id || action.key.StartsWith("shared-" + id + "-", StringComparison.Ordinal))))
+                throw new InvalidDataException("动作标识无效。");
+            if (change.enabled == grants.Contains(action.key)) throw new InvalidDataException("动作状态已经改变。");
+            if (change.enabled && grants.Length >= 256) throw new InvalidDataException("已达动作数量上限。");
+            if (change.shared && change.enabled)
+            {
+                if (existing != null || actions.Length >= 288 || actions.Any(a => a.key == action.key))
+                    throw new InvalidDataException("共享动作重复或超过数量上限。");
+                var retiring = _retiring.Find(a => a.id == id);
+                if (retiring != null) _retiring.Remove(retiring);
+                else
+                {
+                    _loadingAction = true;
+                    try { await AddActionAsync(this, package, action, token, live: true); }
+                    catch { if (!_disposed) ReleaseUnusedSources(actions.Concat(_retiring)); throw; }
+                    finally { _loadingAction = false; }
+                }
+                package.actions = actions.Append(action).ToArray();
+            }
+            else if (change.shared)
+            {
+                package.actions = actions.Where(a => a.id != id).ToArray();
+                _retiring.Add(action);
+            }
+            package.aiWhitelist.actions = change.enabled ? grants.Append(action.key).ToArray()
+                : grants.Where(key => key != action.key).ToArray();
+            SetEnabled(id, change.enabled);
+            CollectRetiredActions();
+            Changed?.Invoke();
+        }
+
+        // The host observes the loaded catalog to release files only after playback.
+        private void CollectRetiredActions()
+        {
+            if (_loadingAction || _retiring.Count == 0) return;
+            var removed = false;
+            for (var i = _retiring.Count - 1; i >= 0; i--)
+            {
+                var id = _retiring[i].id;
+                if (_danceId == id || _controller.InstanceFor(id) != null || _outgoing == _clips[id].Main) continue;
                 _controller.Remove(id);
                 _actions.RemoveAll(a => a.Id == id);
                 _dances.Remove(id);
                 _clips.Remove(id);
-                package.actions = actions.Where(a => a.id != id).ToArray();
-                package.aiWhitelist.actions = grants.Where(key => key != action.key).ToArray();
-                ReleaseUnusedSources(package.actions);
+                _disabled.Remove(id);
+                _retiring.RemoveAt(i);
+                removed = true;
             }
-            Changed?.Invoke();
+            if (removed) ReleaseUnusedSources(_package.actions.Concat(_retiring));
         }
 
         private void ReleaseUnusedSources(IEnumerable<AvatarPackageAction> actions)
@@ -1396,7 +1448,7 @@ namespace Katarune.Avatar
             var timing = original ? OriginalMotionSettings.Parse(package.originalMotionJson)
                 : string.IsNullOrEmpty(package.bodyType) ? null
                 : OriginalMotionSettings.Parse(Resources.Load<TextAsset>("OriginalMotion")?.text);
-            var instance = new PackageMotionInstance(rig, original, timing);
+            var instance = new PackageMotionInstance(rig, original, timing) { _package = package };
             try
             {
                 var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -1429,6 +1481,13 @@ namespace Katarune.Avatar
                     var entrance = IdleAction(package.entrance, "oneShot");
                     if (instance._variations.Contains(entrance.id)) throw new InvalidDataException("入场动作不能重复用作待机变化。");
                     instance._entrance = entrance.id;
+                }
+                if (package.programActionIds != null)
+                {
+                    var enabled = new HashSet<string>(package.aiWhitelist.actions);
+                    var controls = new HashSet<string>(package.programActionIds);
+                    foreach (var action in package.actions)
+                        if (!controls.Contains(action.id) && !enabled.Contains(action.key)) instance.SetEnabled(action.id, false);
                 }
                 instance._profile = new AvatarBodyProfile(package);
                 if (model != null)
@@ -1467,7 +1526,7 @@ namespace Katarune.Avatar
         public AvatarActionRequestResult RequestAction(AvatarPresetAction action) => RequestAction(AvatarActionIds.FromPreset(action));
         public AvatarActionRequestResult RequestAction(string actionId)
         {
-            if (_disposed || !_actions.Any(action => action.Id == actionId))
+            if (_disposed || _disabled.Contains(actionId) || !_actions.Any(action => action.Id == actionId))
                 return new AvatarActionRequestResult(AvatarActionRequestOutcome.Unavailable, "当前角色包没有该动作。");
             if (DanceActive) return new AvatarActionRequestResult(AvatarActionRequestOutcome.Unavailable, "舞蹈正在播放。");
             if (_dances.ContainsKey(actionId)) return new AvatarActionRequestResult(AvatarActionRequestOutcome.Unavailable, "舞蹈需要独立播放入口。");
@@ -1513,6 +1572,7 @@ namespace Katarune.Avatar
             // The ground clock already advanced with the capsule.
             float? bodyDelta = GroundActive ? 0f : null;
             if (!DanceActive) _controller.Tick(deltaTime, bodyDelta);
+            CollectRetiredActions();
             if (_stage && !_speaking && !DanceActive && !GroundActive && MovementTransition == null && _controller.ActiveCount == 0 && _variations.Count > 0 && (_untilVariation -= deltaTime) <= 0f)
                 RequestAutomatic(_variations[UnityEngine.Random.Range(0, _variations.Count)]);
             var target = !MovingOnGround ? 0f : Mathf.Atan(GroundGrade) * Mathf.Rad2Deg / 60f;
@@ -1572,10 +1632,10 @@ namespace Katarune.Avatar
             ApplyLayer(PackageActionLayer.Head, deltaTime);
             ApplyDance(deltaTime);
         }
-        public AvatarPackagePlayback GetDancePlayback(string actionId) => !_disposed && _dances.TryGetValue(actionId, out var playback) ? playback : null;
+        public AvatarPackagePlayback GetDancePlayback(string actionId) => !_disposed && !_disabled.Contains(actionId) && _dances.TryGetValue(actionId, out var playback) ? playback : null;
         public void BeginDance(string actionId)
         {
-            if (_disposed || DanceActive || !_dances.ContainsKey(actionId)) throw new InvalidOperationException("舞蹈不可用或已有舞蹈在播放。");
+            if (_disposed || DanceActive || _disabled.Contains(actionId) || !_dances.ContainsKey(actionId)) throw new InvalidOperationException("舞蹈不可用或已有舞蹈在播放。");
             InterruptAutomatic();
             _danceId = actionId; _danceTime = _danceBlendTime = _danceWeight = 0f; _danceEnding = false; DanceError = null;
             _danceRevision++; Changed?.Invoke();
@@ -1594,7 +1654,7 @@ namespace Katarune.Avatar
         private void ApplyDance(float deltaTime)
         {
             if (_danceId == null || DanceError != null) return;
-            var blend = _stage ? StageMotion.BlendSeconds : _dances[_danceId].blendSeconds;
+            var blend = StageMotion.BlendSeconds;
             _danceBlendTime += deltaTime;
             var t = blend > 0 ? Mathf.Clamp01(_danceBlendTime / blend) : 1f;
             _danceWeight = _danceEnding ? _danceEndWeight * (1f - t) : t;

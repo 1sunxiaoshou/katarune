@@ -13,6 +13,34 @@ namespace Katarune.Avatar.Tests
             controller.Add(new PackageActionDefinition("gesture", false, .3f));
             return controller;
         }
+        [Test] public void RetiringCurrentWaitsForCycleAndExitButNeverResumesSuspendedOrQueuedLoops()
+        {
+            var c = Create();
+            c.Request("system.think");
+            c.Tick(.8f);
+            c.Retire("system.think");
+            c.Tick(1.6f);
+            Assert.That(c.Phase, Is.EqualTo(PackageActionPhase.Loop));
+            c.Tick(.2f);
+            Assert.That(c.Phase, Is.EqualTo(PackageActionPhase.Exit));
+            c.Tick(.4f);
+            Assert.That(c.CurrentActionId, Is.Null);
+
+            c.Request("system.think");
+            c.Request("gesture");
+            c.Retire("system.think");
+            c.Retire("gesture");
+            Assert.That(c.CurrentActionId, Is.EqualTo("gesture"));
+            c.Tick(.4f);
+            Assert.That(c.CurrentActionId, Is.Null);
+
+            c.Request("system.think");
+            c.Request("system.talk");
+            c.Retire("system.talk");
+            c.Tick(1f);
+            Assert.That(c.ActiveCount, Is.Zero);
+        }
+
         [Test] public void LoopHoldsAndRepeatedRequestKeepsItsInstanceAndTime()
         {
             var c = Create(); c.Request("system.think"); var id = c.CurrentInstanceId; var sequence = c.ActionSequence;

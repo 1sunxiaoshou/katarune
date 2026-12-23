@@ -18,7 +18,6 @@ import { createAssetRepository } from "./assetRepository";
 import { createCharacterRepository } from "./characterRepository";
 import { VALIDATION_THREAD_ID } from "./constants";
 import { createModelRepository } from "./modelRepository";
-import { reconcileAttachmentMigrationHistory } from "./migrationHistory";
 import { createProviderRepository } from "./providerRepository";
 import { appSettings, appState, assets, characters, threads } from "./schema";
 import { createThreadRepository } from "./threadRepository";
@@ -66,11 +65,10 @@ export function openDatabase({
   sqlite.pragma("busy_timeout = 5000");
 
   const database = drizzle(sqlite);
-  // Migration 0005 rebuilds a referenced table to converge the old local and merged histories.
+  // Table rebuilds temporarily drop referenced tables.
   // SQLite requires enforcement to be disabled before Drizzle opens its migration transaction.
   sqlite.pragma("foreign_keys = OFF");
   try {
-    reconcileAttachmentMigrationHistory(sqlite, join(appPath, "drizzle"));
     migrate(database, { migrationsFolder: join(appPath, "drizzle") });
     sqlite.pragma("foreign_keys = ON");
     const foreignKeyViolations = sqlite.pragma("foreign_key_check");

@@ -31,7 +31,10 @@ function setup() {
     service = {
       runtime: vi.fn((id) => ({ id })),
       checkSelection: vi.fn(),
-      runtimeForCharacter: vi.fn(() => ({ id: "previous-package" })),
+      deleteSharedAction: vi.fn(),
+      builtinTarget: vi.fn(),
+      changeAction: vi.fn(() => ({ id: packageId, changed: true })),
+      runtimeForCharacter: vi.fn(() => ({ id: packageId })),
       retain: vi.fn(() => release),
       cancel: vi.fn(),
       import: vi.fn(),
@@ -45,8 +48,9 @@ function setup() {
     fetchCharacter: vi.fn(() => ({ packageId: "builtin:default" })),
     bindCharacterPackage: vi.fn(),
     setSharedAction: vi.fn(),
+    enabledSharedActionIds: vi.fn(() => [requestId]),
   };
-  const avatar = { updateSharedAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}), status: { binding: { characterId } }, stop: vi.fn() };
+  const avatar = { activeActionsFor: vi.fn(), updateAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}), status: { binding: { characterId } }, stop: vi.fn() };
   registerActionLibraryHandlers(
     service as unknown as CharacterPackageService,
     new Map(),
@@ -104,24 +108,34 @@ describe("character package IPC transactions", () => {
     await expect(invoke(channels.importActionPack, { requestId, packToken: picked.token })).rejects.toThrow(/失效/);
   });
 
+  it("revokes a shared action from the active character before deleting all references", async () => {
+    const { invoke, avatar, service } = setup();
+    await invoke(CHARACTER_ASSET_CHANNELS.deleteAction, requestId);
+    expect(service.changeAction).toHaveBeenCalledWith({ id: packageId }, { actionId: requestId, enabled: false });
+    expect(avatar.updateAction.mock.invocationCallOrder[0]).toBeLessThan(
+      service.deleteSharedAction.mock.invocationCallOrder[0]!,
+    );
+    expect(avatar.switchPackage).not.toHaveBeenCalled();
+  });
+
   it("keeps the old actions on rejection and restores their grants on commit failure", async () => {
     const { invoke, avatar, db, service, release } = setup();
     const change = { characterId, packageId, actionId: requestId, enabled: true };
-    avatar.updateSharedAction.mockRejectedValueOnce(new Error("unplayable"));
+    avatar.updateAction.mockRejectedValueOnce(new Error("unplayable"));
     await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, change)).rejects.toThrow();
     expect(db.setSharedAction).not.toHaveBeenCalled();
-    expect(service.runtime).toHaveBeenCalledWith(packageId, characterId, change);
+    expect(service.changeAction).toHaveBeenCalledWith({ id: packageId }, change);
     db.setSharedAction.mockImplementationOnce(() => { throw new Error("cannot save"); });
     await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, change)).rejects.toThrow();
     expect(avatar.switchPackage).not.toHaveBeenCalled();
-    expect(avatar.updateSharedAction).toHaveBeenLastCalledWith(characterId, expect.anything(), { id: "previous-package" }, requestId);
+    expect(avatar.updateAction).toHaveBeenLastCalledWith(characterId, expect.anything(), { id: packageId }, requestId);
     expect(release).toHaveBeenCalledTimes(2);
   });
 
   it("closes the affected Player if both saving and restoring the prior grants fail", async () => {
     const { invoke, avatar, db } = setup();
     db.setSharedAction.mockImplementationOnce(() => { throw new Error("cannot save"); });
-    avatar.updateSharedAction.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("cannot restore"));
+    avatar.updateAction.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("cannot restore"));
     await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, {
       characterId, packageId, actionId: requestId, enabled: true,
     })).rejects.toThrow();
@@ -155,7 +169,8 @@ describe("character package IPC transactions", () => {
     expect(release).toHaveBeenCalledTimes(2);
   });
   it("restores the actual previous assembly when saving the binding fails", async () => {
-    const { invoke, avatar, db, release } = setup();
+    const { invoke, avatar, db, release, service } = setup();
+    service.runtimeForCharacter.mockReturnValueOnce({ id: "previous-package" });
     db.bindCharacterPackage.mockImplementationOnce(() => {
       throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
     });

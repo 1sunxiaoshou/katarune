@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EyeIcon, ImagePlusIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { ImagePreviewDialogContent } from "@/components/image-preview-dialog";
+import { TooltipIconButton } from "@/components/tooltip-icon-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import { assetUrl, type Character } from "../../../shared/ipc";
@@ -59,18 +61,17 @@ export function CharacterAppearancePanel({
             更换
           </Button>
           {hasCustomPortrait ? (
-            <Button
+            <TooltipIconButton
               type="button"
-              variant="ghost"
-              size="sm"
+              className="size-7"
               disabled={busy}
               aria-label="重置立绘"
-              title="恢复默认立绘"
+              tooltip="恢复默认立绘"
               data-testid="character-portrait-clear"
               onClick={onClearPortrait}
             >
               <RotateCcwIcon aria-hidden="true" />
-            </Button>
+            </TooltipIconButton>
           ) : null}
         </div>
       </section>
@@ -94,18 +95,17 @@ export function CharacterAppearancePanel({
             更换
           </Button>
           {hasCustomThumbnail ? (
-            <Button
+            <TooltipIconButton
               type="button"
-              variant="ghost"
-              size="sm"
+              className="size-7"
               disabled={busy}
               aria-label="重置头像"
-              title="恢复默认头像"
+              tooltip="恢复默认头像"
               data-testid="character-thumbnail-clear"
               onClick={onClearThumbnail}
             >
               <RotateCcwIcon aria-hidden="true" />
-            </Button>
+            </TooltipIconButton>
           ) : null}
         </div>
       </section>
@@ -113,18 +113,19 @@ export function CharacterAppearancePanel({
       <section className="character-asset-section character-asset-section-grow" aria-label="人物包">
         <div className="character-asset-heading-row">
           <h3 className="character-asset-heading">人物包</h3>
-          <Button
+          <TooltipIconButton
             type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2.5 text-xs"
+            aria-label="安装人物包"
+            tooltip="安装人物包"
+            variant="default"
+            size="icon-sm"
+            className="size-7 border-0"
             disabled={busy}
             data-testid="body-package-install"
             onClick={onInstallPackage}
           >
             <PlusIcon aria-hidden="true" />
-            安装人物包
-          </Button>
+          </TooltipIconButton>
         </div>
         <p className="px-0.5 text-xs text-muted-foreground">
           切换模型和整套动作，保留人格、声音与记忆。
@@ -181,17 +182,21 @@ export function CharacterAppearancePanel({
                     </small>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="character-asset-row-action character-asset-row-delete"
-                  aria-label={`卸载人物包 ${name}`}
-                  title={deleteTitle}
-                  disabled={deleteDisabled}
-                  data-testid={`body-package-remove-${pack.id}`}
-                  onClick={() => setRemoving(pack)}
-                >
-                  <Trash2Icon aria-hidden="true" />
-                </button>
+                <Tooltip>
+                  <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                    <button
+                      type="button"
+                      className="character-asset-row-action character-asset-row-delete disabled:pointer-events-none"
+                      aria-label={`卸载人物包 ${name}`}
+                      disabled={deleteDisabled}
+                      data-testid={`body-package-remove-${pack.id}`}
+                      onClick={() => setRemoving(pack)}
+                    >
+                      <Trash2Icon aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{deleteTitle}</TooltipContent>
+                </Tooltip>
               </div>
             );
           })}
@@ -220,10 +225,9 @@ function CharacterImagePreviewButton({
   return (
     <Dialog>
       <DialogTrigger
-        render={<Button type="button" variant="ghost" size="icon-sm" />}
+        render={<TooltipIconButton type="button" tooltip={title} className="size-7" />}
         disabled={assetId === null}
         aria-label={title}
-        title={title}
       >
         <EyeIcon aria-hidden="true" />
       </DialogTrigger>

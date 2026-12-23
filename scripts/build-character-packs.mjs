@@ -113,11 +113,9 @@ async function buildPacks() {
   const root = resolve("resources/characters/default-package");
   const builtin = parsePackageManifest(await readFile(join(root, "manifest.json"), "utf8"));
   await writeArchive(builtin, path => join(root, path), join(output, "default.katarune-character"));
-  for (const key of ["daily", "interaction", "dance"]) {
-    const dir = resolve("resources/shared-actions", key);
-    const manifest = parseActionPackManifest(await readFile(join(dir, "manifest.json"), "utf8"));
-    await writeArchive(manifest, path => join(dir, path), join(output, key + ".zip"));
-  }
+  const dir = resolve("resources/shared-actions");
+  const manifest = parseActionPackManifest(await readFile(join(dir, "manifest.json"), "utf8"));
+  await writeArchive(manifest, path => join(dir, path), join(output, "default-actions.zip"));
   const source = process.env.KATARUNE_CHARACTER_SOURCE;
   if (!source) return;
   const roster = nativeRosterSchema.parse(JSON.parse(await readFile(join(source, "nativeRoster.json"), "utf8")));

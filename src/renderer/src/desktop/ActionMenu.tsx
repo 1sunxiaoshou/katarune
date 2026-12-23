@@ -14,7 +14,7 @@ import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs
 const groups = [
   { kind: "oneShot", label: "单次" },
   { kind: "loop", label: "循环" },
-  { kind: "performance", label: "演出" },
+  { kind: "performance", label: "舞蹈" },
 ] as const;
 type ActionKind = typeof groups[number]["kind"];
 const automaticIdle = { id: "none", name: "自动待机" };

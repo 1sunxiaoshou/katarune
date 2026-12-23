@@ -15,6 +15,7 @@ namespace Katarune.Avatar
         public string bodyType;
         public string originalMotionJson;
         public string entrance;
+        public string[] programActionIds;
         public AvatarPackageBody body;
         public AvatarPackageIdle idle;
         public AvatarPackageAction[] actions;
@@ -47,10 +48,10 @@ namespace Katarune.Avatar
         public string action;
         public float left, right;
     }
-    [Serializable] public sealed class AvatarSharedActionChange
+    [Serializable] public sealed class AvatarActionChange
     {
         public string packageId, actionId;
-        public bool enabled;
+        public bool enabled, shared;
         public AvatarPackageAction action;
     }
     [Serializable] public sealed class AvatarPackageAction
@@ -133,7 +134,7 @@ namespace Katarune.Avatar
     public interface IAvatarPackageRuntime
     {
         Task<AvatarLoadResult> LoadPackageAsync(AvatarCharacterPackage package, CancellationToken cancellationToken = default);
-        Task UpdateSharedActionAsync(AvatarSharedActionChange change, CancellationToken cancellationToken = default);
+        Task UpdateActionAsync(AvatarActionChange change, CancellationToken cancellationToken = default);
         Task ValidatePackageAsync(AvatarCharacterPackage package, CancellationToken cancellationToken = default);
     }
     public interface IAvatarMotionCatalog { IReadOnlyList<AvatarActionInfo> AvailableActions { get; } }

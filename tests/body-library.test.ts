@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { loadBodyLibrary, readBodyCatalog, type BodyLibrary } from "../src/main/characters/bodyLibrary";
+import { bodyActionUsage, loadBodyLibrary, readBodyCatalog, type BodyLibrary } from "../src/main/characters/bodyLibrary";
 import { createRuntimeCharacterPackage, withSharedActions } from "../src/main/characters/runtimeCharacterPackage";
 import { bodyTypeSchema, characterPackageManifestSchema } from "../src/shared/characterPackages";
 
-const root = resolve("resources/characters/body-types/stock");
-const stock = await readBodyCatalog(root);
-const girl = stock.profiles[0]!;
+const root = resolve("resources/characters/body-types");
+const catalog = await readBodyCatalog(root);
+const girl = catalog.profiles.find(p => p.bodyType === "girl")!;
 const library: BodyLibrary = { root, profiles: new Map([["girl", girl]]) };
 const minimal = {
   formatVersion: 3, name: "基础形象", version: "1.0.0", model: "avatar.vrm", portrait: "portrait.png",
@@ -30,7 +30,7 @@ describe("application body library", () => {
     const runtime = assemble({ bodyType: undefined, body: { height: body.height, radius: body.radius, standingRootY: body.standingRootY } });
     expect(runtime.bodyType).toBe("girl");
     expect(runtime.body).toEqual(body);
-    expect(runtime.programActionIds).toEqual(girl.actions.map(a => a.id));
+    expect(runtime.programActionIds).toEqual(girl.actions.filter(a => bodyActionUsage(a) === "control").map(a => a.id));
     expect(runtime.idle.base).toBe(girl.actions.find(a => a.key === "idle")!.id);
   });
 
@@ -48,17 +48,26 @@ describe("application body library", () => {
     })).toThrow();
   });
 
-  it("supplies a type-only character, keeps slots stable and isolates shared grants", () => {
+  it("grants interactive and shared actions, but never controls or unused clips", () => {
     const runtime = assemble({});
     expect(runtime.idle.base).toBe(girl.actions.find(a => a.key === "idle")!.id);
     expect(runtime.bodyType).toBe("girl");
     expect(runtime.body).toEqual(girl.body);
-    expect(runtime.programActionIds).toEqual(runtime.actions.map(a => a.id));
-    expect(runtime.aiWhitelist.actions).toEqual([]);
+    expect(runtime.actions.some(a => a.key === "climb-up")).toBe(false);
+    expect(runtime.programActionIds).toContain(girl.actions.find(a => a.key === "jump")!.id);
+    const interactions = runtime.actions.filter(a => !runtime.programActionIds?.includes(a.id));
+    expect(interactions).toHaveLength(21);
+    expect(interactions.find(a => a.key === "nod")?.playback.layer).toBe("head");
+    expect(interactions.find(a => a.key === "greet")?.playback.layer).toBe("upperBody");
+    expect(interactions.find(a => a.key === "think")?.playback).toMatchObject({
+      kind: "loop", layer: "body", enter: join(root, "girl/think-enter.bundle"),
+      motion: join(root, "girl/think.bundle"), exit: join(root, "girl/think-exit.bundle"),
+    });
+    expect(runtime.aiWhitelist.actions).toEqual(interactions.map(a => a.key));
     const walk = runtime.actions.find(a => a.key === "walk")!;
     const shared = withSharedActions(runtime, [{ ...walk, id: randomUUID(), resolvePath: path => path }]);
     expect(shared.actions.filter(a => a.key === "walk")).toEqual([walk]);
-    expect(shared.aiWhitelist.actions).toEqual([shared.actions.at(-1)!.key]);
+    expect(shared.aiWhitelist.actions).toEqual([...runtime.aiWhitelist.actions, shared.actions.at(-1)!.key]);
     expect(shared.programActionIds).toEqual(runtime.programActionIds);
     expect(() => assemble({ bodyType: "loli" })).toThrow(/缺少/);
     expect(() => assemble({ bodyType: "unknown" })).toThrow();
@@ -73,7 +82,7 @@ describe("application body library", () => {
     const fields = { actions: [action, entrance], entrance: "arrival", body: { ...girl.body, height: 1.64 } };
     const runtime = assemble(fields);
     expect(runtime.body?.height).toBe(1.64);
-    expect(runtime.actions).toHaveLength(girl.actions.length + 1);
+    expect(runtime.actions).toHaveLength(girl.actions.filter(a => bodyActionUsage(a) !== "unused").length + 1);
     expect(runtime.actions[0]!.playback.motion).toBe("own/walk.bundle");
     expect(runtime.programActionIds).toContain(runtime.actions[0]!.id);
     expect(runtime.entrance).toBe(runtime.actions[1]!.id);
@@ -98,12 +107,13 @@ describe("application body library", () => {
       const profiles = bodyTypeSchema.options.map(bodyType => ({ ...structuredClone(profile), bodyType }));
       for (const { playback } of profile.actions) await copyFile(join(root, playback.motion), join(source, playback.motion));
       async function install() {
-        await writeFile(join(source, "manifest.json"), JSON.stringify({ ...stock, profiles }));
+        await writeFile(join(source, "manifest.json"), JSON.stringify({ ...catalog, profiles }));
         await promisify(execFile)(process.execPath, ["scripts/body-types.mjs", source, target], { windowsHide: true });
       }
       await install();
       const before = await loadBodyLibrary(target);
       const old = assemble({}, before).actions[0]!.playback.motion;
+      expect(old).toBe(join(target, "girl/idle.bundle"));
       profiles[0]!.actions[0]!.sha256 = "0".repeat(64);
       await expect(install()).rejects.toThrow();
       expect(await loadBodyLibrary(target)).toEqual(before);

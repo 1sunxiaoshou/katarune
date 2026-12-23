@@ -86,10 +86,15 @@ export class AvatarService {
     if (this.state.binding?.characterId !== characterId || this.state.phase !== "ready") return;
     await this.rebind(this.state.binding, pack);
   }
-  async updateSharedAction(
+  activeActionsFor(characterId: string) {
+    return this.state.phase === "ready" && this.state.binding?.characterId === characterId
+      ? this.activePackage : undefined;
+  }
+
+  async updateAction(
     characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage, actionId: string,
   ): Promise<void> {
-    if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再调整共享动作。");
+    if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再调整动作。");
     if (this.starting) await this.starting;
     if (this.switching) await this.switching;
     if (this.state.binding?.characterId !== characterId || this.state.phase !== "ready") return;
@@ -97,13 +102,16 @@ export class AvatarService {
     if (!isDeepStrictEqual(this.activePackage, previous) || previous.id !== candidate.id || previous.model !== candidate.model)
       throw new Error("当前形象已变化，请刷新后重试。");
     const action = candidate.actions.find(item => item.id === actionId);
+    const enabled = !!action && candidate.aiWhitelist.actions.includes(action.key);
+    const shared = !action || !previous.actions.some(a => a.id === actionId);
     const socket = this.socket;
     const epoch = this.bindingEpoch;
-    const update = this.request("update-shared-action", JSON.stringify({
-      packageId: candidate.id, actionId, enabled: !!action, action,
+    const update = this.request("update-action", JSON.stringify({
+      packageId: candidate.id, actionId, enabled, shared, ...(shared && enabled && { action }),
     }), new AbortController().signal).then(() => {
       if (this.socket !== socket || this.bindingEpoch !== epoch) throw new Error("角色连接已切换。");
       this.activePackage = candidate;
+      this.changed();
       return this.status;
     });
     this.switching = update;
@@ -119,11 +127,31 @@ export class AvatarService {
   onWindowState: ((state: AvatarWindowReport) => void) | undefined;
   onDesktopChanged: (() => void) | undefined;
   presentation: AvatarPresentation | null = null;
+  // Unity keeps retiring shared clips in its loaded catalog until their last sample.
+  // Public menus and tools use only the committed grants.
+  private actionInUse(id: string) {
+    return this.capabilities?.actions.some(a => a.id === id) ||
+      [...this.dances.values()].some(d => d.actionId === id && (!d.state || !danceTerminal(d.state.state)));
+  }
+
+  private readonly releaseCallbacks = new Map<string, () => void>();
+  afterActionRelease(id: string, cleanup: () => void) {
+    if (this.actionInUse(id)) this.releaseCallbacks.set(id, cleanup);
+    else cleanup();
+  }
+  private collectReleasedActions() {
+    for (const [id, cleanup] of this.releaseCallbacks) {
+      if (this.actionInUse(id)) continue;
+      this.releaseCallbacks.delete(id);
+      cleanup();
+    }
+  }
+
   get desktopCapabilities() {
-    const hidden = this.activePackage?.programActionIds;
-    if (!this.capabilities || !hidden?.length) return this.capabilities ?? null;
-    const ids = new Set(hidden);
-    return { ...this.capabilities, actions: this.capabilities.actions.filter(a => !ids.has(a.id)) };
+    const pack = this.activePackage;
+    if (!this.capabilities || !pack) return this.capabilities ?? null;
+    const allowed = new Set(pack.aiWhitelist.actions);
+    return { ...this.capabilities, actions: this.capabilities.actions.filter(a => a.key && allowed.has(a.key)) };
   }
   get inputLevel() { return this.voiceLevel; }
   setVoiceDesired(enabled: boolean): void {
@@ -133,8 +161,8 @@ export class AvatarService {
   videoSettings?: import("../../shared/avatarVideo").AvatarVideo;
 
   desktopCommand(operation: string, value: string): Promise<string> {
-    if (operation === "desktop-action" && this.activePackage?.programActionIds?.includes(value))
-      return Promise.reject(new Error("基础动作由移动和待机系统控制。"));
+    if (operation === "desktop-action" && value !== "none" && this.activePackage && !this.desktopCapabilities?.actions.some(a => a.id === value))
+      return Promise.reject(new Error("该动作未启用或不可用。"));
     const dance = operation === "desktop-action" ? this.capabilities?.actions.find(action => action.id === value && action.kind === "performance") : undefined;
     return this.request(operation, value, new AbortController().signal, "", dance ? { actionId: dance.id, action: dance.label } : undefined);
   }
@@ -335,6 +363,7 @@ export class AvatarService {
                 return;
               } else if (reply.type === "ready") {
                 this.capabilities = reply.capabilities;
+                this.collectReleasedActions();
                 if (this.state.phase === "starting") {
                   this.activePackage = startupPackage;
                   this.voiceDesired = enableMicrophone;
@@ -352,6 +381,7 @@ export class AvatarService {
                 diagnostic(reply.status === "failed" ? "error" : "info", `dance.${reply.status}`, { performanceId: reply.id, bindingEpoch: this.bindingEpoch }, undefined, this.diagnosticSource);
                 const dance = this.dances.get(reply.id);
                 if (dance?.actionId === reply.actionId) this.updateDance(reply.id, reply.status, reply.status === "failed" ? reply.error || "舞蹈播放失败。" : undefined);
+                this.collectReleasedActions();
               } else if (reply.type === "playback") {
                 if (!this.activeRuns.has(reply.runId) || this.state.phase !== "ready") continue;
                 diagnostic("info", `playback.${reply.state}`, { runId: reply.runId }, undefined, this.diagnosticSource);
@@ -535,6 +565,7 @@ export class AvatarService {
     child?.kill();
     for (const run of speechRuns) void run.dispose().catch(() => {});
     this.capabilities = undefined;
+    this.collectReleasedActions();
     this.state = { phase: "stopped", binding: null, error: null };
     return this.status;
   }
@@ -577,13 +608,26 @@ export class AvatarService {
     const current = () => {
       if (this.presentation?.sceneType === "world")
         throw new Error("世界仅支持手动控制，请切换到舞台后再安排角色动作。");
-      if (this.socket !== socket || this.capabilities !== capabilities || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready")
+      if (this.socket !== socket || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready" ||
+        !this.activePackage || !this.capabilities || (this.capabilities !== capabilities &&
+          (!isDeepStrictEqual(this.capabilities.expressionOptions ?? [], capabilities.expressionOptions ?? []) ||
+           !isDeepStrictEqual(this.capabilities.expressions, capabilities.expressions))))
         throw new Error("角色连接已改变。");
     };
     const grants = this.activePackage?.aiWhitelist;
     if (!grants) return {};
-    const permitted = capabilities.actions.filter(action =>
-      !action.idle && action.key && grants.actions.includes(action.key));
+    const permitted = this.desktopCapabilities?.actions ?? [];
+    // A tool may outlive a single-action update. Recheck only the selected actions.
+    const requireEnabled = (ids: (string | null)[]) => {
+      if (this.capabilities === capabilities && this.activePackage?.aiWhitelist === grants) return;
+      const available = this.desktopCapabilities?.actions ?? [];
+      for (const id of ids) {
+        if (!id) continue;
+        const oldKey = permitted.find(a => a.id === id)?.key;
+        if (!oldKey || !available.some(a => a.id === id && a.key === oldKey))
+          throw new Error("该动作未启用或不可用。");
+      }
+    };
     const actions = permitted.filter(action => action.kind !== "performance");
     const dances = permitted.filter(action => action.kind === "performance");
     const options = capabilities.expressionOptions?.filter(item => grants.expressions.includes(item.key)) ?? [];
@@ -631,6 +675,7 @@ export class AvatarService {
             sentence: step.sentence ?? undefined,
             action: step.action ? actions.find(action => actionSelector(action) === step.action)!.id : null,
           })) };
+          requireEnabled(resolved.steps.map(step => step.action));
           const performanceId = await executeRequest("performance", JSON.stringify(resolved), signal, toolCallId);
           current();
           return { status: "accepted", performanceId, steps: resolved.steps.map(step => ({
@@ -664,6 +709,7 @@ export class AvatarService {
           signal.throwIfAborted();
           const dance = dances.find(dance => actionSelector(dance) === action);
           if (!dance) throw new Error("当前角色未授权该演出。");
+          requireEnabled([dance.id]);
           const performanceId = await executeRequest("dance", dance.id, new AbortController().signal, toolCallId, { actionId: dance.id, action: dance.label });
           current();
           return { status: "accepted" as const, performanceId, action: dance.label };
@@ -855,7 +901,7 @@ export class AvatarService {
       };
       const timer = setTimeout(() => {
         this.fail(operation === "session-reset" ? "桌宠会话切换超时。" : "角色执行超时。");
-      }, operation === "session-reset" ? 5_000 : operation === "load-package" || operation === "update-shared-action" || operation === "dance" ? 120_000 : 600_000);
+      }, operation === "session-reset" ? 5_000 : operation === "load-package" || operation === "update-action" || operation === "dance" ? 120_000 : 600_000);
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);

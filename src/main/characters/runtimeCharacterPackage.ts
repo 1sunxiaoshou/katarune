@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { resolveBody, type BodyLibrary } from "./bodyLibrary.ts";
 import { OperationRejected } from "../diagnostics/operationRejected.ts";
 import type {
@@ -49,13 +50,15 @@ export function disambiguateActionKey(
   return candidate;
 }
 
-export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath): ActionPlayback {
+export const ACTION_BLEND_SECONDS = 0.2;
+
+export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath, control = false): ActionPlayback {
   const layer = playback.layer ?? "body";
   const common = {
     motion: resolvePath(playback.motion),
     layer,
     blending: playback.blending ?? (layer === "head" ? "additive" : "override"),
-    blendSeconds: playback.blendSeconds ?? 0.2,
+    blendSeconds: control ? playback.blendSeconds ?? ACTION_BLEND_SECONDS : ACTION_BLEND_SECONDS,
   } as const;
 
   if (playback.kind === "performance") {
@@ -107,19 +110,24 @@ export function createRuntimeCharacterPackage(
   resolvePath: ResolvePath,
   library?: BodyLibrary,
 ): RuntimeCharacterPackage {
-  // Keep the source manifest intact. The application supplies the default rig profile
-  // when assembling a VRM, including packages imported before bodyType was available.
+  // Untyped VRMs use the default rig without modifying the package manifest.
   const bodyType = pack.manifest.bodyType ?? (library && pack.manifest.model.toLowerCase().endsWith(".vrm") ? "girl" : undefined);
   const { manifest, inherited, programActionIds } = resolveBody(
     { ...pack, manifest: { ...pack.manifest, bodyType } }, library,
   );
+  const controlIds = new Set(programActionIds);
+  const controlKeys = new Set([manifest.idle?.base, manifest.body?.walk?.action,
+    ...(manifest.body?.gaits ?? []).map(gait => gait.action)]);
+  for (const action of pack.actions) if (controlKeys.has(action.key)) controlIds.add(action.id);
   const actions = pack.actions.map(action => ({
     ...action,
-    playback: resolvePlayback(action.playback, resolvePath),
+    playback: resolvePlayback(action.playback, resolvePath, controlIds.has(action.id)),
   }));
 
-  for (const action of inherited)
-    actions.push({ ...action, playback: resolvePlayback(action.playback, path => path) });
+  if (library) {
+    for (const action of inherited)
+      actions.push({ ...action, playback: resolvePlayback(action.playback, path => join(library.root, path), controlIds.has(action.id)) });
+  }
 
   const actionId = (key: string) => {
     const action = actions.find(action => action.key === key);
@@ -145,9 +153,12 @@ export function createRuntimeCharacterPackage(
     // motion table as JSON so Unity can preserve optional fields and reject unknowns.
     ...(pack.manifest.native?.motion ? { originalMotionJson: JSON.stringify(pack.manifest.native.motion) } : {}),
     ...(manifest.entrance ? { entrance: actionId(manifest.entrance) } : {}),
-    ...(programActionIds ? { programActionIds } : {}),
+    programActionIds: [...controlIds],
     expressions: manifest.expressions,
-    aiWhitelist: manifest.aiWhitelist,
+    aiWhitelist: {
+      actions: actions.filter(a => !controlIds.has(a.id)).map(a => a.key),
+      expressions: manifest.aiWhitelist.expressions,
+    },
     ...(manifest.body ? { body: manifest.body } : {}),
     actions,
     idle: {

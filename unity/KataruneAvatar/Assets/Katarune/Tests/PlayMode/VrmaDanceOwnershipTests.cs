@@ -20,7 +20,7 @@ namespace Katarune.Avatar.Tests
         public IEnumerator DanceOwnsFaceAndGazeReleasesGeneratedIdleAndRestoresOrdinaryBehavior()
         {
             var modelPath = AvatarDefaultAssets.EditorModelPath(Application.dataPath);
-            var bodyPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../..", "resources", "characters", "body-types", "stock", "girl", "idle.bundle"));
+            var bodyPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../..", "resources", "characters", "body-types", "girl", "idle.bundle"));
             if (!File.Exists(modelPath) || !File.Exists(bodyPath)) Assert.Ignore("Default local VRM and native idle required.");
             var bytes = File.ReadAllBytes(modelPath);
             // Register a synthetic custom binding in the SDK's parsed VRM data before runtime creation.

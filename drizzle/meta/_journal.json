@@ -257,43 +257,8 @@
     {
       "idx": 36,
       "version": "6",
-      "when": 1796736000000,
-      "tag": "0036_character_asset_libraries",
-      "breakpoints": true
-    },
-    {
-      "idx": 37,
-      "version": "6",
-      "when": 1797235200000,
-      "tag": "0037_character_body_source",
-      "breakpoints": true
-    },
-    {
-      "idx": 38,
-      "version": "6",
-      "when": 1797379200000,
-      "tag": "0038_shared_actions",
-      "breakpoints": true
-    },
-    {
-      "idx": 39,
-      "version": "6",
-      "when": 1797429600000,
-      "tag": "0039_character_prefab",
-      "breakpoints": true
-    },
-    {
-      "idx": 40,
-      "version": "6",
-      "when": 1797436800000,
-      "tag": "0040_character_shared_actions",
-      "breakpoints": true
-    },
-    {
-      "idx": 41,
-      "version": "6",
       "when": 1797523200000,
-      "tag": "0041_package_only_characters",
+      "tag": "0036_character_asset_libraries",
       "breakpoints": true
     }
   ]

@@ -22,10 +22,10 @@ export function registerCharacterPackageHandlers(
   const binding = new Set<string>();
   async function applySelection(
     characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage,
-    commit: () => void, sharedActionId?: string,
+    commit: () => void, changedActionId?: string,
   ) {
-    const apply = (from: RuntimeCharacterPackage, to: RuntimeCharacterPackage) => sharedActionId
-      ? avatar.updateSharedAction(characterId, from, to, sharedActionId)
+    const apply = (from: RuntimeCharacterPackage, to: RuntimeCharacterPackage) => changedActionId
+      ? avatar.updateAction(characterId, from, to, changedActionId)
       : avatar.switchPackage(characterId, to);
     await apply(previous, candidate);
     try {
@@ -44,27 +44,51 @@ export function registerCharacterPackageHandlers(
     const { characterId, packageId } = parseRequest(actionScopeSchema, value);
     return service.actionLibrary(characterId, packageId);
   });
+  // Serialize writes against the runtime snapshot. A delete can affect a different
+  // character from the one open in the editor.
+  let writes = Promise.resolve();
+  function enqueue(change: () => Promise<void>) {
+    const operation = writes.then(change);
+    writes = operation.catch(() => {});
+    return operation.then(() => ({ success: true as const }));
+  }
   diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.deleteAction, (_event, value: unknown) => {
-    service.deleteSharedAction(parseRequest(avatarActionSchema.shape.id, value));
-    return { success: true };
+    const id = parseRequest(avatarActionSchema.shape.id, value);
+    return enqueue(async () => {
+      const remove = () => service.deleteSharedAction(id, cleanup => avatar.afterActionRelease(id, cleanup));
+      const current = avatar.status.binding?.characterId;
+      if (!current || !db.enabledSharedActionIds(current).includes(id)) return remove();
+      if (binding.has(current)) throw new OperationRejected("operation-in-progress");
+      binding.add(current);
+      try {
+        const previous = avatar.activeActionsFor(current) ?? service.runtimeForCharacter(current);
+        const candidate = service.changeAction(previous, { actionId: id, enabled: false });
+        await applySelection(current, previous, candidate, remove, id);
+      } finally { binding.delete(current); }
+    });
   });
-  diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.toggleAction, async (_event, value: unknown) => {
+  diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.toggleAction, (_event, value: unknown) => {
     const change = parseRequest(toggleActionSchema, value);
-    const { characterId, packageId, actionId, enabled } = change;
-    if (binding.has(characterId)) throw new OperationRejected("operation-in-progress");
-    service.checkSelection(characterId, packageId);
-    const release = service.retain(packageId);
-    binding.add(characterId);
-    try {
-      const previous = service.runtimeForCharacter(characterId);
-      const candidate = service.runtime(packageId, characterId, change);
-      await applySelection(characterId, previous, candidate,
-        () => db.setSharedAction(characterId, packageId, actionId, enabled), actionId);
-      return { success: true };
-    } finally {
-      binding.delete(characterId);
-      release();
-    }
+    return enqueue(async () => {
+      const { characterId, packageId, actionId, enabled } = change;
+      if (binding.has(characterId)) throw new OperationRejected("operation-in-progress");
+      service.checkSelection(characterId, packageId);
+      const release = service.retain(packageId);
+      binding.add(characterId);
+      try {
+        const previous = avatar.activeActionsFor(characterId) ?? service.runtimeForCharacter(characterId);
+        if (previous.id !== packageId) throw new OperationRejected("ownership-mismatch");
+        const target = service.builtinTarget(previous, actionId);
+        const candidate = service.changeAction(previous, change);
+        await applySelection(characterId, previous, candidate, () => {
+          if (target) db.setBuiltinAction(characterId, packageId, target, enabled);
+          else db.setSharedAction(characterId, packageId, actionId, enabled);
+        }, actionId);
+      } finally {
+        binding.delete(characterId);
+        release();
+      }
+    });
   });
   diagnosticIpcMain.handle(PACKAGE_CHANNELS.list, () => service.list());
   diagnosticIpcMain.handle(PACKAGE_CHANNELS.detail, (_event, value: unknown) =>

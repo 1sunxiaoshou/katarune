@@ -160,8 +160,9 @@ describe("Unity local control bridge", () => {
         { key: "secret-face", name: "隐藏表情", description: "私有" },
       ],
     }, undefined, { actions: ["wave", "song"], expressions: ["shy"] }, ["2"]);
-    expect(service.desktopCapabilities?.actions.map(action => action.id)).toEqual(["1", "3", "4"]);
-    await expect(service.desktopCommand("desktop-action", "2")).rejects.toThrow("基础动作");
+    expect(service.desktopCapabilities?.actions.map(action => action.id)).toEqual(["1", "3"]);
+    await expect(service.desktopCommand("desktop-action", "2")).rejects.toThrow("未启用");
+    await expect(service.desktopCommand("desktop-action", "4")).rejects.toThrow("未启用");
     expect(requests).toHaveLength(0);
     expect(service.desktopCapabilities?.expressions).toContain("secret-face");
     expect(tools.avatar_perform!.description).toContain("受到表扬");
@@ -423,10 +424,10 @@ describe("Unity local control bridge", () => {
     const key = "shared-" + id;
     const action = { id, key, name: "挥手", description: "", playback: { kind: "oneShot" as const, motion: "wave.vrma" } };
     const candidate = { ...base, actions: [action], aiWhitelist: { actions: [key], expressions: [] } };
-    const update = service.updateSharedAction(binding.characterId, base, candidate, id);
+    const update = service.updateAction(binding.characterId, base, candidate, id);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0]!.operation).toBe("update-shared-action");
-    expect(JSON.parse(requests[0]!.value)).toEqual({ packageId: base.id, actionId: id, enabled: true, action });
+    expect(requests[0]!.operation).toBe("update-action");
+    expect(JSON.parse(requests[0]!.value)).toEqual({ packageId: base.id, actionId: id, enabled: true, shared: true, action });
     socket.write(JSON.stringify({ type: "ready", capabilities: {
       actions: [{ id, key, label: action.name }], expressions: [],
     } }) + "\n");
@@ -436,6 +437,32 @@ describe("Unity local control bridge", () => {
     service.configurePackages(() => candidate);
     await service.start(binding);
     expect(requests).toHaveLength(1);
+  });
+
+  it("revokes only the removed action and retains its files until the Player releases it", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    const key = "shared-" + id;
+    const wave = { id: "1", key: "wave", label: "Wave" };
+    const { service, socket, requests, invoke } = await launch({
+      actions: [wave, { id, key, label: "Clap" }], expressions: [],
+    }, undefined, { actions: ["wave", key], expressions: [] });
+    const previous = service.activeActionsFor(binding.characterId)!;
+    const candidate = { ...previous, aiWhitelist: { actions: ["wave"], expressions: [] } };
+    const update = service.updateAction(binding.characterId, previous, candidate, id);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
+    await update;
+    const cleanup = vi.fn();
+    service.afterActionRelease(id, cleanup);
+    expect(cleanup).not.toHaveBeenCalled();
+    await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:" + key }] })).rejects.toThrow("未启用");
+    await expect(service.desktopCommand("desktop-action", id)).rejects.toThrow("未启用");
+    socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [wave], expressions: [] } }) + "\n");
+    await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
+    const other = invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave" }] });
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    socket.write(JSON.stringify({ type: "result", id: requests[1]!.id, ok: true }) + "\n");
+    await expect(other).resolves.toMatchObject({ status: "accepted" });
   });
 
   it("refreshes shared action and dance grants for another partner on the same package", async () => {
@@ -484,7 +511,7 @@ describe("Unity local control bridge", () => {
     }
     await switching;
     expect(service.createTools(binding, new AbortController().signal)).toEqual({});
-    expect(service.desktopCapabilities?.actions).toHaveLength(1);
+    expect(service.desktopCapabilities?.actions).toHaveLength(0);
   });
   it("keeps the Player and old catalog ready when a package candidate fails", async () => {
     const { service, socket, requests } = await launch();

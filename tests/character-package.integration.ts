@@ -19,7 +19,7 @@ import {
 } from "../src/main/ai/providerDefinitions";
 import { characterPackageManifestSchema, DEFAULT_PACKAGE_ID, type PackageProgress, type RuntimeCharacterPackage } from "../src/shared/characterPackages";
 import { packageZip } from "./packageZip";
-import { loadBodyLibrary } from "../src/main/characters/bodyLibrary";
+import { bodyActionUsage, loadBodyLibrary } from "../src/main/characters/bodyLibrary";
 import { parseActionPackManifest } from "../src/main/characters/packageArchive";
 import { writePackageZip } from "../src/main/characters/zipWriter";
 import { packageAnimationFiles, packageAudioFiles, packageCameraFiles, packageSubtitleFiles } from "../src/shared/characterPackages";
@@ -98,48 +98,60 @@ void app
       const builtinRuntime = service.runtime(DEFAULT_PACKAGE_ID);
       const library = await loadBodyLibrary(join(images, "body-types"));
       const girl = library.profiles.get("girl")!;
+      const activeClips = girl.actions.filter(a => bodyActionUsage(a) !== "unused");
+      const interactive = activeClips.filter(a => a.interactive).map(a => a.key);
       assert.deepEqual(builtin.actions.map(a => a.key).sort(), ["idle-variation-01", "idle-variation-02"]);
       assert.equal(builtin.manifest.bodyType, "girl");
       assert.ok(builtinRuntime.body?.gaits?.length);
       assert.equal(builtinRuntime.model, join(images, "default-package/avatar/model.vrm"));
-      assert.equal(builtinRuntime.actions.length, girl.actions.length + 2);
-      assert.deepEqual(builtinRuntime.aiWhitelist.actions, []);
+      assert.equal(builtinRuntime.actions.length, activeClips.length + 2);
+      assert.deepEqual(builtinRuntime.aiWhitelist.actions, ["idle-variation-01", "idle-variation-02", ...interactive]);
       assert.equal(builtinRuntime.aiWhitelist.expressions.length, 5);
       assert.equal(builtinRuntime.actions.find(a => a.id === builtinRuntime.idle.base)?.playback.motion,
-        join(library.root, girl.actions.find(a => a.key === "idle")!.playback.motion));
+        join(library.root, activeClips.find(a => a.key === "idle")!.playback.motion));
       assert.deepEqual(builtinRuntime.idle.variations.map(id => builtinRuntime.actions.find(a => a.id === id)?.key),
         ["idle-variation-01", "idle-variation-02"]);
       assert.deepEqual(builtinRuntime.bindings, []);
       const partner = db.listCharacters().characters[0]!;
-      for (const [key, count] of [["daily", 5], ["interaction", 16], ["dance", 2]] as const) {
-        const dir = join(images, "../shared-actions", key);
+      const catalog = service.actionLibrary(partner.id, DEFAULT_PACKAGE_ID);
+      assert.equal(catalog.filter(a => a.source === "body" && a.enabled).length, 21);
+      assert.equal(catalog.filter(a => a.source === "package" && a.enabled).length, 2);
+      assert.ok(catalog.every(a => !("playback" in a)));
+      for (const key of ["clap", "idle-variation-01"]) {
+        const action = catalog.find(a => a.key === key)!;
+        const target = service.builtinTarget(builtinRuntime, action.id)!;
+        const candidate = service.changeAction(builtinRuntime, { actionId: action.id, enabled: false });
+        db.setBuiltinAction(partner.id, DEFAULT_PACKAGE_ID, target, false);
+        assert.deepEqual(service.runtimeForCharacter(partner.id), candidate);
+        assert.ok(!candidate.aiWhitelist.actions.includes(key));
+        assert.equal(service.actionLibrary(partner.id, DEFAULT_PACKAGE_ID).find(a => a.key === key)?.enabled, false);
+        db.setBuiltinAction(partner.id, DEFAULT_PACKAGE_ID, target, true);
+        assert.deepEqual(service.runtimeForCharacter(partner.id), builtinRuntime);
+      }
+      {
+        const dir = join(images, "../shared-actions");
         const data = await readFile(join(dir, "manifest.json"), "utf8");
         const manifest = parseActionPackManifest(data);
         const paths = [...packageAnimationFiles(manifest), ...packageAudioFiles(manifest),
           ...packageSubtitleFiles(manifest), ...packageCameraFiles(manifest)];
-        const zip = join(directory, key + ".zip");
+        const zip = join(directory, "default-actions.zip");
         await writePackageZip([{ name: "manifest.json", data },
           ...paths.map(name => ({ name, filePath: join(dir, name) }))], zip, directory);
         const imported = await service.importActionPack(zip, randomUUID(), () => {});
-        assert.equal(imported.length, count);
-        assert.ok(imported.every(a => !a.builtin && !builtinRuntime.actions.some(b => b.key === a.key)));
+        assert.equal(imported.length, 2);
+        assert.ok(imported.every(a => !builtinRuntime.actions.some(b => b.key === a.key)));
         assert.deepEqual(service.runtime(DEFAULT_PACKAGE_ID, partner.id), builtinRuntime);
         for (const action of imported) db.setSharedAction(partner.id, DEFAULT_PACKAGE_ID, action.id, true);
         const enabled = service.runtimeForCharacter(partner.id);
-        assert.equal(enabled.aiWhitelist.actions.length, count);
+        assert.equal(enabled.aiWhitelist.actions.length, builtinRuntime.aiWhitelist.actions.length + 2);
         assert.deepEqual(enabled.body, builtinRuntime.body);
         for (const action of imported) {
           const loaded = enabled.actions.find(a => a.id === action.id)!;
           assert.ok(enabled.aiWhitelist.actions.includes(loaded.key));
           const playback = loaded.playback;
-          if (action.key === "nod") assert.equal(playback.layer, "head");
-          if (action.key === "greet") assert.equal(playback.layer, "upperBody");
-          if (action.key === "think") assert.equal(playback.layer, "body");
-          if (key === "dance") {
-            assert.ok(playback.kind === "performance" && playback.camera?.kind === "track");
-            assert.equal(playback.camera.referenceHeight, action.key === "sad-water" ? 1.7653304392347835 : 1.6553590819239616);
-            assert.ok([playback.audio, playback.subtitles, playback.motion, playback.camera.file].every(path => path && existsSync(path)));
-          }
+          assert.ok(playback.kind === "performance" && playback.camera?.kind === "track");
+          assert.equal(playback.camera.referenceHeight, action.key === "sad-water" ? 1.7653304392347835 : 1.6553590819239616);
+          assert.ok([playback.audio, playback.subtitles, playback.motion, playback.camera.file].every(path => path && existsSync(path)));
           db.setSharedAction(partner.id, DEFAULT_PACKAGE_ID, action.id, false);
           service.deleteSharedAction(action.id);
         }
@@ -229,7 +241,7 @@ void app
       const resolved = service.runtime(typed.id);
       assert.equal(resolved.prefab, true);
       assert.deepEqual(resolved.body, girl.body);
-      assert.deepEqual(resolved.programActionIds, girl.actions.map(a => a.id));
+      assert.deepEqual(resolved.programActionIds, activeClips.filter(a => !a.interactive).map(a => a.id));
       assert.equal((await release("2.0.0")).id, typed.id);
       assert.equal(service.list().filter(p => p.manifest.native?.packageId === packageId).length, 1);
       for (const c of owners) {
@@ -510,8 +522,7 @@ void app
       );
       await reopenedService.initialize();
       assert.ok(reopenedService.listModels().some((m) => m.builtin && m.id === "builtin:default"));
-      assert.deepEqual(reopenedService.listActions().filter(a => a.builtin).map(a => a.key).sort(),
-        ["idle-variation-01", "idle-variation-02"]);
+      assert.deepEqual(db.listStoredAvatarActions(), []);
       const importedZip = join(directory, "imported-char.zip");
       await writeFile(
         importedZip,
@@ -557,17 +568,17 @@ void app
       assert.ok(importedChar.packageId !== DEFAULT_PACKAGE_ID);
       const assembledRuntime = reopenedService.runtimeForCharacter(importedChar.id);
       assert.equal(assembledRuntime.bodyType, "girl");
-      assert.deepEqual(assembledRuntime.programActionIds, girl.actions.map(a => a.id));
-      assert.deepEqual(assembledRuntime.actions.map(a => a.key), ["wave", ...girl.actions.map(a => a.key)]);
+      assert.deepEqual(assembledRuntime.programActionIds, activeClips.filter(a => !a.interactive).map(a => a.id));
+      assert.deepEqual(assembledRuntime.actions.map(a => a.key), ["wave", ...activeClips.map(a => a.key)]);
       assert.equal(assembledRuntime.body?.standingRootY, -0.01);
-      assert.deepEqual(assembledRuntime.aiWhitelist, { actions: ["wave"], expressions: ["smile"] });
+      assert.deepEqual(assembledRuntime.aiWhitelist, { actions: ["wave", ...interactive], expressions: ["smile"] });
       assert.deepEqual(assembledRuntime.expressions.map(e => e.key), ["smile", "shy"]);
       const sameBody = await reopenedService.importCharacterFromPackage(importedZip, randomUUID(), () => {});
       assert.notEqual(sameBody.id, importedChar.id);
       assert.equal(sameBody.packageId, importedChar.packageId);
       assert.equal(reopenedService.detail(assembledRuntime.id).referenceCount, 2);
       await reopenedService.initialize();
-      assert.ok(!reopenedService.listActions().some((action) => action.name === "新招手"));
+      assert.ok(!db.listStoredAvatarActions().some((action) => action.name === "新招手"));
       assert.ok(!reopenedService.listModels().some((model) => model.name === "导入新角色"));
       assert.deepEqual(reopenedService.runtimeForCharacter(importedChar.id), assembledRuntime);
       db.bindCharacterPackage(role.id, assembledRuntime.id);
@@ -606,21 +617,45 @@ void app
       const { id: owner } = importedChar;
       const packId = assembledRuntime.id;
       assert.deepEqual(reopenedService.runtimeForCharacter(owner), assembledRuntime);
-      for (const action of shared) db.setSharedAction(owner, packId, action.id, true);
+      let incremental = assembledRuntime;
+      for (const action of [...shared].reverse()) {
+        incremental = reopenedService.changeAction(incremental, { actionId: action.id, enabled: true });
+        db.setSharedAction(owner, packId, action.id, true);
+        assert.deepEqual(incremental, reopenedService.runtimeForCharacter(owner));
+      }
+      const clap = assembledRuntime.actions.find(a => a.key === "clap")!;
+      const perBody = reopenedService.builtinTarget(assembledRuntime, clap.id)!;
+      const perPack = reopenedService.builtinTarget(assembledRuntime, assembledRuntime.actions[0]!.id)!;
+      db.setBuiltinAction(owner, packId, perBody, false);
+      db.setBuiltinAction(owner, packId, perPack, false);
+      assert.deepEqual(reopenedService.runtimeForCharacter(sameBody.id), assembledRuntime);
+      db.bindCharacterPackage(owner, DEFAULT_PACKAGE_ID);
+      const otherPack = reopenedService.runtimeForCharacter(owner);
+      assert.ok(!otherPack.aiWhitelist.actions.includes("clap"));
+      assert.ok(otherPack.aiWhitelist.actions.includes("idle-variation-01"));
+      db.bindCharacterPackage(owner, packId);
+      assert.ok(!reopenedService.runtimeForCharacter(owner).aiWhitelist.actions.includes("wave"));
       const restarted = openDatabase(options);
       try {
+        const disabled = restarted.disabledActionKeys(owner, packId, "girl");
+        assert.deepEqual([...disabled.body], [clap.id]);
+        assert.deepEqual([...disabled.pack], ["wave"]);
+        assert.equal(restarted.disabledActionKeys(owner, DEFAULT_PACKAGE_ID, "lady").body.size, 0);
         assert.deepEqual(restarted.enabledSharedActionIds(owner).sort(), shared.map(a => a.id).sort());
       } finally {
         restarted.close();
       }
+      db.setBuiltinAction(owner, packId, perBody, true);
+      db.setBuiltinAction(owner, packId, perPack, true);
       const combined = reopenedService.runtimeForCharacter(owner);
-      assert.equal(combined.actions.length, girl.actions.length + 3);
+      assert.deepEqual(combined, incremental);
+      assert.equal(combined.actions.length, activeClips.length + 3);
       assert.equal(new Set(combined.actions.map(a => a.key)).size, combined.actions.length);
       assert.deepEqual(combined.programActionIds, assembledRuntime.programActionIds);
-      const authored = combined.actions.filter(a => !combined.programActionIds?.includes(a.id));
+      const authored = combined.actions.filter(a => !activeClips.some(slot => slot.id === a.id));
       assert.equal(authored.length, 3);
       assert.ok(authored.every(a => a.playback.motion === assembledRuntime.actions[0]!.playback.motion));
-      assert.deepEqual(combined.aiWhitelist.actions, authored.map(a => a.key));
+      assert.deepEqual(combined.aiWhitelist.actions, [...assembledRuntime.aiWhitelist.actions, ...authored.slice(1).map(a => a.key)]);
       assert.ok(!combined.aiWhitelist.actions.includes("jump"));
       assert.deepEqual(combined.body, assembledRuntime.body);
       assert.deepEqual(combined.aiWhitelist.expressions, assembledRuntime.aiWhitelist.expressions);
@@ -633,17 +668,15 @@ void app
         const current = changedBody.actions.find(a => a.id === action.id)!;
         assert.ok(changedBody.aiWhitelist.actions.includes(current.key));
       }
-      assert.equal(reopenedService.actionLibrary(owner, DEFAULT_PACKAGE_ID).filter(a => a.enabled).length, 2);
+      assert.equal(reopenedService.actionLibrary(owner, DEFAULT_PACKAGE_ID).filter(a => a.source === "shared" && a.enabled).length, 2);
       db.setSharedAction(owner, DEFAULT_PACKAGE_ID, shared[0]!.id, false);
-      assert.throws(() => reopenedService.deleteSharedAction(shared[1]!.id), /停用/);
       assert.throws(() => db.setSharedAction(owner, packId, shared[0]!.id, false));
       db.bindCharacterPackage(owner, packId);
       assert.deepEqual(db.enabledSharedActionIds(owner), [shared[1]!.id]);
       db.setSharedAction(owner, packId, shared[0]!.id, true);
       assert.deepEqual(reopenedService.runtimeForCharacter(owner), combined);
-      const enabled = reopenedService.actionLibrary(owner, packId).filter(a => a.enabled);
+      const enabled = reopenedService.actionLibrary(owner, packId).filter(a => a.source === "shared" && a.enabled);
       assert.equal(enabled.length, 2);
-      assert.deepEqual(enabled[0]!.usedBy, [importedChar.name]);
       assert.ok(enabled.every(entry => entry.available && !("resources" in entry)));
 
       // Export and re-import round-trip.
@@ -657,15 +690,17 @@ void app
       assert.equal(roundTripped.name, "导入新角色");
       assert.equal(roundTripped.systemPrompt, "温柔又可靠的伙伴。");
       const roundTripRuntime = reopenedService.runtimeForCharacter(roundTripped.id);
-      assert.deepEqual(roundTripRuntime.actions.map(a => a.name), ["新招手", ...girl.actions.map(a => a.name)]);
+      assert.deepEqual(roundTripRuntime.actions.map(a => a.name), ["新招手", ...activeClips.map(a => a.name)]);
       assert.deepEqual(roundTripRuntime.programActionIds, assembledRuntime.programActionIds);
       assert.deepEqual(db.fetchCharacterPackage(roundTripRuntime.id).actions.map(a => a.name), ["新招手"]);
       assert.deepEqual(roundTripRuntime.body, assembledRuntime.body);
       assert.deepEqual(roundTripRuntime.aiWhitelist, assembledRuntime.aiWhitelist);
       assert.deepEqual(roundTripRuntime.expressions, assembledRuntime.expressions);
       for (const action of shared) {
-        db.setSharedAction(owner, packId, action.id, false);
+        db.setSharedAction(sameBody.id, packId, action.id, true);
         reopenedService.deleteSharedAction(action.id);
+        for (const characterId of [owner, sameBody.id])
+          assert.ok(!db.enabledSharedActionIds(characterId).includes(action.id));
       }
       assert.ok(existsSync(assembledRuntime.actions[0]!.playback.motion));
       assert.deepEqual(reopenedService.runtimeForCharacter(owner), assembledRuntime);
@@ -763,7 +798,6 @@ void app
         description: "表达开心的原地跳跃",
         kind: "oneShot",
         layer: "body",
-        blendSeconds: 0.25,
         motionPath: singleMotion,
       });
       failValidation = false;
@@ -775,7 +809,7 @@ void app
         assert.equal(reopenedService.actionLibrary(owner, packId).find(a => a.id === singleAction.id)?.available, false);
         assert.deepEqual(reopenedService.runtimeForCharacter(owner), assembledRuntime);
         db.setSharedAction(owner, packId, singleAction.id, false);
-        assert.throws(() => reopenedService.runtime(packId, owner, { actionId: singleAction.id, enabled: true }), /缺失/);
+        assert.throws(() => reopenedService.changeAction(reopenedService.runtimeForCharacter(owner), { actionId: singleAction.id, enabled: true }), /缺失/);
       } finally {
         await rename(motion + ".unavailable", motion);
       }

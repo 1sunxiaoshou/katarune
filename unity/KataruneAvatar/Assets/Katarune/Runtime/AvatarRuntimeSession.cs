@@ -62,12 +62,12 @@ namespace Katarune.Avatar
             candidate.Model.Motion.Tick(1f / 30f);
         }
 
-        public Task UpdateSharedActionAsync(AvatarSharedActionChange change, CancellationToken token)
+        public Task UpdateActionAsync(AvatarActionChange change, CancellationToken token)
         {
             if (State != AvatarRuntimeState.Ready || !(_active?.Motion is PackageMotionInstance motion)
                 || !(Capabilities.Declaration is AvatarCharacterPackage package))
-                throw new InvalidOperationException("当前形象不支持更新共享动作。");
-            return motion.UpdateSharedActionAsync(package, change, token);
+                throw new InvalidOperationException("当前形象不支持更新动作。");
+            return motion.UpdateActionAsync(package, change, token);
         }
 
         public Task<AvatarLoadResult> LoadPackageAsync(AvatarCharacterPackage package, Func<AvatarPresentationSettings> presentationProvider, CancellationToken token)

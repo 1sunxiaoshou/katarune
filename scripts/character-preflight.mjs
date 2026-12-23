@@ -52,8 +52,7 @@ async function inspectModel(file, errors, infoFile) {
 
 export async function preflight(runtime, errors, infoFile) {
   const { aiWhitelist, expressions } = runtime;
-  const idle = new Set([runtime.idle?.base, ...(runtime.idle?.variations ?? [])]);
-  const allowed = runtime.actions.filter(a => !idle.has(a.id) && aiWhitelist.actions.includes(a.key));
+  const allowed = runtime.actions.filter(a => aiWhitelist.actions.includes(a.key));
   let sources = [], channels = [];
   try { if (runtime.model) ({ sources, channels } = await inspectModel(runtime.model, errors, infoFile)); }
   catch (error) { errors.push("模型检查失败 " + error.message); }

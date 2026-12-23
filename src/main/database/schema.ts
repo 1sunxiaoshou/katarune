@@ -161,22 +161,14 @@ export const avatarActions = sqliteTable(
   "avatar_actions",
   {
     id: text("id").primaryKey(),
-    builtin: integer("builtin", { mode: "boolean" }).notNull().default(false),
     key: text("key").notNull(),
     name: text("name").notNull(),
     description: text("description").notNull(),
     playback: text("playback", { mode: "json" }).$type<import("../../shared/characterPackages").ActionPlayback>().notNull(),
     sourceLabel: text("source_label"),
-    defaultRole: text("default_role", { enum: ["active", "idleBase", "idleVariation"] }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (table) => [
-    check(
-      "avatar_actions_default_role_check",
-      sql`${table.defaultRole} is null or ${table.defaultRole} in ('active', 'idleBase', 'idleVariation')`,
-    ),
-  ],
 );
 
 export const avatarActionResources = sqliteTable(
@@ -232,9 +224,21 @@ export const characters = sqliteTable(
   ],
 );
 
+export const disabledBodyActions = sqliteTable("character_disabled_body_actions", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  bodyType: text("body_type").notNull(),
+  actionId: text("action_id").notNull(),
+}, table => [primaryKey({ columns: [table.characterId, table.bodyType, table.actionId] })]);
+
+export const disabledPackageActions = sqliteTable("character_disabled_package_actions", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  packageId: text("package_id").notNull().references(() => characterPackages.id, { onDelete: "cascade" }),
+  actionKey: text("action_key").notNull(),
+}, table => [primaryKey({ columns: [table.characterId, table.packageId, table.actionKey] }), index("disabled_package_actions_package_idx").on(table.packageId)]);
+
 export const sharedActions = sqliteTable("character_shared_actions", {
   characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
-  actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "restrict" }),
+  actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "cascade" }),
 }, table => [
   primaryKey({ columns: [table.characterId, table.actionId] }),
   index("shared_actions_action_idx").on(table.actionId),

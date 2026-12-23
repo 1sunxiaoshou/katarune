@@ -97,7 +97,6 @@ export function registerActionLibraryHandlers(
         requestId: input.requestId,
         name: input.name, description: input.description, kind: input.kind,
         ...(input.layer && { layer: input.layer }),
-        ...(input.blendSeconds !== undefined && { blendSeconds: input.blendSeconds }),
         motionPath: resolve(input.motionToken, "motion"),
         ...(input.enterToken && { enterPath: resolve(input.enterToken, "motion") }),
         ...(input.exitToken && { exitPath: resolve(input.exitToken, "motion") }),

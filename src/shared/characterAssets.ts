@@ -45,7 +45,6 @@ export const avatarModelListSchema = z.array(avatarModelSchema);
 
 export const avatarActionSchema = z.strictObject({
   id: z.uuid(),
-  builtin: z.boolean(),
   key: actionKeySchema,
   name: z.string(),
   description: z.string(),
@@ -61,13 +60,11 @@ export const updateAvatarActionRequestSchema = z
     id: z.uuid(),
     name: trimmedText(80).optional(),
     description: trimmedText(1000, true).optional(),
-    blendSeconds: z.number().min(0).max(2).optional(),
   })
   .refine(
     (value) =>
       value.name !== undefined ||
-      value.description !== undefined ||
-      value.blendSeconds !== undefined,
+      value.description !== undefined,
     "至少需要提供一项要修改的动作属性。",
   );
 
@@ -108,7 +105,6 @@ export const importSingleActionRequestSchema = z.strictObject({
   description: trimmedText(1000, true),
   kind: z.enum(["oneShot", "loop", "performance"]),
   layer: z.enum(["body", "upperBody", "head"]).optional(),
-  blendSeconds: z.number().min(0).max(2).optional(),
   motionToken: z.uuid(),
   enterToken: z.uuid().nullable().optional(),
   exitToken: z.uuid().nullable().optional(),
@@ -125,8 +121,12 @@ export type ImportActionPackRequest = z.infer<typeof importActionPackRequestSche
 
 export const actionScopeSchema = z.strictObject({ characterId: z.uuid(), packageId: packageIdSchema });
 export const toggleActionSchema = actionScopeSchema.extend({ actionId: z.uuid(), enabled: z.boolean() });
-export const actionLibrarySchema = z.array(avatarActionSchema.extend({
-  enabled: z.boolean(), available: z.boolean(), usedBy: z.array(z.string()),
+export const actionLibrarySchema = z.array(avatarActionSchema.pick({
+  id: true, key: true, name: true, description: true,
+}).extend({
+  kind: z.enum(["oneShot", "loop", "performance"]),
+  source: z.enum(["body", "package", "shared"]),
+  enabled: z.boolean(), available: z.boolean(),
 }));
 export type ActionLibrary = z.infer<typeof actionLibrarySchema>;
 export type ActionScope = z.infer<typeof actionScopeSchema>;

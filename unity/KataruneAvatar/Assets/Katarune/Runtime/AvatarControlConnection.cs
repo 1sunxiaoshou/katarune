@@ -421,9 +421,9 @@ namespace Katarune.Avatar
             if (_runtime.Snapshot.RuntimeState != AvatarRuntimeState.Ready)
                 throw new InvalidOperationException("角色尚未就绪。");
 
-            if (request.operation == "update-shared-action")
+            if (request.operation == "update-action")
             {
-                UpdateSharedAction(request);
+                UpdateAction(request);
                 return;
             }
             DispatchReadyCommand(request);
@@ -520,7 +520,7 @@ namespace Katarune.Avatar
                     var selectedAction = stopAll
                         ? default
                         : _runtime.AvailableActions.FirstOrDefault(action => action.Id == request.value);
-                    if (!stopAll && selectedAction.Id == null) throw new ArgumentException("动作不可用。");
+                    if (!stopAll && (selectedAction.Id == null || (_runtime.Snapshot.Capabilities.Declaration is AvatarCharacterPackage { programActionIds: not null } && !_runtime.Snapshot.Capabilities.AllowsAction(selectedAction)))) throw new ArgumentException("动作不可用。");
                     CancelDance(stopAll ? "舞蹈已停止。" : "已切换动作，舞蹈已中止。");
                     if (selectedAction.IsDance)
                     {
@@ -782,7 +782,7 @@ namespace Katarune.Avatar
             finally { if (ReferenceEquals(_packageCancellation, cancellation)) _packageCancellation = null; cancellation.Dispose(); }
         }
 
-        private async void UpdateSharedAction(Request request)
+        private async void UpdateAction(Request request)
         {
             if (_packageCancellation != null) { Reply(request, "人物资源正在更新。"); return; }
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
@@ -790,11 +790,11 @@ namespace Katarune.Avatar
             _packageCancellation = cancellation;
             try
             {
-                var change = JsonUtility.FromJson<AvatarSharedActionChange>(request.value);
+                var change = JsonUtility.FromJson<AvatarActionChange>(request.value);
                 var runtime = _runtime as IAvatarPackageRuntime ?? throw new InvalidOperationException("Package runtime unavailable.");
-                await runtime.UpdateSharedActionAsync(change, cancellation.Token);
-                if (!change.enabled && _danceRequest?.value == change.actionId) CancelDance("演出已停用。");
-                SendCapabilities(force: true);
+                await runtime.UpdateActionAsync(change, cancellation.Token);
+                if (!change.enabled && _danceRequest?.value == change.actionId && _dance?.Started != true) CancelDance("演出已停用。");
+                if (change.shared) SendCapabilities();
                 Reply(request);
             }
             catch (Exception error) { Reply(request, error.Message); }

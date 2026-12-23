@@ -8,6 +8,7 @@ import { nativeImage } from "electron";
 import {
   avatarModelSchema,
   type AvatarAction,
+  type ActionLibrary,
   type AvatarModel,
 } from "../../shared/characterAssets";
 import type { Character } from "../../shared/ipc";
@@ -28,7 +29,6 @@ import {
 import type { AssetService } from "../assets/assetService";
 import {
   actionPlaybackResourcePaths,
-  type BuiltinActionSeed,
   type StoredAvatarAction,
 } from "../database/characterAssetRepository";
 import type {
@@ -49,6 +49,7 @@ import {
 } from "./packageArchive";
 import {
   withSharedActions,
+  ACTION_BLEND_SECONDS,
   createRuntimeCharacterPackage,
   type RuntimeAssemblyAction,
 } from "./runtimeCharacterPackage";
@@ -56,16 +57,11 @@ import { OperationRejected } from "../diagnostics/operationRejected";
 import { readLegacyVrmInfo, readVrmMetadata } from "./vrmMetadata";
 import { writePackageZip, type ZipWriteEntry } from "./zipWriter";
 
-function publicAction({ defaultRole: _role, resources: _files, ...action }: StoredAvatarAction): AvatarAction {
-  return action;
-}
-
 export class CharacterPackageService {
   private readonly jobs = new Map<string, AbortController>();
   private importing = false;
   private readonly leases = new Map<string, number>();
   retain(id: string): () => void {
-    this.detail(id);
     this.leases.set(id, (this.leases.get(id) ?? 0) + 1);
     return () => {
       const count = (this.leases.get(id) ?? 1) - 1;
@@ -152,21 +148,6 @@ export class CharacterPackageService {
       thumbnailAssetId: resources[1]?.assetId ?? null,
       newAssets: [],
     });
-    const variationKeys = new Set(manifest.idle?.variations ?? []);
-    const builtinSeeds: BuiltinActionSeed[] = manifest.actions.map((action) => ({
-      id: ids[action.key]!,
-      key: action.key,
-      name: action.name,
-      description: action.description,
-      playback: action.playback,
-      defaultRole:
-        manifest.idle?.base === action.key
-          ? "idleBase"
-          : variationKeys.has(action.key)
-            ? "idleVariation"
-            : "active",
-    }));
-    this.db.syncBuiltinAvatarActions(builtinSeeds, manifest.name);
     await mkdir(join(this.userData, "package-staging"), { recursive: true });
   }
   list(): CharacterPackage[] {
@@ -197,23 +178,29 @@ export class CharacterPackageService {
   listModels(): AvatarModel[] {
     return this.db.listAvatarModels();
   }
-  listActions(): AvatarAction[] {
-    return this.db.listStoredAvatarActions().map(publicAction);
+  private bodyIds(base: RuntimeCharacterPackage) {
+    const profile = base.bodyType && this.bodyLibrary?.profiles.get(base.bodyType);
+    return new Set(profile?.actions.filter(a => a.interactive).map(a => a.id));
   }
-  actionLibrary(characterId: string, packageId: string) {
+
+  actionLibrary(characterId: string, packageId: string): ActionLibrary {
     this.checkSelection(characterId, packageId);
-    const enabled = new Set(this.db.enabledSharedActionIds(characterId));
-    const references = new Map<string, string[]>();
-    for (const ref of this.db.sharedActionReferences()) {
-      const names = references.get(ref.actionId) ?? [];
-      names.push(ref.character);
-      references.set(ref.actionId, names);
-    }
-    return this.db.listStoredAvatarActions(true).map(action => ({
-      ...publicAction(action), enabled: enabled.has(action.id),
-      available: this.actionAvailable(action),
-      usedBy: references.get(action.id) ?? [],
+    const base = this.runtime(packageId);
+    const body = this.bodyIds(base);
+    const disabled = this.db.disabledActionKeys(characterId, packageId, base.bodyType);
+    const controls = new Set(base.programActionIds);
+    const items: ActionLibrary = base.actions.filter(a => !controls.has(a.id)).map(a => ({
+      id: a.id, name: a.name, key: a.key, description: a.description,
+      kind: a.playback.kind, source: body.has(a.id) ? "body" : "package",
+      enabled: !(body.has(a.id) ? disabled.body.has(a.id) : disabled.pack.has(a.key)),
+      available: actionPlaybackResourcePaths(a.playback).every(path => existsSync(path)),
     }));
+    const enabled = new Set(this.db.enabledSharedActionIds(characterId));
+    for (const action of this.db.listStoredAvatarActions()) items.push({
+      id: action.id, key: action.key, name: action.name, description: action.description,
+      kind: action.playback.kind, source: "shared", enabled: enabled.has(action.id), available: this.actionAvailable(action),
+    });
+    return items;
   }
 
   checkSelection(characterId: string, packageId: string) {
@@ -222,12 +209,15 @@ export class CharacterPackageService {
       throw new OperationRejected("ownership-mismatch", "当前形象已变更，请重新选择。");
   }
 
-  deleteSharedAction(id: string) {
+  deleteSharedAction(id: string, afterRelease: (cleanup: () => void) => void = cleanup => cleanup()) {
     if (this.importing || this.leases.size) throw new OperationRejected("operation-in-progress");
-    const action = this.db.fetchAvatarAction(id);
-    if (action.builtin || action.referenceCount)
-      throw new OperationRejected("operation-not-allowed", "请先为所有使用此动作的角色停用它。");
-    for (const assetId of this.db.deleteAvatarAction(id)) this.assets.removeExact(assetId);
+    const removed = this.db.deleteAvatarAction(id);
+    afterRelease(() => {
+      for (const assetId of removed) {
+        try { this.assets.removeExact(assetId); }
+        catch { /* Startup asset reconciliation retries orphan cleanup. */ }
+      }
+    });
   }
   async replaceCharacterPortrait(characterId: string, sourceFilePath: string): Promise<Character> {
     return this.replaceCharacterImage(characterId, sourceFilePath, "portrait");
@@ -323,7 +313,6 @@ export class CharacterPackageService {
       id: action.id, key: action.key, name: action.name, description: action.description,
       playback: action.playback,
       resolvePath: file => {
-        if (action.builtin) return join(this.builtinResources, file);
         const assetId = resources.get(file);
         if (!assetId) throw new Error("角色动作资源引用已损坏。");
         return this.assets.resolveManagedPath(assetId);
@@ -331,14 +320,8 @@ export class CharacterPackageService {
     };
   }
 
-  private sharedAction(id: string) {
-    const action = this.db.fetchAvatarAction(id);
-    if (action.builtin) throw new OperationRejected("operation-not-allowed");
-    return action;
-  }
-
   // Exports and authoring always resolve the original package without a character.
-  runtime(id: string, characterId?: string, change?: { actionId: string; enabled: boolean }): RuntimeCharacterPackage {
+  runtime(id: string, characterId?: string): RuntimeCharacterPackage {
     const pack = this.db.fetchCharacterPackage(id);
     const prefab = pack.manifest.model.endsWith(".prefab.bundle");
     const base = createRuntimeCharacterPackage(pack, file => {
@@ -352,21 +335,61 @@ export class CharacterPackageService {
       }
       return this.assets.resolveManagedPath(resource.assetId);
     }, this.bodyLibrary);
-    return characterId ? this.withSelection(base, characterId, change) : base;
+    return characterId ? this.withSelection(base, characterId) : base;
   }
 
-  private withSelection(base: RuntimeCharacterPackage, characterId: string, change?: { actionId: string; enabled: boolean }) {
-    const ids = new Set(this.db.enabledSharedActionIds(characterId));
-    if (change?.enabled) ids.add(change.actionId);
-    else if (change) ids.delete(change.actionId);
-    const shared = [...ids].sort().flatMap(actionId => {
-      const action = this.sharedAction(actionId);
-      if (this.actionAvailable(action)) return [this.toAssemblyAction(action)];
-      if (change?.actionId === actionId)
+  builtinTarget(base: RuntimeCharacterPackage, actionId: string) {
+    const own = base.actions.find(a => a.id === actionId);
+    if (!own || own.key.startsWith("shared-" + actionId)) return undefined;
+    if (base.programActionIds?.includes(actionId)) throw new OperationRejected("operation-not-allowed");
+    return base.bodyType && this.bodyIds(base).has(actionId)
+      ? { bodyType: base.bodyType, actionId } : { actionKey: own.key };
+  }
+
+  // Patch an already resolved snapshot. Keep canonical order so the next start
+  // sees the same package as a cold assembly and does not reload the model.
+  changeAction(base: RuntimeCharacterPackage, { actionId, enabled }: { actionId: string; enabled: boolean }) {
+    const existing = base.actions.find(a => a.id === actionId);
+    if (base.programActionIds?.includes(actionId)) throw new OperationRejected("operation-not-allowed");
+    if (existing && base.aiWhitelist.actions.includes(existing.key) === enabled) return base;
+    if (!existing && !enabled) return base;
+    let actions = base.actions;
+    const grants = new Set(base.aiWhitelist.actions);
+    if (!existing) {
+      const shared = this.db.fetchAvatarAction(actionId);
+      if (!this.actionAvailable(shared))
         throw new OperationRejected("resource-unavailable", "动作文件缺失，请重新导入。");
-      return [];
+      actions = withSharedActions(base, [this.toAssemblyAction(shared)]).actions;
+      const added = actions.pop()!;
+      const index = actions.findIndex(a => a.key.startsWith("shared-" + a.id) && a.id > actionId);
+      actions.splice(index < 0 ? actions.length : index, 0, added);
+      grants.add(added.key);
+    } else if (enabled) {
+      if (!actionPlaybackResourcePaths(existing.playback).every(path => existsSync(path)))
+        throw new OperationRejected("resource-unavailable");
+      if (grants.size >= 256) throw new OperationRejected("operation-not-allowed", "请先停用其他动作。");
+      grants.add(existing.key);
+    } else {
+      grants.delete(existing.key);
+      if (existing.key.startsWith("shared-" + actionId)) actions = actions.filter(a => a.id !== actionId);
+    }
+    return { ...base, actions, aiWhitelist: { ...base.aiWhitelist,
+      actions: actions.filter(a => grants.has(a.key)).map(a => a.key) } };
+  }
+
+  private withSelection(base: RuntimeCharacterPackage, characterId: string) {
+    const body = this.bodyIds(base);
+    const disabled = this.db.disabledActionKeys(characterId, base.id, base.bodyType);
+    const ids = this.db.enabledSharedActionIds(characterId);
+    const controls = new Set(base.programActionIds);
+    const allowed = base.actions.filter(a => !controls.has(a.id) &&
+      !(body.has(a.id) ? disabled.body.has(a.id) : disabled.pack.has(a.key)));
+    const selected = new Map(this.db.listStoredAvatarActions(ids).map(action => [action.id, action]));
+    const shared = ids.flatMap(id => {
+      const action = selected.get(id);
+      return action && this.actionAvailable(action) ? [this.toAssemblyAction(action)] : [];
     });
-    return withSharedActions(base, shared);
+    return withSharedActions({ ...base, aiWhitelist: { ...base.aiWhitelist, actions: allowed.map(a => a.key) } }, shared);
   }
 
   async import(
@@ -601,7 +624,7 @@ export class CharacterPackageService {
       entrance: model.entrance,
       actions: manifestActions,
       expressions: runtime.expressions,
-      aiWhitelist: runtime.aiWhitelist,
+      aiWhitelist: model.aiWhitelist,
       body: model.body,
       bindings: model.bindings,
       idle: model.idle,
@@ -1134,7 +1157,7 @@ export class CharacterPackageService {
           key: action.key,
           name: action.name,
           description: action.description,
-          playback: action.playback,
+          playback: { ...action.playback, blendSeconds: ACTION_BLEND_SECONDS },
           resources: actionPlaybackResourcePaths(action.playback).map((filePath) => ({
             path: filePath,
             assetId: resourceMap.get(filePath)!,
@@ -1158,7 +1181,6 @@ export class CharacterPackageService {
       description: string;
       kind: "oneShot" | "loop" | "performance";
       layer?: "body" | "upperBody" | "head";
-      blendSeconds?: number;
       motionPath: string;
       enterPath?: string;
       exitPath?: string;
@@ -1205,7 +1227,7 @@ export class CharacterPackageService {
       };
 
       const motionLogical = await addFile(input.motionPath, "motion", "character_animation");
-      const blendSeconds = input.blendSeconds ?? 0.2;
+      const blendSeconds = ACTION_BLEND_SECONDS;
       let playback: ActionPlayback;
       if (input.kind === "performance") {
         const audioLogical = input.audioPath

@@ -7,6 +7,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TooltipIconButton } from "@/components/tooltip-icon-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -43,7 +45,7 @@ interface AvatarActionImportDialogProps {
 const TAB_OPTIONS = [
   { value: "oneShot", label: "单次" },
   { value: "loop", label: "循环" },
-  { value: "performance", label: "演出" },
+  { value: "performance", label: "舞蹈" },
   { value: "pack", label: "动作包" },
 ] as const;
 
@@ -65,7 +67,6 @@ export function AvatarActionImportDialog({
   const [layer, setLayer] = useState<ActionLayer>("body");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [blendSeconds, setBlendSeconds] = useState("0.2");
 
   const [packFile, setPackFile] = useState<PickedFileRef | null>(null);
   const [motionFile, setMotionFile] = useState<PickedFileRef | null>(null);
@@ -126,7 +127,6 @@ export function AvatarActionImportDialog({
 
     const trimmedName = name.trim();
     const trimmedDescription = description.trim();
-    const parsedBlend = Number(blendSeconds);
     if (!motionFile) {
       setError("请选择主动作文件（.vrma 或 .bundle）。");
       return;
@@ -139,10 +139,6 @@ export function AvatarActionImportDialog({
       setError("动作描述不能为空。");
       return;
     }
-    if (!Number.isFinite(parsedBlend) || parsedBlend < 0 || parsedBlend > 2) {
-      setError("混合时长必须在 0 到 2 秒之间。");
-      return;
-    }
     setSubmitting(true);
     setError(null);
     try {
@@ -153,7 +149,6 @@ export function AvatarActionImportDialog({
         description: trimmedDescription,
         kind: tab,
         ...(tab !== "performance" ? { layer } : {}),
-        blendSeconds: parsedBlend,
         motionToken: motionFile.token,
         ...(tab === "loop" && enterFile ? { enterToken: enterFile.token } : {}),
         ...(tab === "loop" && exitFile ? { exitToken: exitFile.token } : {}),
@@ -187,9 +182,12 @@ export function AvatarActionImportDialog({
           {options.label}
           {options.required ? " *" : ""}
         </Label>
-        <span className="truncate text-xs text-muted-foreground" title={options.file?.fileName ?? options.placeholder}>
-          {options.file ? options.file.fileName : options.placeholder}
-        </span>
+        <Tooltip>
+          <TooltipTrigger render={<span className="truncate text-xs text-muted-foreground" />} delay={500}>
+            {options.file?.fileName ?? options.placeholder}
+          </TooltipTrigger>
+          <TooltipContent className="wrap-anywhere">{options.file?.fileName ?? options.placeholder}</TooltipContent>
+        </Tooltip>
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Button
@@ -206,17 +204,15 @@ export function AvatarActionImportDialog({
           {options.file ? "更换" : "选择"}
         </Button>
         {options.file && options.onClear ? (
-          <Button
+          <TooltipIconButton
             type="button"
-            variant="ghost"
-            size="icon"
             className="size-7"
-            aria-label={`清除${options.label}`}
+            tooltip={`清除${options.label}`}
             disabled={busy}
             onClick={options.onClear}
           >
             <XIcon className="size-3.5" aria-hidden="true" />
-          </Button>
+          </TooltipIconButton>
         ) : null}
       </div>
     </div>
@@ -283,17 +279,15 @@ export function AvatarActionImportDialog({
                     {packFile ? "更换文件" : "选择 .zip 文件"}
                   </Button>
                   {packFile ? (
-                    <Button
+                    <TooltipIconButton
                       type="button"
-                      variant="ghost"
-                      size="icon"
                       className="size-8"
-                      aria-label="清除动作包文件"
+                      tooltip="清除动作包文件"
                       disabled={busy}
                       onClick={() => setPackFile(null)}
                     >
                       <XIcon className="size-3.5" aria-hidden="true" />
-                    </Button>
+                    </TooltipIconButton>
                   ) : null}
                 </div>
               </div>
@@ -349,32 +343,16 @@ export function AvatarActionImportDialog({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="avatar-action-import-layer" className="text-xs">作用部位</Label>
-                    <OptionSelect<ActionLayer>
-                      id="avatar-action-import-layer"
-                      label="作用部位"
-                      value={tab === "performance" ? "body" : layer}
-                      options={LAYER_OPTIONS}
-                      disabled={busy || tab === "performance"}
-                      onValueChange={(next) => setLayer(next)}
-                    />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="avatar-action-import-blend" className="text-xs">混合时长（秒）</Label>
-                    <Input
-                      id="avatar-action-import-blend"
-                      className="h-8 text-sm"
-                      type="number"
-                      min={0}
-                      max={2}
-                      step={0.05}
-                      disabled={busy}
-                      value={blendSeconds}
-                      onChange={(event) => setBlendSeconds(event.target.value)}
-                    />
-                  </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="avatar-action-import-layer" className="text-xs">作用部位</Label>
+                  <OptionSelect<ActionLayer>
+                    id="avatar-action-import-layer"
+                    label="作用部位"
+                    value={tab === "performance" ? "body" : layer}
+                    options={LAYER_OPTIONS}
+                    disabled={busy || tab === "performance"}
+                    onValueChange={(next) => setLayer(next)}
+                  />
                 </div>
 
                 {tab === "loop" && (
