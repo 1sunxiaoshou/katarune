@@ -23,7 +23,7 @@ function publish(phase: VoicePhase, binding: AvatarBinding | null) {
 }
 function maybeStart(): void {
   const status = useAvatarState.getState().status;
-  if (current || status.phase !== 'ready' || !status.binding || !status.voice?.desired || status.voice.phase === 'error'
+  if (current || status.phase !== 'ready' || status.pendingBinding || status.failedBinding || !status.binding || !status.voice?.desired || status.voice.phase === 'error'
     || failedBinding === key(status.binding)) return;
   if (targets.has(key(status.binding))) void realtimeVoice.start();
 }
@@ -41,7 +41,7 @@ export const realtimeVoice = {
   async start() {
     if (current) return;
     const avatar = useAvatarState.getState().status;
-    if (avatar.phase !== 'ready' || !avatar.binding) {
+    if (avatar.phase !== 'ready' || avatar.pendingBinding || avatar.failedBinding || !avatar.binding) {
       return;
     }
     const target = targets.get(key(avatar.binding));
@@ -143,7 +143,7 @@ class VoiceSession {
   reconcile() {
     if (this.closed) return;
     const avatar = useAvatarState.getState().status;
-    if (avatar.phase !== 'ready' || !avatar.binding || key(avatar.binding) !== key(this.binding) || !avatar.voice?.desired) { this.stop(); return; }
+    if (avatar.phase !== 'ready' || avatar.pendingBinding || avatar.failedBinding || !avatar.binding || key(avatar.binding) !== key(this.binding) || !avatar.voice?.desired) { this.stop(); return; }
     const target = this.target.state();
     if (target.pending) return;
     if (!target.available) { this.fail('语音会话配置已失效，请检查模型和音色后重试。'); return; }
@@ -207,7 +207,9 @@ class VoiceSession {
           const interrupted = this.wasResponding || this.busy();
           try {
             if (interrupted) await window.katarune.controlAvatarPlayback({ binding: this.binding, action: 'interrupt' });
+            if (this.closed) return;
             await window.katarune.showAvatarUserSubtitle({ binding: this.binding, text });
+            if (this.closed) return;
             const task = interrupted ? this.target.interrupt(text) : this.target.send(text);
             void task.catch(error => this.fail(error instanceof Error ? error.message : String(error)));
           } finally { this.submitting = false; }

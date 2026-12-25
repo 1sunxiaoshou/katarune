@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import BetterSqlite3 from "better-sqlite3";
@@ -20,7 +20,6 @@ function saved(result: MemoryWriteResult): MemoryEntry {
 }
 
 export async function runMemoryIntegration(): Promise<void> {
-  runMemorySimplificationMigration();
   const directory = mkdtempSync(join(tmpdir(), "katarune-memory-test-"));
   const configValidator = { validateModelMetadata, validateModelSettings, validateProviderSettings };
   let database = openDatabase({ userDataPath: directory, appPath: process.cwd(), configValidator });
@@ -350,49 +349,4 @@ export async function runMemoryIntegration(): Promise<void> {
   } finally {
     sql.close(); database.close(); rmSync(directory, { recursive: true, force: true });
   }
-}
-
-function runMemorySimplificationMigration(): void {
-  const directory = mkdtempSync(join(tmpdir(), "katarune-memory-migration-"));
-  const sqlite = new BetterSqlite3(join(directory, "katarune.sqlite"));
-  let database: ReturnType<typeof openDatabase> | undefined;
-  const characterId = "00000000-0000-4000-8000-000000000091";
-  const personId = "00000000-0000-4000-8000-000000000092";
-  const eventId = "00000000-0000-4000-8000-000000000093";
-  const diaryId = "00000000-0000-4000-8000-000000000094";
-  const longEventId = "00000000-0000-4000-8000-000000000095";
-  const longBody = "🙂".repeat(16_000);
-  try {
-    const journal = JSON.parse(readFileSync(join(process.cwd(), "drizzle/meta/_journal.json"), "utf8"));
-    sqlite.pragma("foreign_keys = OFF");
-    sqlite.transaction(() => {
-      sqlite.exec('CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)');
-      for (const entry of journal.entries.filter((item: { idx: number }) => item.idx <= 19)) {
-        sqlite.exec(readFileSync(join(process.cwd(), "drizzle", `${entry.tag}.sql`), "utf8"));
-        sqlite.prepare('INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)').run("migration-fixture", entry.when);
-      }
-    })();
-    const stamp = Date.now();
-    sqlite.prepare('INSERT INTO characters (id, name, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(characterId, "迁移示例", "", stamp, stamp);
-    sqlite.prepare('INSERT INTO memory_diary_jobs (id, character_id, day, time_zone, status, attempts, retry_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run("legacy-failure", characterId, "2026-10-17", "Asia/Shanghai", "failed", 1, stamp);
-    const insert = sqlite.prepare('INSERT INTO memory_entries (id, character_id, kind, title, body, day, is_user, status, revision, created_at, updated_at, forgotten_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-    insert.run(personId, characterId, "person", "朋友", "喜欢读书。", null, 0, null, 3, stamp, stamp, null);
-    insert.run(eventId, characterId, "event", "礼物", "已经挑好了书。", null, 0, "completed", 4, stamp, stamp, null);
-    insert.run(longEventId, characterId, "event", "长正文", longBody, null, 0, "active", 1, stamp, stamp, null);
-    insert.run(diaryId, characterId, "diary", "周末", "我想记住这一天。", "2026-10-18", 0, null, 2, stamp, stamp, stamp);
-    sqlite.prepare('INSERT INTO memory_links (character_id, from_id, to_id) VALUES (?, ?, ?)').run(characterId, personId, eventId);
-    sqlite.prepare('INSERT INTO memory_sources (id, entry_id, label, created_at) VALUES (?, ?, ?, ?)').run("fixture-source", eventId, "示例来源", stamp);
-    database = openDatabase({ userDataPath: directory, appPath: process.cwd(), configValidator: { validateModelMetadata, validateModelSettings, validateProviderSettings } });
-    assert.deepEqual(database.getMemoryDiaryState(characterId).lastFailure, { day: "2026-10-17", code: null }, "legacy failures retain their state without inventing a cause");
-    assert.equal(database.readMemory(characterId, longEventId).content.body, longBody);
-    assert.equal(database.readMemory(characterId, personId).content.body, "喜欢读书。");
-    assert.equal(database.readMemory(characterId, eventId).content.body, "进展：已完成\n\n已经挑好了书。");
-    assert.equal(database.readMemory(characterId, eventId).revision, 4);
-    assert.ok(database.readMemory(characterId, diaryId).forgottenAt);
-    assert.equal(database.readMemory(characterId, diaryId).content.body, "我想记住这一天。");
-    assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'memory_links'").get(), undefined);
-    assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'memory_sources'").get(), undefined);
-    assert.deepEqual(sqlite.pragma("foreign_key_check"), []);
-    console.log("Memory simplification migration preserves content, versions and forgotten state.");
-  } finally { database?.close(); sqlite.close(); rmSync(directory, { recursive: true, force: true }); }
 }

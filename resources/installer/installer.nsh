@@ -5,10 +5,10 @@ ManifestDPIAwareness PerMonitorV2
 !include "FileFunc.nsh"
 !include "nsDialogs.nsh"
 !ifndef KATARUNE_DATA_NAME
-  !define KATARUNE_DATA_NAME "katarune"
+  !define KATARUNE_DATA_NAME "katarune-runtime-v1"
 !endif
 !ifndef KATARUNE_UNITY_PRODUCT
-  !define KATARUNE_UNITY_PRODUCT "Katarune Avatar Desktop"
+  !define KATARUNE_UNITY_PRODUCT "Katarune Avatar Desktop V1"
 !endif
 !ifndef KATARUNE_HELPER_DIR
   !define KATARUNE_HELPER_DIR "${BUILD_RESOURCES_DIR}\installer"

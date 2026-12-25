@@ -3,6 +3,7 @@ import type { DiscoveredModelList } from "../../../shared/ipc";
 import {
   BotIcon,
   InfoIcon,
+  MonitorIcon,
   SlidersHorizontalIcon,
   PlugIcon,
   WrenchIcon,
@@ -18,6 +19,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { ModelManagement } from "./ModelSettings";
 import { ProviderDialog } from "./ProviderDialog";
+import { VideoSettings } from "./VideoSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { McpSettings } from "./McpSettings";
 import { AgentToolsSettings } from "./AgentToolsSettings";
@@ -69,7 +71,7 @@ export function SettingsPage({
         orientation="vertical"
       >
         <aside className="min-h-0" aria-label="设置分类">
-          <TabsList className="relative isolate flex-row! w-full items-stretch gap-2 bg-transparent p-0 md:flex-col!">
+          <TabsList className="relative isolate flex-row! w-full flex-wrap items-stretch md:flex-nowrap gap-2 bg-transparent p-0 md:flex-col!">
             <TabsIndicator className="settings-tabs-indicator" />
             <TabsTrigger
               className="z-[1] min-h-11 w-auto! justify-center px-3 data-active:bg-transparent! data-active:text-primary-foreground data-active:shadow-none! data-active:hover:text-primary-foreground md:w-full! md:justify-start dark:data-active:bg-transparent! dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground"
@@ -78,6 +80,14 @@ export function SettingsPage({
             >
               <SlidersHorizontalIcon aria-hidden="true" />
               常规
+            </TabsTrigger>
+            <TabsTrigger
+              className="z-[1] min-h-11 w-auto! justify-center px-3 data-active:bg-transparent! data-active:text-primary-foreground data-active:shadow-none! data-active:hover:text-primary-foreground md:w-full! md:justify-start dark:data-active:bg-transparent! dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground"
+              data-testid="settings-tab-video"
+              value="video"
+            >
+              <MonitorIcon aria-hidden="true" />
+              视频
             </TabsTrigger>
             <TabsTrigger
               className="z-[1] min-h-11 w-auto! justify-center px-3 data-active:bg-transparent! data-active:text-primary-foreground data-active:shadow-none! data-active:hover:text-primary-foreground md:w-full! md:justify-start dark:data-active:bg-transparent! dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground"
@@ -121,6 +131,7 @@ export function SettingsPage({
           <TabsContent className="settings-tab-panel h-full" value="general">
             <GeneralSettings dataState={controller.dataState} onOpenModels={() => selectTab("models")} onReload={reload} />
           </TabsContent>
+          <TabsContent className="settings-tab-panel h-full" value="video"><VideoSettings /></TabsContent>
           <TabsContent className="settings-tab-panel h-full" value="models" keepMounted={visitedModels}>
             <ModelManagement
               discovery={discovery}

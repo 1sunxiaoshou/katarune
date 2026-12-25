@@ -6,23 +6,20 @@ import {
   type CharacterPackage,
   type CharacterPackageManifest,
 } from "../../shared/characterPackages";
-import { DEFAULT_MODEL_ID } from "../../shared/characterAssets";
 import { deleteUnreferencedAssets } from "./characterAssetRepository";
 import {
   assets,
-  avatarActions,
-  avatarModels,
-  characterActions,
   characters,
   characterPackages,
   packageResources,
   packageActions,
+  pendingAvatarChanges,
 } from "./schema";
 import type { KataruneDatabase, ReadyAssetRegistration } from "./types";
 
 export interface StoredCharacterPackage extends CharacterPackage {
   sourceHash: string | null;
-  resources: { path: string; assetId: string }[];
+  resources: { path: string; assetId: string; sha256?: string | null }[];
 }
 export interface PackageRegistration {
   id: string;
@@ -44,8 +41,8 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
       .get();
     if (!row || !row.portraitAssetId)
       throw new Error("角色包不存在或尚未准备完成。");
-    if (row.manifest?.formatVersion !== 3)
-      throw new Error("角色包格式已更新，请按 v3 清单重新导入。");
+    if (row.manifest?.formatVersion !== 4)
+      throw new Error("角色包格式已更新，请按 v4 清单重新导入。");
     const actions = db
       .select()
       .from(packageActions)
@@ -71,21 +68,34 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
         .select({
           path: packageResources.path,
           assetId: packageResources.assetId,
+          sha256: assets.sha256,
         })
         .from(packageResources)
+        .innerJoin(assets, eq(packageResources.assetId, assets.id))
         .where(eq(packageResources.packageId, id))
         .all(),
     };
   };
   return {
     fetchCharacterPackage,
+    stageAvatarChange(change: typeof pendingAvatarChanges.$inferInsert, previousId: string) {
+      db.transaction(tx => {
+        const owner = tx.select({ packageId: characters.packageId }).from(characters)
+          .where(eq(characters.id, change.characterId)).get();
+        if (owner?.packageId !== previousId) throw new Error("角色绑定已改变，请刷新后重试。");
+        tx.insert(pendingAvatarChanges).values(change).run();
+      });
+    },
+    discardAvatarChange(id: string) {
+      db.delete(pendingAvatarChanges).where(eq(pendingAvatarChanges.id, id)).run();
+    },
     listCharacterPackages: (): CharacterPackage[] =>
       db
         .select({ id: characterPackages.id, manifest: characterPackages.manifest })
         .from(characterPackages)
         .all()
         .filter(
-          (row) => row.manifest?.formatVersion === 3 &&
+          (row) => row.manifest?.formatVersion === 4 &&
             db
               .select({ portrait: characterPackages.portraitAssetId })
               .from(characterPackages)
@@ -108,12 +118,14 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
         .from(characterPackages)
         .where(eq(characterPackages.sourceHash, hash))
         .get();
-      return row?.manifest?.formatVersion === 3 ? fetchCharacterPackage(row.id) : null;
+      return row?.manifest?.formatVersion === 4 ? fetchCharacterPackage(row.id) : null;
     },
     registerCharacterPackage: (
       registration: PackageRegistration,
-    ): StoredCharacterPackage => {
-      db.transaction((tx) => {
+    ): string[] => {
+      return db.transaction((tx) => {
+        const previous = tx.select({ assetId: packageResources.assetId }).from(packageResources)
+          .where(eq(packageResources.packageId, registration.id)).all();
         const now = new Date();
         for (const asset of registration.newAssets)
           tx.insert(assets)
@@ -152,64 +164,15 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
           tx.insert(packageActions)
             .values({ ...action, file: primaryPlaybackFile(action.playback), packageId: row.id })
             .run();
+        return deleteUnreferencedAssets(tx, previous.map(row => row.assetId));
       });
-      return fetchCharacterPackage(registration.id);
     },
     bindCharacterPackage: (characterId: string, packageId: string): void => {
-      const pack = fetchCharacterPackage(packageId);
-      db.transaction((tx) => {
-        const updatePayload: {
-          packageId: string;
-          updatedAt: Date;
-          modelId?: string;
-          customPortraitAssetId?: string | null;
-          customThumbnailAssetId?: string | null;
-          idleBaseActionId?: string | null;
-          actionsInitialized?: boolean;
-        } = { packageId, updatedAt: new Date() };
-        if (packageId === DEFAULT_PACKAGE_ID) {
-          const builtins = tx.select().from(avatarActions).where(eq(avatarActions.builtin, true)).all();
-          if (builtins.length > 0) {
-            const idleBase = builtins.find((action) => action.defaultRole === "idleBase");
-            updatePayload.modelId = DEFAULT_MODEL_ID;
-            updatePayload.customPortraitAssetId = null;
-            updatePayload.customThumbnailAssetId = null;
-            updatePayload.idleBaseActionId = idleBase?.id ?? null;
-            updatePayload.actionsInitialized = true;
-            tx.delete(characterActions).where(eq(characterActions.characterId, characterId)).run();
-            for (const action of builtins) {
-              if (action.defaultRole === "idleBase") continue;
-              tx.insert(characterActions)
-                .values({
-                  characterId,
-                  actionId: action.id,
-                  role: action.defaultRole === "idleVariation" ? "idleVariation" : "active",
-                })
-                .onConflictDoNothing()
-                .run();
-            }
-          }
-        } else {
-          const modelAssetId = pack.resources.find((resource) => resource.path === pack.manifest.model)?.assetId;
-          const matchingModel = modelAssetId
-            ? tx.select().from(avatarModels).where(eq(avatarModels.modelAssetId, modelAssetId)).get()
-            : undefined;
-          if (matchingModel) {
-            updatePayload.modelId = matchingModel.id;
-            updatePayload.customPortraitAssetId = matchingModel.portraitAssetId !== pack.portraitAssetId ? pack.portraitAssetId : null;
-            updatePayload.customThumbnailAssetId = matchingModel.thumbnailAssetId !== pack.thumbnailAssetId ? pack.thumbnailAssetId : null;
-          }
-        }
-        if (
-          tx
-            .update(characters)
-            .set(updatePayload)
-            .where(eq(characters.id, characterId))
-            .run().changes !== 1
-        ) {
-          throw new Error("角色不存在。");
-        }
-      });
+      fetchCharacterPackage(packageId);
+      const result = db.update(characters)
+        .set({ packageId, updatedAt: new Date() })
+        .where(eq(characters.id, characterId)).run();
+      if (!result.changes) throw new Error("角色不存在。");
     },
     deleteCharacterPackage: (id: string): string[] =>
       db.transaction((tx) => {

@@ -30,7 +30,7 @@ async function fixture() {
   const database: ConstructorParameters<typeof AgentToolsService>[1] = {
     fetchCharacter(id): Character {
       if (!characters.has(id)) throw new Error("character not found");
-      return { id, name: "测试角色", portraitAssetId: null, modelConfigId: null, speechModelConfigId: null, speechVoice: null, useDefaultSpeechModel: false, useDefaultSpeechVoice: false, systemPrompt: "", createdAt: new Date(), updatedAt: new Date() };
+      return { id, name: "测试角色", packageId: "builtin:default", portraitAssetId: null, modelConfigId: null, speechModelConfigId: null, speechVoice: null, useDefaultSpeechModel: false, useDefaultSpeechVoice: false, systemPrompt: "", createdAt: new Date(), updatedAt: new Date() };
     },
     fetchThread(threadId, id) { this.fetchCharacter(id); if (owners.get(threadId) !== id) throw new Error("thread not owned"); return { remoteId: threadId, characterId: id, kind: threadId === "live" ? "live" : "chat", title: "测试", status: "regular", lastMessageAt: new Date(), accessMode: modes.get(threadId) ?? "request-approval" }; },
     fetchAssetSourcePath: () => null,

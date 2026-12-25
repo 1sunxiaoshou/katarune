@@ -59,6 +59,7 @@ const isWav = (audio: Uint8Array): boolean =>
 const character: Character = {
   id: characterId,
   name: "星澄",
+  packageId: "builtin:default",
   portraitAssetId: null,
   useDefaultSpeechModel: false, useDefaultSpeechVoice: false,
   modelConfigId: null,

@@ -1,25 +1,13 @@
 import { z } from "zod";
-import { AVATAR_CAMERA_VIEWS } from "./avatarCamera";
+import { AVATAR_CAMERA_VIEWS } from "./avatarCamera.ts";
+import { actionKeySchema, packageExpressionFields, validateExpressions, packageText as text } from "./characterCapabilities.ts";
+export { actionKeySchema };
 
 export const DEFAULT_PACKAGE_ID = "builtin:default";
 export const packageIdSchema = z.union([
   z.literal(DEFAULT_PACKAGE_ID),
   z.uuid(),
 ]);
-const text = (max: number, multiline = false) =>
-  z
-    .string()
-    .refine(
-      (value) =>
-        value.trim().length > 0 &&
-        [...value].length <= max &&
-        !(
-          multiline
-            ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
-            : /[\u0000-\u001f\u007f]/
-        ).test(value),
-      "文本为空、过长或包含控制字符。",
-    );
 export function isPackagePath(value: string): boolean {
   return (
     [...value].length <= 240 &&
@@ -83,7 +71,6 @@ export const actionPlaybackSchema = z.discriminatedUnion("kind", [oneShotPlaybac
   if (value.kind !== "performance") validateActionBlending(value, context);
 });
 export type ActionPlayback = z.infer<typeof actionPlaybackSchema>;
-export const actionKeySchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80);
 const actionKey = actionKeySchema;
 const actionBindingsSchema = z.strictObject({
     greet: actionKey.optional(),
@@ -140,18 +127,112 @@ export const packageActionSchema = z.strictObject({
   key: actionKey, name: text(80), description: text(1000, true), playback: actionPlaybackSchema,
 });
 export type PackageAction = z.infer<typeof packageActionSchema>;
+const unitWeight = z.number().min(0).max(1);
+const strideSchema = z.strictObject({
+  cycleMeters: z.number().min(0.1).max(8),
+});
+const gaitSchema = z.strictObject({
+  action: actionKey,
+  metersPerSecond: z.number().min(0.1).max(8),
+  stride: strideSchema.optional(),
+});
+const groundingSchema = z.strictObject({
+  ankleHeight: z.number().min(0.01).max(0.35),
+  maxPelvisOffset: z.number().min(0.01).max(0.25),
+  poses: z.array(z.strictObject({ action: actionKey, left: unitWeight, right: unitWeight })).max(256).optional(),
+});
+export const bodyTypeSchema = z.enum(["girl", "loli", "lady"]);
+export type BodyType = z.infer<typeof bodyTypeSchema>;
+export const bodyProfileSchema = z.strictObject({
+    standingRootY: z.number().min(-2).max(2),
+    height: z.number().min(0.4).max(2.5),
+    radius: z.number().min(0.08).max(0.5),
+    walk: gaitSchema.extend({ metersPerSecond: z.number().min(0.1).max(3) }).optional(),
+    gaits: z.array(gaitSchema).max(16).optional(),
+    grounding: groundingSchema.optional(),
+});
+export function validateBodyProfile(
+  body: z.infer<typeof bodyProfileSchema>,
+  actions: ReadonlyMap<string, PackageAction>,
+  base: string | undefined,
+  allowInherited: boolean,
+  context: z.RefinementCtx,
+) {
+  if (body.radius * 2 >= body.height)
+    context.addIssue({ code: "custom", path: ["body", "radius"], message: "碰撞体直径必须小于高度。" });
+  const { walk, gaits, grounding } = body;
+  const configured = new Set<string>();
+  const checkBody = (key: string, path: (string | number)[], moving: boolean) => {
+    const clip = actions.get(key)?.playback;
+    // Type-owned gait/stance references are checked again against the resolved actions in main.
+    if (!clip && allowInherited && !configured.has(key)) {
+      configured.add(key);
+      return;
+    }
+    if (configured.has(key) || key === base || !clip || clip.kind === "performance" ||
+        (clip.layer ?? "body") !== "body" || clip.blending === "additive" ||
+        (moving && (clip.kind !== "loop" || clip.enter || clip.exit)))
+      context.addIssue({ code: "custom", path: ["body", ...path, "action"], message: moving
+        ? "每种步态须引用独立的全身循环动作，不含进退段。"
+        : "站姿须引用独立的全身普通动作。" });
+    configured.add(key);
+  };
+  if (walk) checkBody(walk.action, ["walk"], true);
+  gaits?.forEach((gait, i) => checkBody(gait.action, ["gaits", i], true));
+  grounding?.poses?.forEach((pose, i) => checkBody(pose.action, ["grounding", "poses", i], false));
+}
+
+const phase = z.number().min(0).lt(1);
+const leftJump = z.array(z.strictObject({ first: phase, end: z.number().positive().max(1) }))
+  .max(64).refine(windows => windows.every(({ first, end }, i) =>
+    first < end && first >= (windows[i - 1]?.end ?? 0)), "起跳区间必须有序且不重叠。");
+const originalMotionSchema = z.strictObject({
+  air: z.strictObject({
+    jumpBufferSeconds: z.number().positive().max(1),
+    stopAnimatorMoveTime: z.strictObject({
+      jump: z.number().positive().max(1), walk: z.number().positive().max(1),
+      run: z.number().positive().max(1), sprint: z.number().positive().max(1),
+    }),
+    leftJump: z.strictObject({ walk: leftJump, run: leftJump }),
+    walkAfter: phase, runAfter: phase,
+    landingPhase: z.strictObject({ run: phase, sprint: phase }),
+  }),
+  events: z.array(z.strictObject({
+    clip: z.enum(["land-low", "land-high", "roll"]),
+    frames: z.int().min(1).max(2000),
+    transition: z.int().positive(),
+    release: z.int().nonnegative().optional(),
+  }).refine(event => event.transition <= event.frames && (event.clip === "land-high"
+    ? event.release !== undefined && event.release < event.transition : event.release === undefined)))
+    .length(3).refine(events => new Set(events.map(event => event.clip)).size === 3),
+});
+
 export const characterPackageManifestSchema = z.strictObject({
   ...manifestFields,
-  formatVersion: z.literal(3),
+  formatVersion: z.literal(4),
+  native: z.strictObject({
+    packageId: z.uuid(),
+    platform: z.literal("StandaloneWindows64"),
+    modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    standingRootY: z.number().min(0).max(.12).optional(),
+    motion: originalMotionSchema.optional(),
+  }).optional(),
+  bodyType: bodyTypeSchema.optional(),
+  body: bodyProfileSchema.optional(),
+  entrance: actionKey.optional(),
   actions: z.array(packageActionSchema).max(256),
+  ...packageExpressionFields,
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
   bindings: actionBindingsSchema.optional(),
 }).superRefine((manifest, context) => {
+  if (manifest.native && (!manifest.bodyType || !manifest.model.endsWith(".prefab.bundle")))
+    context.addIssue({ code: "custom", path: ["native"], message: "原生角色需要体型和 Prefab 模型。" });
   const actions = new Map<string, typeof manifest.actions[number]>();
   manifest.actions.forEach((action, index) => {
     if (actions.has(action.key)) context.addIssue({ code: "custom", path: ["actions", index, "key"], message: "包内动作标识必须唯一。" });
     actions.set(action.key, action);
   });
+  validateExpressions(manifest.expressions, manifest.aiExpressions, context);
   const check = (key: string, path: (string | number)[], kind?: "oneShot" | "loop") => {
     const action = actions.get(key);
     if (!action) context.addIssue({ code: "custom", path, message: "引用的动作不存在。" });
@@ -160,7 +241,14 @@ export const characterPackageManifestSchema = z.strictObject({
     if (kind && action && ((action.playback.layer ?? "body") !== "body" || (action.playback.blending ?? "override") !== "override" || (action.playback.kind === "loop" && (action.playback.enter || action.playback.exit))))
       context.addIssue({ code: "custom", path, message: "自动待机使用全身覆盖，基础循环不包含进入或退出段。" });
   };
-  if (manifest.idle?.base) check(manifest.idle.base, ["idle", "base"], "loop");
+  if (manifest.body) validateBodyProfile(manifest.body, actions, manifest.idle?.base,
+    !!manifest.bodyType, context);
+  if (manifest.idle?.base && (!manifest.bodyType || actions.has(manifest.idle.base))) check(manifest.idle.base, ["idle", "base"], "loop");
+  if (manifest.entrance) {
+    check(manifest.entrance, ["entrance"], "oneShot");
+    if (manifest.idle?.variations?.includes(manifest.entrance))
+      context.addIssue({ code: "custom", path: ["entrance"], message: "入场动作不能同时作为待机变化。" });
+  }
   const variations = manifest.idle?.variations ?? [];
   if (new Set(variations).size !== variations.length) context.addIssue({ code: "custom", path: ["idle", "variations"], message: "待机变化不能重复引用。" });
   variations.forEach((key, i) => check(key, ["idle", "variations", i], "oneShot"));
@@ -211,6 +299,7 @@ export const packageBindSchema = z.strictObject({
   characterId: z.uuid(),
   packageId: packageIdSchema,
 });
+export type PackageBindRequest = z.infer<typeof packageBindSchema>;
 export const packageImportRequestSchema = z.strictObject({
   requestId: z.uuid(),
 });
@@ -220,7 +309,7 @@ export const packageImportResultSchema = z.strictObject({
 });
 export const packageProgressSchema = z.strictObject({
   requestId: z.uuid(),
-  phase: z.enum(["reading", "extracting", "checking", "converting", "validating", "publishing", "activating"]),
+  phase: z.enum(["reading", "extracting", "checking", "converting", "publishing", "activating"]),
   files: z.number().int().nonnegative(),
 });
 export type PackageProgress = z.infer<typeof packageProgressSchema>;
@@ -235,13 +324,26 @@ export const PACKAGE_CHANNELS = {
 } as const;
 
 // Main -> Unity only. Paths are never passed to renderer.
+// Derived from verified assets by main, never from the authored manifest.
+export type RuntimeBundleHashes = Partial<Record<
+  `${"motion" | "enter" | "exit" | "reference"}Sha256`, string
+>>;
+
 export interface RuntimeCharacterPackage {
-  formatVersion: 3;
+  descriptorVersion: 1;
+  expressions: CharacterPackageManifest["expressions"];
+  grants: { actions: string[]; expressions: string[] };
   id: string;
   version: string;
   model: string;
+  prefab?: boolean;
+  bodyType?: BodyType;
+  originalMotionJson?: string;
+  entrance?: string;
+  programActionIds?: string[];
+  body?: CharacterPackageManifest["body"];
   idle: { base?: string; variations: string[] };
-  actions: CharacterPackage["actions"];
+  actions: Array<CharacterPackage["actions"][number] & { playback: ActionPlayback & RuntimeBundleHashes }>;
   bindings: { role: string; actionId: string }[];
 }
 

@@ -33,6 +33,8 @@ import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { cn } from "@/lib/utils";
 import { ChatFileLink, formatFileSize } from "../chat/ChatFileLink";
 import { parseAssetUrl } from "../../../shared/assets";
+import { PickedAttachment } from "../chat/KataruneAttachmentAdapter";
+import { notify } from "../notifications/notificationCenter";
 import { useCharacterSession } from "../characters/CharacterSessionProvider";
 
 const useAttachmentSrc = () => {
@@ -242,20 +244,31 @@ export const ComposerAttachments: FC = () => {
 };
 
 export const ComposerAddAttachment: FC = () => {
+  const aui = useAui();
+  const editing = useAuiState(s => s.composer.isEditing);
+  const [picking, setPicking] = useState(false);
+  const pick = async () => {
+    setPicking(true);
+    try {
+      const files = await window.katarune.pickChatAttachments();
+      await Promise.allSettled(files.map(file => aui.composer().addAttachment(new PickedAttachment(file))));
+    } catch {
+      notify({ level: "error", message: "无法选择附件，请重试。" });
+    } finally {
+      setPicking(false);
+    }
+  };
   return (
-    <ComposerPrimitive.AddAttachment
-      render={
-        <TooltipIconButton
-          tooltip="添加附件"
-          side="bottom"
-          variant="ghost"
-          size="icon"
-          className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-full p-1 text-xs font-semibold"
-          aria-label="添加附件"
-        />
-      }
+    <TooltipIconButton
+      type="button"
+      tooltip="添加附件"
+      side="bottom"
+      disabled={!editing || picking}
+      onClick={() => void pick()}
+      className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-full p-1 text-xs font-semibold"
+      aria-label="添加附件"
     >
       <PlusIcon className="aui-attachment-add-icon size-4.5 stroke-[1.5px]" />
-    </ComposerPrimitive.AddAttachment>
+    </TooltipIconButton>
   );
 };

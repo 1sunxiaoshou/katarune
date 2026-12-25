@@ -132,6 +132,7 @@ export const IPC_CHANNELS = {
   createCharacter: "characters:create",
   deleteCharacter: "characters:delete",
   updateCharacter: "characters:update",
+  pickChatAttachments: "chat-attachments:pick",
   importChatAttachment: "chat-attachments:import",
   referenceChatAttachment: "chat-attachments:reference-file",
   releaseChatAttachment: "chat-attachments:release",
@@ -270,6 +271,16 @@ export const importChatAttachmentRequestSchema = z.strictObject({
 export const releaseChatAttachmentRequestSchema = z.strictObject({
   assetId: z.uuid(),
 });
+
+export const pickedChatFilesSchema = z.array(z.strictObject({
+  path: z.string().check(z.minLength(1), z.maxLength(4096), z.regex(/^[^\u0000]+$/)),
+  name: z.string().check(z.minLength(1), z.maxLength(255)),
+  size: z.number().check(z.int(), z.nonnegative()),
+  type: z.string().check(z.minLength(1), z.maxLength(255)),
+}));
+export type PickedChatFile = Omit<z.infer<typeof pickedChatFilesSchema>[number], "path"> & {
+  reference: (characterId: string) => Promise<Asset>;
+};
 
 export const referenceChatAttachmentRequestSchema = z.strictObject({
   characterId: z.uuid(),
@@ -688,7 +699,7 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   importCharacterPackage(request: { requestId: string }): Promise<{ canceled: boolean; package: import("./characterPackages").CharacterPackage | null }>;
   cancelCharacterPackageImport(request: { requestId: string }): Promise<OperationSuccess>;
   deleteCharacterPackage(request: { id: string }): Promise<OperationSuccess>;
-  bindCharacterPackage(request: { characterId: string; packageId: string }): Promise<Character>;
+  bindCharacterPackage(request: import("./characterPackages").PackageBindRequest): Promise<Character>;
   onCharacterPackageProgress(listener: (progress: import("./characterPackages").PackageProgress) => void): () => void;
   onOpenCharacterPackages(listener: (characterId: string | null) => void): () => void;
   prepareRealtimeAsr(request: import('./asr').RealtimeAsrRequest): Promise<import('./asr').AsrResult>;
@@ -703,6 +714,8 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   cancelAsr(request: { requestId: string }): void;
   startAvatar(request: import("./avatar").AvatarBinding): Promise<import("./avatar").AvatarStatus>;
   stopAvatar(): Promise<import("./avatar").AvatarStatus>;
+  getAvatarVideo(): Promise<import("./avatarVideo").AvatarVideo>;
+  setAvatarVideo(value: import("./avatarVideo").AvatarVideo): Promise<import("./avatarVideo").AvatarVideo>;
   getAvatarStatus(): Promise<import("./avatar").AvatarStatus>;
   setAvatarVoiceState(request: import("./avatar").AvatarVoiceStateRequest): Promise<void>;
   controlAvatarPlayback(request: import("./avatar").AvatarPlaybackControlRequest): Promise<void>;
@@ -728,6 +741,7 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   loadThreadMessages(request: ThreadIdRequest): Promise<ThreadMessages>;
   appendThreadMessage(request: AppendThreadMessageRequest): Promise<OperationSuccess>;
   importChatAttachment(request: ImportChatAttachmentRequest): Promise<Asset>;
+  pickChatAttachments(): Promise<PickedChatFile[]>;
   importLocalChatAttachment(characterId: string, file: File): Promise<Asset>;
   releaseChatAttachment(request: ReleaseChatAttachmentRequest): Promise<OperationSuccess>;
   deleteThreadMessages(request: DeleteThreadMessagesRequest): Promise<OperationSuccess>;

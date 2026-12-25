@@ -6,6 +6,7 @@ export type AssetStatus = (typeof ASSET_STATUSES)[number];
 export const ASSET_KINDS = [
   "character_portrait",
   "character_vrm",
+  "character_prefab",
   "character_animation",
   "character_audio",
   "character_subtitle",

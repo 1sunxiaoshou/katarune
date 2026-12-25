@@ -66,7 +66,7 @@ describe("generic asset service and protocol", () => {
     expect(existsSync(service.resolveManagedPath(assetId))).toBe(false);
   });
 
-  it("moves an exact legacy portrait and keeps absent assets missing", () => {
+  it("ignores unowned portrait directories and leaves missing assets alone", () => {
     const userDataPath = tempDirectory();
     const resourcesPath = join(process.cwd(), "resources", "characters");
     const legacyDirectory = join(userDataPath, "character-assets");
@@ -115,10 +115,9 @@ describe("generic asset service and protocol", () => {
       },
     });
 
-    expect(marked.get(assetId)?.mimeType).toBe("image/png");
-    expect(marked.has(missingId)).toBe(false);
-    expect(existsSync(join(legacyDirectory, `${assetId}.png`))).toBe(false);
-    expect(existsSync(service.resolveManagedPath(assetId))).toBe(true);
+    expect(marked.size).toBe(0);
+    expect(existsSync(join(legacyDirectory, `${assetId}.png`))).toBe(true);
+    expect(existsSync(service.resolveManagedPath(assetId))).toBe(false);
   });
 
   it("serves GET and HEAD and rejects invalid, missing, and unsafe requests", async () => {

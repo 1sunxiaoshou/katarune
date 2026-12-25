@@ -123,6 +123,15 @@ export function createThreadRepository(
           })),
       }),
     initializeThread,
+    // assistant-ui assigns a local id before the first persisted message.
+    // Once a thread exists it must be a chat belonging to this character.
+    assertAvatarBinding(threadId, characterId) {
+      fetchCharacter(characterId);
+      const row = database.select({ characterId: threads.characterId, kind: threads.kind })
+        .from(threads).where(eq(threads.id, threadId)).get();
+      if (row && (row.characterId !== characterId || row.kind !== "chat"))
+        throw new OperationRejected("ownership-mismatch");
+    },
     fetchThread,
     renameThread: (threadId, characterId, title) => {
       const result = database

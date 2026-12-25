@@ -3,6 +3,7 @@ import type {
   PendingAttachment,
 } from "@assistant-ui/react";
 import {
+  type PickedChatFile,
   assetUrl,
   CHAT_ATTACHMENT_LIMITS,
   DEFAULT_ATTACHMENT_MEDIA_TYPE,
@@ -16,6 +17,14 @@ function visibleAttachmentError(message: string): Error {
     dedupeKey: `chat-attachment:${message}`,
   });
   return new Error(message);
+}
+
+// assistant-ui expects a File for pending attachments. The bytes stay on disk.
+export class PickedAttachment extends File {
+  constructor(readonly source: PickedChatFile) {
+    super([], source.name, { type: source.type });
+  }
+  override get size() { return this.source.size; }
 }
 
 export class KataruneAttachmentAdapter implements AttachmentAdapter {
@@ -51,7 +60,9 @@ export class KataruneAttachmentAdapter implements AttachmentAdapter {
     this.pendingBytes += file.size;
     try {
       const mediaType = file.type || DEFAULT_ATTACHMENT_MEDIA_TYPE;
-      const asset = await window.katarune.importLocalChatAttachment(this.characterId, file);
+      const asset = file instanceof PickedAttachment
+        ? await file.source.reference(this.characterId)
+        : await window.katarune.importLocalChatAttachment(this.characterId, file);
       if (asset.status !== "ready" || asset.kind !== "chat_attachment") {
         throw visibleAttachmentError("附件托管结果无效。");
       }

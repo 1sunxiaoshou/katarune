@@ -18,6 +18,7 @@ namespace Katarune.Avatar
         private AvatarSpeechPlayer _speech;
         private bool _captureStarted;
         private bool _initialActionRequested;
+        private bool _movementRangeStarted;
         private bool _quitRequested;
 
         public IAvatarRuntimeFacade Runtime => _facade;
@@ -37,9 +38,18 @@ namespace Katarune.Avatar
             try
             {
                 var args = Environment.GetCommandLineArgs();
+#if UNITY_EDITOR
+                var practice = GetComponent<PracticeSceneController>();
+                if (practice) args = new[] { "--opaque-window" };
+#endif
                 var validateIndex = Array.IndexOf(args, "--validate-package");
                 if (validateIndex >= 0) { await ValidatePackage(args, validateIndex); return; }
                 _options = AvatarCommandLine.Parse(args);
+#if !UNITY_EDITOR
+                // Keep the displayed avatar responsive while a candidate is loading.
+                Application.backgroundLoadingPriority = UnityEngine.ThreadPriority.Low;
+                AsyncInstantiateOperation.SetIntegrationTimeMS(2f);
+#endif
                 _sceneRig = FindFirstObjectByType<AvatarSceneRig>();
                 if (_sceneRig == null)
                 {
@@ -60,7 +70,17 @@ namespace Katarune.Avatar
                 _behavior = gameObject.AddComponent<AvatarBehaviorController>();
                 _motions = gameObject.AddComponent<AvatarMotionController>();
                 var packageFile = Environment.GetEnvironmentVariable("KATARUNE_CHARACTER_PACKAGE");
-                if (string.IsNullOrWhiteSpace(packageFile))
+                if (string.IsNullOrWhiteSpace(packageFile) && _options.MovementRange)
+                {
+                    var bundled = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? string.Empty, "Character", "package.json");
+                    if (File.Exists(bundled)) packageFile = bundled;
+                }
+#if UNITY_EDITOR
+                var loadExternalMotions = !practice && string.IsNullOrWhiteSpace(packageFile);
+#else
+                var loadExternalMotions = string.IsNullOrWhiteSpace(packageFile);
+#endif
+                if (loadExternalMotions)
                     await _motions.LoadExternalPacksAsync(_options.MotionPacksDirectory ?? AvatarMotionPacks.DefaultDirectory, destroyCancellationToken);
                 destroyCancellationToken.ThrowIfCancellationRequested();
                 _behavior.SetMotionSource(_motions);
@@ -68,7 +88,7 @@ namespace Katarune.Avatar
                 _visuals.Configure(
                     softOutlineEnabled: _options.SoftOutlineEnabled);
                 var presentation = new AvatarPresentationSettings(_options.SoftOutlineEnabled);
-                var loader = new UniVrmAvatarLoader(_visuals, _motions);
+                var loader = new AvatarModelLoader(_visuals, _motions);
                 _session = new AvatarRuntimeSession(
                     loader,
                     _sceneRig,
@@ -83,6 +103,13 @@ namespace Katarune.Avatar
                     _sceneRig,
                     _motions,
                     presentation);
+#if UNITY_EDITOR
+                if (practice)
+                {
+                    await practice.LoadAsync(_facade, _sceneRig, destroyCancellationToken);
+                    return;
+                }
+#endif
                 _speech = new GameObject("Avatar Speech").AddComponent<AvatarSpeechPlayer>();
                 _speech.transform.SetParent(transform);
                 _speech.Configure(_facade);
@@ -95,7 +122,11 @@ namespace Katarune.Avatar
 
                 var initialModelPath = ResolveInitialModelPath(_options.ModelPath, Application.dataPath);
                 if (!string.IsNullOrWhiteSpace(packageFile))
-                    _ = _facade.LoadPackageAsync(JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(packageFile)), destroyCancellationToken);
+                {
+                    var pkg = JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(packageFile));
+                    ResolvePackagePaths(pkg, Path.GetDirectoryName(Path.GetFullPath(packageFile)));
+                    _ = _facade.LoadPackageAsync(pkg, destroyCancellationToken);
+                }
                 else if (!string.IsNullOrWhiteSpace(initialModelPath)) _ = _facade.LoadAsync(initialModelPath);
             }
             catch (OperationCanceledException) { }
@@ -130,7 +161,7 @@ namespace Katarune.Avatar
                 _motions = gameObject.AddComponent<AvatarMotionController>();
                 _visuals = gameObject.AddComponent<AvatarVisualController>();
                 _visuals.Configure(softOutlineEnabled: false);
-                var loader = new UniVrmAvatarLoader(_visuals, _motions);
+                var loader = new AvatarModelLoader(_visuals, _motions);
                 candidate = await loader.LoadPackageAsync(package, new AvatarPresentationSettings(false), destroyCancellationToken);
                 candidate.Model.Motion.Tick(1f / 30f);
                 report.ok = true;
@@ -169,6 +200,22 @@ namespace Katarune.Avatar
                 StartCoroutine(CaptureAndFinish());
             }
 
+            if (_options.MovementRange)
+            {
+                if (!_movementRangeStarted && snapshot.RuntimeState == AvatarRuntimeState.Ready)
+                {
+                    _movementRangeStarted = true;
+                    _sceneRig.SetBackground("movement-range");
+                    _sceneRig.SetPresentationMode(true, "center");
+                    _sceneRig.SetImmersiveControlEnabled(true);
+                }
+                else if (_movementRangeStarted
+                    && UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+                {
+                    Application.Quit(0);
+                    return;
+                }
+            }
             if (!_quitRequested && _options.ExitOnError && snapshot.RuntimeState == AvatarRuntimeState.Error)
             {
                 _quitRequested = true;
@@ -184,7 +231,9 @@ namespace Katarune.Avatar
             }
             yield return null;
             yield return new WaitForEndOfFrame();
-            _sceneRig.Capture(_options.ScreenshotPath);
+            if (_options.ExitAfterCapture && Environment.GetEnvironmentVariable("KATARUNE_PACK_IMAGES") == "1")
+                _sceneRig.CapturePackageImages(_options.ScreenshotPath);
+            else _sceneRig.Capture(_options.ScreenshotPath);
             const int maximumWaitFrames = 300;
             for (var frame = 0; frame < maximumWaitFrames; frame += 1)
             {
@@ -199,6 +248,26 @@ namespace Katarune.Avatar
 
             Debug.LogError($"Timed out waiting for screenshot: {_options.ScreenshotPath}");
             if (_options.ExitAfterCapture) Application.Quit(2);
+        }
+
+        private static void ResolvePackagePaths(AvatarCharacterPackage package, string root)
+        {
+            if (package == null || string.IsNullOrWhiteSpace(root)) return;
+            string Fix(string value) => string.IsNullOrWhiteSpace(value) || Path.IsPathRooted(value)
+                ? value : Path.GetFullPath(Path.Combine(root, value));
+            package.model = Fix(package.model);
+            if (package.actions == null) return;
+            foreach (var action in package.actions)
+            {
+                var p = action?.playback;
+                if (p == null) continue;
+                p.motion = Fix(p.motion);
+                p.enter = Fix(p.enter);
+                p.exit = Fix(p.exit);
+                p.audio = Fix(p.audio);
+                p.subtitles = Fix(p.subtitles);
+                if (p.camera != null) p.camera.file = Fix(p.camera.file);
+            }
         }
 
         internal static string ResolveInitialModelPath(string requestedPath, string assetsPath)

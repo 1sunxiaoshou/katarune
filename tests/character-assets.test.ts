@@ -10,8 +10,8 @@ import {
   parsePackageManifest,
 } from "../src/main/characters/packageArchive";
 import {
-  assembleCharacterRuntimePackage,
   disambiguateActionKey,
+  withSharedActions,
 } from "../src/main/characters/runtimeCharacterPackage";
 import { readVrmMetadata } from "../src/main/characters/vrmMetadata";
 import { writePackageZip } from "../src/main/characters/zipWriter";
@@ -52,78 +52,32 @@ afterEach(async () => {
 });
 
 describe("character asset runtime assembly and zip export", () => {
-  it("disambiguates duplicate action keys deterministically and assembles mixed sources", () => {
+  it("keeps movement and author keys isolated and rejects an incomplete grant list", () => {
+    const runtime = {
+      descriptorVersion: 1 as const, id: "model", version: "1", model: "model.vrm",
+      actions: [], expressions: [], bindings: [], idle: { variations: [] },
+      grants: { actions: [], expressions: [] },
+    };
+    const actions = Array.from({ length: 257 }, (_, index) => ({
+      id: "item-" + index, key: "jump", name: "跳跃", description: "",
+      playback: { kind: "oneShot" as const, motion: "jump.vrma" }, resolvePath: (file: string) => file,
+    }));
+    const full = withSharedActions(runtime, actions.slice(0, 256));
+    expect(full.grants.actions).toHaveLength(256);
+    expect(full.grants.actions).not.toContain("jump");
+    expect(() => withSharedActions(full, actions.slice(256))).toThrow(/上限/);
+    expect(() => withSharedActions(full, [actions[0]!])).toThrow(/重复/);
+    expect(withSharedActions({ ...full, grants: runtime.grants }, actions.slice(256)).actions).toHaveLength(257);
+    expect(runtime.actions).toEqual([]);
+  });
+
+  it("disambiguates duplicate action keys deterministically", () => {
     const used = new Set<string>();
     const firstKey = disambiguateActionKey("wave", "11111111-1111-4111-8111-111111111111", used);
     const secondKey = disambiguateActionKey("wave", "22222222-2222-4222-8222-222222222222", used);
     expect(firstKey).toBe("wave");
     expect(secondKey).not.toBe("wave");
     expect(secondKey).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-
-    const runtime = assembleCharacterRuntimePackage({
-      characterId: "char-1",
-      modelId: "model-1",
-      modelVersion: "1.2.0",
-      modelPath: "/models/model.vrm",
-      idleBaseAction: {
-        id: "idle-id",
-        key: "idle",
-        name: "基础待机",
-        description: "站立",
-        playback: { kind: "loop", motion: "actions/idle/motion.bundle" },
-        resolvePath: (file) => `/builtin/${file}`,
-      },
-      mountedActions: [
-        {
-          role: "idleVariation",
-          action: {
-            id: "var-id",
-            key: "idle-var",
-            name: "张望",
-            description: "随机张望",
-            playback: { kind: "oneShot", motion: "var.vrma" },
-            resolvePath: (file) => `/managed/${file}`,
-          },
-        },
-        {
-          role: "active",
-          action: {
-            id: "wave-a",
-            key: "wave",
-            name: "招手 A",
-            description: "左手招手",
-            playback: { kind: "oneShot", layer: "upperBody", motion: "a.vrma" },
-            resolvePath: (file) => `/builtin/${file}`,
-          },
-        },
-        {
-          role: "active",
-          action: {
-            id: "wave-b",
-            key: "wave",
-            name: "招手 B",
-            description: "右手招手",
-            playback: { kind: "oneShot", layer: "upperBody", motion: "b.vrma" },
-            resolvePath: (file) => `/managed/${file}`,
-          },
-        },
-      ],
-    });
-
-    expect(runtime.formatVersion).toBe(3);
-    expect(runtime.id).toBe("model-1");
-    expect(runtime.model).toBe("/models/model.vrm");
-    expect(runtime.bindings).toEqual([]);
-    expect(runtime.idle).toEqual({ base: "idle-id", variations: ["var-id"] });
-    expect(runtime.actions.map((action) => action.key)).toEqual([
-      "idle",
-      "idle-var",
-      "wave",
-      expect.stringMatching(/^wave-/),
-    ]);
-    expect(runtime.actions[0]!.playback.motion).toBe("/builtin/actions/idle/motion.bundle");
-    expect(runtime.actions[1]!.playback.motion).toBe("/managed/var.vrma");
-    expect(runtime.actions[3]!.playback.motion).toBe("/managed/b.vrma");
   });
 
   it("writes streaming STORE and DEFLATE ZIP entries that extract cleanly", async () => {
@@ -302,11 +256,11 @@ describe("character asset runtime assembly and zip export", () => {
           ],
         }),
       ),
-    ).toThrow(/动作扩展包/);
+    ).toThrow(/动作包.*导入动作/);
     expect(() =>
       parseActionPackManifest(
         JSON.stringify({
-          formatVersion: 3,
+          formatVersion: 4,
           name: "完整角色",
           version: "1.0.0",
           portrait: "portrait.png",

@@ -2,7 +2,7 @@ import type { DiagnosticsApi } from "./diagnostics";
 import * as z from "zod/mini";
 import type { AvatarStatus, AvatarCapabilities } from "./avatar";
 import { avatarCameraViewSchema, type AvatarCameraView } from "./avatarCamera";
-import { avatarBackgroundSchema, type AvatarBackground } from "./avatarBackground";
+import { avatarBackgroundSchema, avatarSceneTypeSchema, type AvatarBackground } from "./avatarBackground";
 export { avatarCameraViewSchema, type AvatarCameraView } from "./avatarCamera";
 
 const number = z.number();
@@ -27,6 +27,7 @@ export const avatarPresentationSchema = z.object({
   playingActions: z.optional(z.array(z.string().check(z.minLength(1), z.maxLength(256))).check(z.maxLength(3))),
   gaze: avatarGazeTrackingModeSchema,
   backgroundId: avatarBackgroundSchema,
+  sceneType: avatarSceneTypeSchema,
   outline: z.boolean(),
   error: z.string(),
   referenceWidth: number,
@@ -51,6 +52,15 @@ export const avatarWindowReportSchema = z.object({
 });
 export type AvatarPresentation = z.infer<typeof avatarPresentationSchema>;
 export type AvatarWindowReport = z.infer<typeof avatarWindowReportSchema>;
+export const desktopMoveInputSchema = z.object({
+  x: z.number().check(z.gte(-1), z.lte(1)),
+  z: z.number().check(z.gte(-1), z.lte(1)),
+  sprint: z.boolean(),
+  walkHeld: z.boolean(),
+  walkToggleSeq: z.number().check(z.int(), z.gte(0), z.lte(1_000_000)),
+  jumpSeq: z.number().check(z.int(), z.gte(0), z.lte(1_000_000)),
+});
+export type DesktopMoveInput = z.infer<typeof desktopMoveInputSchema>;
 export const desktopCommandSchema = z.object({
   operation: z.enum([
     "chat",
@@ -62,6 +72,7 @@ export const desktopCommandSchema = z.object({
     "panel-ready",
     "close-panel",
     "adjust",
+    "move-input",
     "reset-layout",
     "display",
     "reload-model",
@@ -78,6 +89,7 @@ export const desktopCommandSchema = z.object({
   ]),
   value: z.optional(z.string().check(z.maxLength(256))),
   width: z.optional(z.number().check(z.gte(100), z.lte(520))),
+  moveInput: z.optional(desktopMoveInputSchema),
 });
 export const desktopTextSchema = z.object({
   sessionId: z.uuid(),

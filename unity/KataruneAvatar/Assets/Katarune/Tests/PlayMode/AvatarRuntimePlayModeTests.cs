@@ -135,7 +135,7 @@ namespace Katarune.Avatar.Tests
             yield return null;
         }
 
-        private static AvatarRuntimeFacade CreateLocalRuntime(string name, out GameObject gameObject)
+        internal static AvatarRuntimeFacade CreateLocalRuntime(string name, out GameObject gameObject)
         {
             gameObject = new GameObject(name) { tag = "MainCamera" };
             gameObject.AddComponent<Camera>();
@@ -148,7 +148,7 @@ namespace Katarune.Avatar.Tests
             var visuals = gameObject.AddComponent<AvatarVisualController>();
             visuals.Configure();
             var session = new AvatarRuntimeSession(
-                new UniVrmAvatarLoader(visuals, motions),
+                new AvatarModelLoader(visuals, motions),
                 sceneRig,
                 behavior,
                 visuals,

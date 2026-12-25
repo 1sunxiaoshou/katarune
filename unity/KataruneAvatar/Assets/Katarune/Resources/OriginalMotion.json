@@ -1,0 +1,53 @@
+{
+  "air": {
+    "jumpBufferSeconds": 0.1,
+    "stopAnimatorMoveTime": {
+      "jump": 0.5,
+      "walk": 0.38,
+      "run": 0.4,
+      "sprint": 0.3
+    },
+    "leftJump": {
+      "walk": [
+        {
+          "first": 0.5,
+          "end": 1.0
+        }
+      ],
+      "run": [
+        {
+          "first": 0.0,
+          "end": 0.0855
+        },
+        {
+          "first": 0.6015,
+          "end": 1.0
+        }
+      ]
+    },
+    "landingPhase": {
+      "run": 0.775,
+      "sprint": 0.0
+    },
+    "walkAfter": 0.4,
+    "runAfter": 0.5
+  },
+  "events": [
+    {
+      "clip": "land-low",
+      "frames": 25,
+      "transition": 25
+    },
+    {
+      "clip": "land-high",
+      "frames": 60,
+      "release": 41,
+      "transition": 55
+    },
+    {
+      "clip": "roll",
+      "frames": 35,
+      "transition": 32
+    }
+  ]
+}

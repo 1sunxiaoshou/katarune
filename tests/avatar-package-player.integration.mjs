@@ -1,4 +1,4 @@
-import { loadDefaultRuntimePackage } from "./runtimePackage.mjs";
+import { loadInteractionFixture } from "./runtimePackage.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
@@ -7,10 +7,10 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 import { writePackageVrmaFixture } from "./packageVrmaFixture.mjs";
 
-const output = resolve(".test-dist/avatar-packages", String(Date.now()));
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/avatar-packages", String(Date.now()));
 await mkdir(output, { recursive: true });
 const executable = resolve(
-  process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe",
+  process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe",
 );
 const withAudio = process.argv.includes("--audio");
 const builtinRoot = resolve("resources/characters/default-package");
@@ -23,13 +23,16 @@ await writePackageVrmaFixture(model, unsupported, true);
 const actionId = randomUUID(),
   nextActionId = randomUUID();
 const base = {
-  formatVersion: 3, id: "builtin:default", version: "1.0.0", model,
+  descriptorVersion: 1, id: "builtin:default", version: "1.0.0", model,
   idle: { variations: [] }, actions: [], bindings: [],
+  expressions: [{ key: "happy", name: "开心", description: "问候", source: "happy" }],
+  grants: { actions: [], expressions: ["happy"] },
 };
-const { runtime: builtin, actionIds: builtinIds } = await loadDefaultRuntimePackage(builtinRoot);
-const nativeMotions = JSON.parse(await readFile(join(builtinRoot, "native-motions.json"), "utf8"));
+const { runtime: builtin, actionIds: builtinIds } = await loadInteractionFixture(builtinRoot);
+const resources = resolve(builtinRoot, "../..");
+const nativeMotions = JSON.parse(await readFile(join(resources, "native-motions.json"), "utf8"));
 async function nativeMotion(path) {
-  const relative = path.slice(builtinRoot.length + 1).replaceAll("\\", "/");
+  const relative = path.slice(resources.length + 1).replaceAll("\\", "/");
   const metadata = nativeMotions.clips.find(clip => clip.file === relative);
   assert.ok(metadata, `Missing native provenance for ${relative}`);
   assert.equal(createHash("sha256").update(await readFile(path)).digest("hex"), metadata.sha256);
@@ -38,7 +41,7 @@ async function nativeMotion(path) {
 }
 const nativeFixtures = process.env.KATARUNE_NATIVE_MOTION_FIXTURES;
 const nativeIdleId=randomUUID(), nativeWalkId=randomUUID(), nativeNodId=randomUUID();
-const nativePack = nativeFixtures ? { ...base, id: randomUUID(), idle: {base:nativeIdleId,variations:[]}, actions:[
+const nativePack = nativeFixtures ? { ...base, grants: { actions: ["native-walk", "nod"], expressions: [] }, id: randomUUID(), idle: {base:nativeIdleId,variations:[]}, actions:[
   {id:nativeIdleId,key:"native-idle",name:"原生站立",playback:{kind:"loop",motion:join(nativeFixtures,"standby.bundle")}},
   {id:nativeWalkId,key:"native-walk",name:"原生行走",playback:{kind:"loop",motion:join(nativeFixtures,"walk.bundle")}},
   {id:nativeNodId,key:"nod",name:"VRMA 点头",playback:{kind:"oneShot",layer:"head",motion:fixture}},
@@ -46,7 +49,8 @@ const nativePack = nativeFixtures ? { ...base, id: randomUUID(), idle: {base:nat
 const bodyFixture = join(output, "body-loop.vrma"), upperFixture = join(output, "upper-gesture.vrma");
 await writePackageVrmaFixture(model, bodyFixture, false, [{ bone: "head", axis: [0, 0, 1], amplitude: .15 }, { bone: "leftUpperLeg", axis: [1, 0, 0], amplitude: .3 }, { bone: "rightUpperArm", axis: [0, 0, 1], amplitude: .1 }]);
 await writePackageVrmaFixture(model, upperFixture, false, [{ bone: "rightUpperArm", axis: [0, 0, 1], amplitude: .7 }, { bone: "leftUpperLeg", axis: [1, 0, 0], amplitude: 1 }]);
-const layered = { ...base, id: randomUUID(), idle: { base: builtinIds.think, variations: [] }, actions: [
+const layered = { ...base, id: randomUUID(),
+  grants: { actions: ["think", "nod", "greet", "hold-arms"], expressions: [] }, actions: [
   { id: builtinIds.think, key: "think", name: "思考", playback: { kind: "loop", motion: bodyFixture, layer: "body", blending: "override", blendSeconds: .2 } },
   { id: builtinIds.nod, key: "nod", name: "点头", playback: { kind: "oneShot", motion: fixture, layer: "head", blending: "additive", blendSeconds: .2 } },
   { id: builtinIds.greet, key: "greet", name: "问候", playback: { kind: "oneShot", motion: upperFixture, layer: "upperBody", blending: "override", blendSeconds: .2 } },
@@ -54,11 +58,11 @@ const layered = { ...base, id: randomUUID(), idle: { base: builtinIds.think, var
 ] };
 const idleId = randomUUID();
 const idleAction = { id: idleId, key: "idle", name: "基础待机", playback: { kind: "loop", motion: fixture } };
-const pack = { ...base, id: randomUUID(), idle: { base: idleId, variations: [] }, actions: [
+const pack = { ...base, grants: { actions: ["test-tilt"], expressions: ["happy"] }, id: randomUUID(), idle: { base: idleId, variations: [] }, actions: [
   { id: actionId, name: "测试倾头", description: "仅验收测试使用", key: "test-tilt", playback: { kind: "oneShot", motion: fixture } }, idleAction,
 ] };
 const numberedId = randomUUID(), heldId = randomUUID();
-const phasePack = { ...base, id: randomUUID(), bindings: [{ role: "think", actionId: builtinIds.think }, { role: "talk", actionId: builtinIds.talk }], actions: [
+const phasePack = { ...base, grants: { actions: ["001", "hold", "think", "talk"], expressions: [] }, id: randomUUID(), bindings: [{ role: "think", actionId: builtinIds.think }, { role: "talk", actionId: builtinIds.talk }], actions: [
   { id: numberedId, key: "001", name: "问候", playback: { kind: "oneShot", motion: fixture } },
   { id: heldId, key: "hold", name: "抱臂", playback: { kind: "loop", motion: fixture } },
   { id: builtinIds.think, key: "think", name: "思考", playback: { kind: "loop", enter: fixture, motion: fixture, exit: fixture } },
@@ -106,7 +110,8 @@ await validate(base, "default-empty-actions", true);
 await validate(builtin, "default-idle-and-variations", true);
 await validate(pack, "runtime-vrma", true);
 if (nativePack) await validate(nativePack, "native-humanoid-and-vrma", true);
-await validate({ ...pack, formatVersion: 1 }, "obsolete-package-format", false);
+await validate({ ...pack, descriptorVersion: undefined }, "missing-descriptor-version", false);
+await validate({ ...pack, descriptorVersion: 0 }, "obsolete-package-format", false);
 await validate(phasePack, "phased-loop-and-oneshot", true);
 await validate(layered, "independent-layers", true);
 await validate({ ...layered, actions: [{ ...layered.actions[0], playback: { kind: "loop", motion: bodyFixture, layer: "body", blending: "additive" } }] }, "body-additive-rejected", false);
@@ -336,7 +341,8 @@ try {
   await wait(m => m.type === "action" && m.id === talking && m.status === "started");
   const holding = await operation("action", heldId);
   await wait(m => m.type === "action" && m.id === holding && m.status === "started");
-  await wait(m => m.type === "action" && m.id === talking && m.status === "completed");
+  // Explicit stage switches blend immediately. Disabling a loop is tested separately below.
+  await wait(m => m.type === "action" && m.id === talking && m.status === "cancelled");
   const cancelledLoop = await operation("action-cancel", heldId);
   await wait(m => m.type === "action" && m.id === cancelledLoop && m.status === "completed");
   const noExitLoop = await operation("action", builtinIds["talk"]);
@@ -424,8 +430,27 @@ try {
   assert.equal(builtinDance?.label, "我的悲伤是水做的");
   const angelDance = builtin.actions.find(action => action.key === "redreaming-angel");
   assert.equal(builtinReady.capabilities.actions.find(action => action.id === angelDance?.id)?.label, "复梦天使");
-  assert.equal(builtinReady.capabilities.actions.filter(a => a.idle).length, 3);
-  assert.equal(builtinReady.capabilities.actions.find(a => a.semantic === "nod").layer, "head");
+  assert.equal(builtinReady.capabilities.actions.filter(a => a.idle).length, 1);
+  assert.equal(builtinReady.capabilities.actions.find(a => a.key === "nod").layer, "head");
+  // The same switch must govern authored idle variations, desktop and AI.
+  const variation = builtin.idle.variations[0];
+  const toggle = (actionId, enabled, action) => operation("update-action",
+    JSON.stringify({ packageId: builtin.id, actionId, enabled, shared: !!action, ...(enabled && { action }) }));
+  await toggle(variation, false);
+  await operation("desktop-action", variation, false);
+  await operation("action", variation, false);
+  await toggle(variation, true);
+  await operation("desktop-action", variation);
+  await operation("desktop-action", "none");
+  const sharedId = randomUUID();
+  const shared = { id: sharedId, key: "shared-" + sharedId, name: "示例", description: "",
+    playback: { kind: "oneShot", motion: fixture, blendSeconds: .2 } };
+  await toggle(sharedId, true, shared);
+  const playing = await operation("action", sharedId);
+  await wait(m => m.type === "action" && m.id === playing && m.status === "started");
+  await toggle(sharedId, false, shared);
+  await operation("desktop-action", sharedId, false);
+  await wait(m => m.type === "action" && m.id === playing && m.status === "completed");
   // Exercise the same desktop commands used by the manual picker, not only AI actions.
   await operation("desktop-action", builtinIds["think"]);
   await delay(2400);
@@ -436,7 +461,7 @@ try {
   await operation("desktop-action", builtinIds["encourage"]);
   await delay((encourageDuration + 2.2) * 1000); // Full-body one-shot, then Think enter and loop.
   await operation("desktop-action", builtinIds["talk"]);
-  await delay(3300); // Think exit (1.47 s), Chat enter (1.33 s), then the loop.
+  await delay(3300); // Stage blends directly into the next pose.
   await operation("desktop-action", "none");
   await delay(1600);
   const actualThink = await operation("action", builtinIds["think"]);
@@ -450,22 +475,28 @@ try {
   await delay(2200); // The same controller must reenter for a program-driven interruption too.
   const actualThinkRepeat = await operation("action", builtinIds["think"]);
   assert.equal((await wait(m => m.type === "action" && m.id === actualThinkRepeat && m.status === "started")).instanceId, actualThinkStarted.instanceId);
-  await operation("action-finish", builtinIds["think"]);
+  await toggle(builtinIds.think, false);
+  await operation("action", builtinIds.think, false);
   await wait(m => m.type === "action" && m.id === actualThink && m.status === "completed");
+  await toggle(builtinIds.think, true);
+  await operation("action", builtinIds.walk, false);
+  // Exercise the actual stage selection without granting access to control clips.
+  const testActions = builtin.actions.filter(a => builtin.grants.actions.includes(a.key));
   const observedLoops = [];
-  for (const action of builtinReady.capabilities.actions.filter(action => action.kind !== "performance" && !action.idle)) {
-    const request = await operation("action", action.id);
+  for (const { id, playback } of testActions.filter(a => a.playback.kind !== "performance")) {
+    const request = await operation("action", id);
     const started = await wait(m => m.type === "action" && m.id === request && m.status === "started");
-    if (action.kind === "loop") {
-      const playback = builtin.actions.find(a => a.id === action.id).playback;
+    if (playback.kind === "loop") {
       // Authored phase boundaries must already meet; observe three complete wraps.
       const enter = playback.enter ? await nativeMotion(playback.enter) : null;
       const loop = await nativeMotion(playback.motion);
       const duration = enter?.duration ?? 0, loopDuration = loop.duration;
-      if (enter) assert.ok(enter.boundaryError <= 0.00001, `${action.id}: native enter and loop curves must meet`);
-      observedLoops.push({ id: action.id, instanceId: started.instanceId, layer: action.layer, duration: loopDuration });
-      await delay((duration + loopDuration * 3 + .25) * 1000);
-      const finish = await operation("action-finish", action.id);
+      if (enter) assert.ok(enter.boundaryError <= 0.00001, `${id}: native enter and loop curves must meet`);
+      observedLoops.push({ id, instanceId: started.instanceId, layer: playback.layer, duration: loopDuration });
+      // Wall time can advance while Unity clamps a long frame. Allow one extra
+      // cycle, then verify three actual wraps from the captured animation clock.
+      await delay((duration + loopDuration * 4 + .25) * 1000);
+      const finish = await operation("action-finish", id);
       await wait(m => m.type === "action" && m.id === finish && m.status === "completed");
     }
     await wait(m => m.type === "action" && m.id === request && m.status === "completed");
@@ -478,7 +509,7 @@ try {
   const angelRequest = await operation("dance", angelDance.id);
   await delay(600); await operation("session-reset", "");
   assert.equal((await wait(message => message.type === "dance" && message.id === angelRequest && message.status === "cancelled")).status, "cancelled");
-  console.log("[package-player] all builtin daily and locomotion actions played; loops observed for three wraps; both builtin dances started and reset");
+  console.log("[package-player] body interactions and shared dances played, loops observed for three wraps, both performances started and reset");
   await delay(2400); // Capture a complete cycle of the real builtin humanoid idle.
   await new Promise((done) => {
     child.once("exit", done);
@@ -500,13 +531,12 @@ try {
   assert.ok(frames.some((f) => f.actionId === nextActionId));
   const parallelFrames = frames.filter(f => new RegExp(`body\\[action=${builtinIds["think"]};`).test(f.performance) && new RegExp(`upperBody\\[action=${builtinIds["greet"]};`).test(f.performance) && new RegExp(`head\\[action=${builtinIds["nod"]};`).test(f.performance));
   assert.ok(parallelFrames.length > 3, "All three layers must run in the same rendered frames");
-  const manualInstances = frames.filter(f => new RegExp(`body\\[action=${builtinIds["think"]};.*next=${builtinIds["talk"]}`).test(f.performance));
-  assert.ok(manualInstances.some(f => f.performance.includes("phase=Exit")), "Manual switching must render the old exit before the queued pose starts");
-  const manualThinkInstance = manualInstances[0]?.performance.match(/body\[.*?instance=([^;]+)/)?.[1];
+  const manualThinkInstance = frames.find(f => f.performance.startsWith(`body[action=${builtinIds.think};`) && !f.performance.includes(layeredBodyStarted.instanceId) && !f.performance.includes(thinkStarted.instanceId))?.performance.match(/body\[.*?instance=([^;]+)/)?.[1];
+  assert.ok(manualThinkInstance);
   const bodyInstance = f => f.performance.match(/^body\[.*?instance=([^;]*)/)?.[1];
   const manualThinkFrames = frames.filter(f => bodyInstance(f) === manualThinkInstance);
   const phaseOrder = motionFrames => motionFrames.map(f => f.performance.match(/^body\[.*?phase=(\w+)/)?.[1]).filter((phase, index, phases) => phase !== phases[index - 1]);
-  assert.deepEqual(phaseOrder(manualThinkFrames), ["Enter", "Loop", "Enter", "Loop", "Exit"], "Manual full-body interruption must reenter; independent nod must not");
+  assert.deepEqual(phaseOrder(manualThinkFrames), ["Enter", "Loop", "Enter", "Loop"], "Manual full-body interruption must reenter; independent nod must not");
   const programThinkFrames = frames.filter(f => bodyInstance(f) === actualThinkStarted.instanceId);
   assert.deepEqual(phaseOrder(programThinkFrames), ["Enter", "Loop", "Enter", "Loop", "Exit"], "Program requests must use the same reentry rule as the manual picker");
   assert.ok(manualThinkFrames.some(f => new RegExp(`head\\[action=${builtinIds["nod"]};`).test(f.performance)), "Manual head selection must preserve the held body instance");
@@ -578,7 +608,7 @@ try {
       manualLoopSwitchAndExit: true,
       interruptedPoseReentersForManualAndProgram: true,
       independentLayers: true,
-      actualDefaultActions: builtin.actions.length,
+      defaultAndSharedActions: builtin.actions.length,
       builtinDanceStartedAndReset: true,
       loopCoverage,
       maximumLowerMaskErrorDegrees: Math.max(...maskErrors),

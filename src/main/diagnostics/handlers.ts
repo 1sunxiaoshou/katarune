@@ -1,3 +1,4 @@
+import { saveFile } from "../fileDialogs";
 import { app, dialog, ipcMain, shell, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, writeFile, lstat } from "node:fs/promises";
@@ -90,7 +91,7 @@ export function registerDiagnosticsHandlers(logger: Diagnostics) {
       const confirmation = await dialog.showMessageBox({ type: "info", buttons: ["保存诊断", "取消"], cancelId: 1, defaultId: 0,
         message: "导出本地诊断", detail: `最近 ${request.data.hours} 小时，${events.size} 条事件，约 ${(Buffer.byteLength(body) / 1024).toFixed(0)} KB。包含版本、运行状态和已脱敏错误信息，不含聊天内容、音频或密钥。文件仅保存到你选择的位置。` });
       if (confirmation.response !== 0) return { status: "cancelled" };
-      const target = await dialog.showSaveDialog({ title: "保存诊断", defaultPath: `Katarune-diagnostics-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: "诊断文件", extensions: ["json"] }] });
+      const target = await saveFile("diagnostics", null, { title: "保存诊断", defaultPath: `Katarune-diagnostics-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: "诊断文件", extensions: ["json"] }] });
       if (target.canceled || !target.filePath) return { status: "cancelled" };
       await writeFile(target.filePath, body, { mode: 0o600 });
       logger.record("info", "diagnostics.exported", { count: events.size });

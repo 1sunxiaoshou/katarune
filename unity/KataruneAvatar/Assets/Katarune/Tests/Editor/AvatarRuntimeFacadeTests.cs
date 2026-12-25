@@ -330,6 +330,9 @@ namespace Katarune.Avatar.Tests
             public void EnqueueFailure(Exception error) =>
                 Enqueue(_ => Task.FromException<AvatarLoadCandidate>(error));
 
+            public Task<AvatarLoadCandidate> LoadPackageAsync(AvatarCharacterPackage package,
+                AvatarPresentationSettings presentation, CancellationToken token) => LoadAsync(package.model, presentation, token);
+
             public Task<AvatarLoadCandidate> LoadAsync(
                 string path,
                 AvatarPresentationSettings presentation,

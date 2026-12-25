@@ -25,8 +25,7 @@ const importStepLabels = {
   extracting: ["解包资源", "已解包资源"],
   checking: ["检查包内资源", "已检查包内资源"],
   converting: ["将 VRM 0.x 转为 1.0", "已转换为 VRM 1.0"],
-  validating: ["在 Unity 中校验资源", "Unity 校验通过"],
-  publishing: ["保存到资产库", "已保存到资产库"],
+  publishing: ["保存人物包", "已保存人物包"],
   activating: ["应用到当前角色", "已应用到当前角色"],
 } satisfies Record<PackageProgress["phase"], [string, string]>;
 
@@ -98,11 +97,9 @@ export function CharacterPage({
             <CharacterEditor
               activeTab={activeTab}
               availableModelIds={controller.availableModelIds}
-              avatarActions={controller.avatarActions}
-              avatarModels={controller.avatarModels}
+              packages={controller.packages}
               busyAssetMutation={controller.busyAssetMutation}
               character={selectedCharacter}
-              characterAssetState={controller.characterAssetState}
               focusName={
                 controller.focusNameId === selectedCharacter.id
               }
@@ -113,43 +110,17 @@ export function CharacterPage({
               onClearThumbnail={() =>
                 void controller.clearCharacterThumbnail(selectedCharacter.id)
               }
-              onDeleteAction={(actionId) =>
-                void controller.deleteAvatarAction(actionId)
-              }
-              onDeleteModel={(modelId) =>
-                void controller.deleteAvatarModel(modelId)
-              }
               onFocusNameHandled={controller.clearFocusName}
-              onImportActionPack={() =>
-                void controller.importActionPack(selectedCharacter.id)
-              }
-              onImportModel={() =>
-                void controller.importAvatarModel(selectedCharacter.id)
-              }
-              onImportSingleAction={controller.importSingleAction}
-              onPickActionFile={controller.pickActionImportFile}
+              onInstallPackage={() => void controller.installPackage()}
+              onRemovePackage={controller.removePackage}
+              onBindPackage={(id) => void controller.bindPackage(selectedCharacter.id, id)}
               onReplacePortrait={() =>
                 void controller.replaceCharacterPortrait(selectedCharacter.id)
               }
               onReplaceThumbnail={() =>
                 void controller.replaceCharacterThumbnail(selectedCharacter.id)
               }
-              onSelectModel={(modelId) =>
-                void controller.setCharacterModel(selectedCharacter.id, modelId)
-              }
-              onSetIdleBase={(actionId) =>
-                void controller.setCharacterIdleBase(selectedCharacter.id, actionId)
-              }
               onTabChange={setActiveTab}
-              onToggleActionMount={(actionId, mounted, role) =>
-                void controller.setCharacterActionMount(
-                  selectedCharacter.id,
-                  actionId,
-                  mounted,
-                  role,
-                )
-              }
-              onUpdateAction={controller.updateAvatarAction}
               providers={controller.providers}
               onCharacterUpdated={controller.updateCharacter}
               onOpenSettings={() => void controller.leave("settings")}
@@ -223,10 +194,7 @@ export function CharacterPage({
             <DialogTitle>
               {importOutcome?.kind === "failed" ? "导入失败"
                 : importOutcome?.kind === "cancelled" ? "已取消导入"
-                : controller.importTask === "model"
-                ? "正在导入 3D 模型"
-                : controller.importTask === "actionPack"
-                  ? "正在导入动作包"
+                : controller.importTask === "package" ? "正在安装人物包"
                   : "正在导入角色"}
             </DialogTitle>
             <DialogDescription className="sr-only">显示导入步骤与当前状态。</DialogDescription>

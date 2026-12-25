@@ -6,6 +6,125 @@ namespace Katarune.Avatar.Tests
     public sealed class AvatarSceneRigTests
     {
         [Test]
+        public void LocalDirectionWinsAndRemoteEdgesAreConsumedOnce()
+        {
+            var input = new AvatarMovementInput();
+            var pressed = new AvatarMovementInput.Remote { x = 3, z = 4, sprint = true, walkToggleSeq = 1, jumpSeq = 1 };
+            input.Receive(pressed, true);
+            pressed.sprint = false;
+            input.Receive(pressed, true);
+            var first = input.Sample(Vector2.left, false, true, false, false);
+            Assert.That(first.direction, Is.EqualTo(Vector2.left));
+            Assert.That(first.sprint && !first.walk && first.jump);
+            input.Receive(pressed, true);
+            var next = input.Sample(Vector2.zero, false, false, false, false);
+            Assert.That(next.direction.magnitude, Is.EqualTo(1).Within(.0001f));
+            Assert.That(next.walk && !next.sprint && !next.jump);
+        }
+
+        [Test]
+        public void DanceAndLiveSuppressionConsumeEdgesWithoutReplayingOnRelease()
+        {
+            var input = new AvatarMovementInput();
+            input.Receive(new() { z = 1, sprint = true, jumpSeq = 1 }, true);
+            input.Suspend();
+            input.Receive(new() { sprint = true, jumpSeq = 2, walkToggleSeq = 1 }, false);
+            input.Receive(new() { jumpSeq = 2, walkToggleSeq = 1 }, true);
+            Assert.That(input.Sample(Vector2.zero, false, false, false, false),
+                Is.EqualTo((Vector2.zero, false, false, false)));
+            input.Receive(new() { jumpSeq = 3 }, true);
+            Assert.That(input.Sample(Vector2.zero, false, false, false, false).jump);
+        }
+
+        [TestCase(1800f)]
+        [TestCase(-1800f)]
+        public void ContinuousOrbitNeverReversesAcrossHalfTurn(float rate)
+        {
+            var profile = ScriptableObject.CreateInstance<RoomMovementProfile>();
+            try
+            {
+                var heading = new RoomHeading();
+                var facing = Quaternion.identity;
+                const float dt = .02f;
+                for (int i = 1; i <= 60; i++)
+                {
+                    var direction = Quaternion.Euler(0, rate * dt * Mathf.Min(i, 50), 0) * Vector3.forward;
+                    var previous = facing.eulerAngles.y;
+                    facing = heading.Advance(profile, facing, new AvatarMoveCommand(direction, false, false, false, localDirection: Vector2.up), false, dt);
+                    Assert.That(Mathf.DeltaAngle(previous, facing.eulerAngles.y) * Mathf.Sign(rate),
+                        Is.GreaterThanOrEqualTo(-.01f), $"tick {i}");
+                }
+                Assert.That(Quaternion.Angle(facing, Quaternion.identity), Is.LessThan(.1f));
+            }
+            finally { Object.DestroyImmediate(profile); }
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        [TestCase(120)]
+        public void TapTurnsThroughIntermediateHeadingsWhileOrbitRemainsResponsive(int fps)
+        {
+            var profile = ScriptableObject.CreateInstance<RoomMovementProfile>();
+            try
+            {
+                var dt = 1f / fps;
+                foreach (var direction in new[] { Vector3.left, Vector3.right, Vector3.back, Vector3.forward })
+                {
+                    var pivot = new RoomHeading();
+                    var rotation = pivot.Advance(profile, Quaternion.identity,
+                        new AvatarMoveCommand(direction, false, false, false), false, dt);
+                    Assert.That(Quaternion.Angle(rotation, Quaternion.identity), Is.LessThan(25f));
+                    for (var i = 0; i < fps / 3; i++)
+                        rotation = pivot.Advance(profile, rotation, new AvatarMoveCommand(Vector3.zero, false, false, false), false, dt);
+                    Assert.That(Vector3.Angle(rotation * Vector3.forward, direction), Is.LessThan(.1f));
+                }
+                var tracker = new RoomHeading();
+                var facing = Quaternion.identity;
+                float expected = 0f, velocity = 0f;
+                for (int i = 1; i <= fps; i++)
+                {
+                    var yaw = 540f * i * dt;
+                    var direction = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
+                    facing = tracker.Advance(profile, facing,
+                        new AvatarMoveCommand(direction, false, false, false), false, dt);
+                    expected = Mathf.SmoothDampAngle(expected, yaw, ref velocity, .14f, Mathf.Infinity, dt);
+                    Assert.That(Mathf.Abs(Mathf.DeltaAngle(expected, facing.eulerAngles.y)), Is.LessThan(.1f));
+                }
+                Assert.That(Vector3.Angle(facing * Vector3.forward, Vector3.back), Is.GreaterThan(25f));
+            }
+            finally { Object.DestroyImmediate(profile); }
+        }
+
+        [Test]
+        public void RoomOrbitUsesIndependentHorizontalAndVerticalDeceleration()
+        {
+            var camera = new GameObject("Room camera driver", typeof(Camera));
+            try
+            {
+                var rig = camera.AddComponent<AvatarSceneRig>();
+                var first = rig.DriveRoomOrbit(1f, 1f, 1f / 60f);
+                Assert.That(first.yaw, Is.InRange(.001f, .99f));
+                Assert.That(first.pitch, Is.EqualTo(first.yaw).Within(.001f));
+                var release = rig.DriveRoomOrbit(0f, 0f, 1f / 60f);
+                Assert.That(release.yaw, Is.LessThan(first.yaw));
+                Assert.That(release.pitch, Is.LessThan(release.yaw));
+            }
+            finally { Object.DestroyImmediate(camera); }
+        }
+
+        [Test]
+        public void CameraRecenteringFollowsWafflusDirectionPitchAndSpeed()
+        {
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.zero, 87, false, 1), Is.Zero);
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.up, 87, false, 1), Is.Zero);
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.down, 79, false, 1), Is.Zero);
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.down, -80, false, 1), Is.EqualTo(.5f));
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.down, 85, true, .25f), Is.EqualTo(16f));
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.left, 80, false, 2), Is.EqualTo(2f));
+            Assert.That(AvatarSceneRig.RecenterTime(Vector2.one, 81, false, 1), Is.EqualTo(.3f));
+        }
+
+        [Test]
         public void DesktopPanCanMoveCenterOutsideScreenWhileLeavingARecoverableEdge()
         {
             var projected = new Rect(0.3f, 0.2f, 0.4f, 0.6f);
@@ -57,6 +176,32 @@ namespace Katarune.Avatar.Tests
             }
             finally
             {
+                Object.DestroyImmediate(cameraObject);
+            }
+        }
+
+        [Test]
+        public void EndingRetiredDanceCannotReattachThePreviousModel()
+        {
+            var cameraObject = new GameObject("Handoff camera", typeof(Camera));
+            var rig = cameraObject.AddComponent<AvatarSceneRig>();
+            var first = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var next = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                rig.Configure(true);
+                rig.Frame(first);
+                var saved = rig.CaptureFraming();
+                rig.SetDanceCamera("center");
+                rig.Frame(next);
+                rig.RestoreDanceCamera(saved);
+                Assert.That(rig.CaptureFraming().ShowcaseAvatar, Is.SameAs(next.transform));
+                Assert.That(rig.DanceCameraRestoring, Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(next);
+                Object.DestroyImmediate(first);
                 Object.DestroyImmediate(cameraObject);
             }
         }
@@ -323,6 +468,75 @@ namespace Katarune.Avatar.Tests
             Assert.That(
                 AvatarSceneRig.GetFieldOfViewForMagnification(baseFieldOfView, magnification),
                 Is.EqualTo(expected).Within(0.01f));
+        }
+
+        [Test]
+        public void CameraRelativeMoveDirectionFollowsOrbitYawAndHandlesSteepOverheadPitch()
+        {
+            var lookBack = Quaternion.LookRotation(Vector3.back, Vector3.up);
+            Assert.That(Vector3.Distance(
+                AvatarSceneRig.ResolveCameraRelativeDirection(lookBack, Vector2.up),
+                Vector3.back), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(
+                AvatarSceneRig.ResolveCameraRelativeDirection(lookBack, Vector2.down),
+                Vector3.forward), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(
+                AvatarSceneRig.ResolveCameraRelativeDirection(lookBack, Vector2.right),
+                Vector3.left), Is.LessThan(1e-4f));
+
+            var steepDown = Quaternion.Euler(89.9f, 90f, 0f);
+            var resolved = AvatarSceneRig.ResolveCameraRelativeDirection(steepDown, Vector2.up);
+            Assert.That(resolved.y, Is.EqualTo(0f).Within(1e-5f));
+            Assert.That(Vector3.Distance(resolved, Vector3.right), Is.LessThan(1e-3f));
+        }
+
+        [Test]
+        public void ImmersiveControllerOrbitsCameraIndependentlyOfAvatarAndTracksRemoteWalkToggle()
+        {
+            var cameraObject = new GameObject("Immersive Orbit Camera") { tag = "MainCamera" };
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.fieldOfView = 30f;
+            var rig = cameraObject.AddComponent<AvatarSceneRig>();
+            var avatar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            avatar.transform.localScale = new Vector3(0.5f, 1.5f, 0.4f);
+            try
+            {
+                rig.Configure(true);
+                rig.Frame(avatar);
+                rig.SetPresentationMode(true, "center");
+                rig.AdvancePresentation(1f);
+                var initialAvatarRotation = avatar.transform.rotation;
+
+                rig.SetImmersiveControlEnabled(true);
+                rig.AdvancePresentation(1f);
+                var beforeOrbitDir = Vector3.ProjectOnPlane(camera.transform.position, Vector3.up).normalized;
+                var beforeDistance = Vector3.Distance(camera.transform.position, new Vector3(0f, 1.5f * .52f, 0f));
+
+                rig.ApplyOrbitDelta(90f, 20f, -3f);
+                for (var i = 0; i < 60; i++) rig.AdvancePresentation(1f / 60f);
+
+                var afterOrbitDir = Vector3.ProjectOnPlane(camera.transform.position, Vector3.up).normalized;
+                var afterDistance = Vector3.Distance(camera.transform.position, new Vector3(0f, 1.5f * .52f, 0f));
+                Assert.That(Vector3.Angle(beforeOrbitDir, afterOrbitDir), Is.EqualTo(90f).Within(1f));
+                Assert.That(afterDistance, Is.GreaterThan(beforeDistance * 1.3f));
+                Assert.That(avatar.transform.rotation, Is.EqualTo(initialAvatarRotation), "Orbiting camera must not spin the character body");
+
+                Assert.That(rig.WalkToggled, Is.False);
+                rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":1,""jumpSeq"":0}");
+                Assert.That(rig.WalkToggled, Is.True);
+                rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":1,""jumpSeq"":0}");
+                Assert.That(rig.WalkToggled, Is.True, "Repeated sequence number must not double-toggle");
+                rig.ApplyRemoteMoveInput(@"{""x"":0,""z"":1,""sprint"":false,""walkHeld"":false,""walkToggleSeq"":2,""jumpSeq"":0}");
+                Assert.That(rig.WalkToggled, Is.False);
+
+                rig.SetPresentationMode(false, "center");
+                Assert.That(rig.ImmersiveControlEnabled, Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(cameraObject);
+            }
         }
     }
 }

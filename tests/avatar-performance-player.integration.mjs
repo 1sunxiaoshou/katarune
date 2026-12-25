@@ -1,4 +1,4 @@
-import { loadDefaultRuntimePackage } from "./runtimePackage.mjs";
+import { loadInteractionFixture } from "./runtimePackage.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
@@ -6,11 +6,11 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-const executable = resolve(process.argv[2] ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
-const output = resolve(".test-dist/avatar-performance", String(Date.now()));
+const executable = resolve(process.argv[2] ?? process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/avatar-performance", String(Date.now()));
 await mkdir(output, { recursive: true });
 const root = resolve("resources/characters/default-package");
-const { runtime: pack, actionIds: ids } = await loadDefaultRuntimePackage(root);
+const { runtime: pack, actionIds: ids } = await loadInteractionFixture(root);
 const packageFile = join(output, "package.json");
 await writeFile(packageFile, JSON.stringify(pack));
 // Six seconds of silence exercise the real AudioSource clock without producing a test tone.
@@ -141,8 +141,10 @@ try {
   await drain(emptyRun);
   assert.equal((await wait(state(empty, p => p.state === "completed"))).performance.cues[0].state, "skipped");
   const frames = (await readFile(join(output, "frames.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  const expressionPeaks = Object.fromEntries(["happy", "surprised", "relaxed"].map(name => [name, Math.max(...frames.map(frame => frame[name]))]));
-  for (const [name, weight] of Object.entries(expressionPeaks)) assert.ok(weight > .99, `${name} must reach full semantic weight in the actual Player`);
+  const shapes = { happy: "笑い", surprised: "びっくり", relaxed: "なごみ" };
+  const expressionPeaks = Object.fromEntries(Object.entries(shapes).map(([key, shape]) =>
+    [key, Math.max(...frames.map(frame => frame.morphs.find(m => m.name === shape)?.weight ?? 0))]));
+  for (const [name, weight] of Object.entries(expressionPeaks)) assert.ok(weight > .99, `${name} must reach full mesh weight in the actual Player`);
   await writeFile(join(output, "results.json"), JSON.stringify({ passed: true, sentence2Ms: second.received - start.received, sentence3Ms: third.received - start.received, states: done.performance.cues, expressionPeaks }, null, 2));
   console.log("[performance-player] passed: rejected-tool recovery, audio anchors, action sequence, expression changes, in-flight cancellation, cross-reply isolation, silent fallback, no-dialogue cleanup");
   console.log(output);

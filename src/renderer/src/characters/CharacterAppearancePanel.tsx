@@ -1,50 +1,44 @@
+import { useState } from "react";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { EyeIcon, ImagePlusIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { ImagePreviewDialogContent } from "@/components/image-preview-dialog";
+import { TooltipIconButton } from "@/components/tooltip-icon-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogTrigger } from "@/components/ui/dialog";
 import { assetUrl, type Character } from "../../../shared/ipc";
-import type {
-  AvatarModel,
-  CharacterAssetState,
-} from "../../../shared/characterAssets";
+import type { CharacterPackage } from "../../../shared/characterPackages";
 
 interface CharacterAppearancePanelProps {
   readonly character: Character;
-  readonly assetState: CharacterAssetState | null;
-  readonly models: readonly AvatarModel[];
+  readonly packages: readonly CharacterPackage[];
   readonly busy: boolean;
   readonly onReplacePortrait: () => void;
   readonly onClearPortrait: () => void;
   readonly onReplaceThumbnail: () => void;
   readonly onClearThumbnail: () => void;
-  readonly onSelectModel: (modelId: string) => void;
-  readonly onImportModel: () => void;
-  readonly onDeleteModel: (modelId: string) => void;
+  readonly onBindPackage: (id: string) => void;
+  readonly onInstallPackage: () => void;
+  readonly onRemovePackage: (id: string) => Promise<void>;
 }
 
 export function CharacterAppearancePanel({
   character,
-  assetState,
-  models,
+  packages,
   busy,
   onReplacePortrait,
   onClearPortrait,
   onReplaceThumbnail,
   onClearThumbnail,
-  onSelectModel,
-  onImportModel,
-  onDeleteModel,
+  onBindPackage,
+  onInstallPackage,
+  onRemovePackage,
 }: CharacterAppearancePanelProps): React.JSX.Element {
-  const activeModelId =
-    assetState?.modelId ?? character.modelId ?? "builtin:default";
+  const [removing, setRemoving] = useState<CharacterPackage | null>(null);
   const portraitAssetId = character.packagePortraitAssetId ?? null;
   const thumbnailAssetId = character.packageThumbnailAssetId ?? portraitAssetId;
-  const hasCustomPortrait =
-    (assetState?.customPortraitAssetId ?? character.customPortraitAssetId ?? null) !==
-    null;
-  const hasCustomThumbnail =
-    (assetState?.customThumbnailAssetId ?? character.customThumbnailAssetId ?? null) !==
-    null;
+  const hasCustomPortrait = character.customPortraitAssetId != null;
+  const hasCustomThumbnail = character.customThumbnailAssetId != null;
 
   return (
     <div className="character-appearance-panel">
@@ -67,18 +61,17 @@ export function CharacterAppearancePanel({
             更换
           </Button>
           {hasCustomPortrait ? (
-            <Button
+            <TooltipIconButton
               type="button"
-              variant="ghost"
-              size="sm"
+              className="size-7"
               disabled={busy}
               aria-label="重置立绘"
-              title="恢复默认立绘"
+              tooltip="恢复默认立绘"
               data-testid="character-portrait-clear"
               onClick={onClearPortrait}
             >
               <RotateCcwIcon aria-hidden="true" />
-            </Button>
+            </TooltipIconButton>
           ) : null}
         </div>
       </section>
@@ -102,69 +95,65 @@ export function CharacterAppearancePanel({
             更换
           </Button>
           {hasCustomThumbnail ? (
-            <Button
+            <TooltipIconButton
               type="button"
-              variant="ghost"
-              size="sm"
+              className="size-7"
               disabled={busy}
               aria-label="重置头像"
-              title="恢复默认头像"
+              tooltip="恢复默认头像"
               data-testid="character-thumbnail-clear"
               onClick={onClearThumbnail}
             >
               <RotateCcwIcon aria-hidden="true" />
-            </Button>
+            </TooltipIconButton>
           ) : null}
         </div>
       </section>
 
-      <section className="character-asset-section character-asset-section-grow" aria-label="3D 模型">
+      <section className="character-asset-section character-asset-section-grow" aria-label="人物包">
         <div className="character-asset-heading-row">
-          <div className="flex items-center gap-2">
-            <h3 className="character-asset-heading">3D 模型</h3>
-            <span className="character-asset-count">{models.length}</span>
-          </div>
-          <Button
+          <h3 className="character-asset-heading">人物包</h3>
+          <TooltipIconButton
             type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2.5 text-xs"
+            aria-label="安装人物包"
+            tooltip="安装人物包"
+            variant="default"
+            size="icon-sm"
+            className="size-7 border-0"
             disabled={busy}
-            data-testid="avatar-model-import"
-            onClick={onImportModel}
+            data-testid="body-package-install"
+            onClick={onInstallPackage}
           >
             <PlusIcon aria-hidden="true" />
-            导入 .vrm
-          </Button>
+          </TooltipIconButton>
         </div>
-        <div className="character-asset-list" role="listbox" aria-label="可用模型列表">
-          {models.map((model) => {
-            const selected = model.id === activeModelId;
-            const previewId = model.thumbnailAssetId ?? model.portraitAssetId;
-            const deleteDisabled =
-              busy || model.builtin || model.referenceCount > 0;
-            const deleteTitle = model.builtin
-              ? "内置模型不可删除"
-              : model.referenceCount > 0
-                ? `正被 ${model.referenceCount} 个角色使用，请先更换模型`
-                : "删除此模型";
-
+        <p className="px-0.5 text-xs text-muted-foreground">
+          切换模型和整套动作，保留人格、声音与记忆。
+        </p>
+        <div className="character-asset-list" role="group" aria-label="已安装的人物包">
+          {packages.map((pack) => {
+            const selected = pack.id === character.packageId;
+            const previewId = pack.thumbnailAssetId ?? pack.portraitAssetId;
+            const deleteDisabled = busy || selected || pack.builtin || pack.referenceCount > 0;
+            const deleteTitle = pack.builtin
+              ? "内置人物包不可卸载"
+              : pack.referenceCount > 0
+                ? `正被 ${pack.referenceCount} 个角色使用，切换后可卸载`
+                : "卸载人物包";
+            const { name, version, author, body } = pack.manifest;
             return (
               <div
-                key={model.id}
+                key={pack.id}
                 className="character-asset-row"
                 data-selected={selected}
-                data-testid={`avatar-model-item-${model.id}`}
+                data-testid={`body-package-item-${pack.id}`}
               >
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={selected}
+                  aria-pressed={selected}
                   disabled={busy}
                   className="character-asset-row-main"
-                  onClick={() => {
-                    if (!selected) onSelectModel(model.id);
-                  }}
+                  onClick={() => { if (!selected) onBindPackage(pack.id); }}
                 >
                   <span className="character-model-thumb">
                     {previewId ? (
@@ -175,38 +164,52 @@ export function CharacterAppearancePanel({
                   </span>
                   <span className="character-asset-row-copy">
                     <span className="character-asset-row-title">
-                      <strong>{model.name}</strong>
+                      <strong>{name}</strong>
                       {selected ? (
                         <span className="character-asset-badge" data-tone="active">
                           当前
                         </span>
                       ) : null}
-                      {model.builtin ? (
+                      {pack.builtin ? (
                         <span className="character-asset-badge">内置</span>
                       ) : null}
                     </span>
                     <small>
-                      v{model.version}
-                      {model.author ? ` · ${model.author}` : ""}
+                      v{version} · {pack.actions.length} 个动作
+                      {body?.walk || body?.gaits?.length ? " · 可行走" : ""}
+                      {body?.grounding ? " · 足部贴地" : ""}
+                      {author ? ` · ${author}` : ""}
                     </small>
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className="character-asset-row-action character-asset-row-delete"
-                  aria-label={`删除模型 ${model.name}`}
-                  title={deleteTitle}
-                  disabled={deleteDisabled}
-                  data-testid={`avatar-model-delete-${model.id}`}
-                  onClick={() => onDeleteModel(model.id)}
-                >
-                  <Trash2Icon aria-hidden="true" />
-                </button>
+                <Tooltip>
+                  <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                    <button
+                      type="button"
+                      className="character-asset-row-action character-asset-row-delete disabled:pointer-events-none"
+                      aria-label={`卸载人物包 ${name}`}
+                      disabled={deleteDisabled}
+                      data-testid={`body-package-remove-${pack.id}`}
+                      onClick={() => setRemoving(pack)}
+                    >
+                      <Trash2Icon aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>{deleteTitle}</TooltipContent>
+                </Tooltip>
               </div>
             );
           })}
         </div>
       </section>
+      <ConfirmDialog
+        open={removing !== null}
+        title={`卸载「${removing?.manifest.name ?? ""}」？`}
+        description="将移除本地安装的人物包。原始安装文件与伙伴记忆不会被删除。"
+        confirmLabel="卸载"
+        onOpenChange={(open) => { if (!open) setRemoving(null); }}
+        onConfirm={async () => { if (removing) await onRemovePackage(removing.id); }}
+      />
     </div>
   );
 }
@@ -222,10 +225,9 @@ function CharacterImagePreviewButton({
   return (
     <Dialog>
       <DialogTrigger
-        render={<Button type="button" variant="ghost" size="icon-sm" />}
+        render={<TooltipIconButton type="button" tooltip={title} className="size-7" />}
         disabled={assetId === null}
         aria-label={title}
-        title={title}
       >
         <EyeIcon aria-hidden="true" />
       </DialogTrigger>

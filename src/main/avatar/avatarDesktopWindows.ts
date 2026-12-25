@@ -1,3 +1,4 @@
+import { avatarVideoSchema, defaultAvatarVideo, type AvatarVideo } from "../../shared/avatarVideo";
 import { DESKTOP_CHANNELS } from "../../shared/avatarDesktopChannels";
 import {
   BrowserWindow,
@@ -12,12 +13,14 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   desktopCommandSchema,
+  desktopMoveInputSchema,
   desktopTextSchema,
   avatarDisplayModeSchema,
   avatarCameraViewSchema,
   avatarGazeTrackingModeSchema,
   type AvatarGazeTrackingMode,
   type DesktopCommand,
+  type DesktopMoveInput,
   type DesktopSnapshot,
   type DesktopSurface,
   type DesktopTextResult,
@@ -27,7 +30,7 @@ import type { AvatarService } from "./avatarService";
 import { nearestPanelBounds } from "./panelPlacement";
 import { AVATAR_CHANNELS, avatarTextResultSchema } from "../../shared/avatar";
 import { avatarBackgroundSchema, DEFAULT_AVATAR_BACKGROUND, type AvatarBackground } from "../../shared/avatarBackground";
-import { writeDesktopPreferences } from "./desktopPreferences";
+import { readVideoPreference, writeDesktopPreferences } from "./desktopPreferences";
 
 type Placement = { display: string; x: number; y: number; height: number };
 type Preferences = {
@@ -39,6 +42,7 @@ type Preferences = {
   gaze: AvatarGazeTrackingMode;
   backgroundId: AvatarBackground;
   outline: boolean;
+  video: AvatarVideo;
   microphoneEnabled: boolean;
 };
 const CAPSULE_WIDTH = 240;
@@ -102,6 +106,7 @@ export class AvatarDesktopWindows {
         this.prefs = {
           version: 3, role: saved.role, capsule: saved.capsule,
           yaw: saved.yaw, pitch: saved.pitch,
+          video: readVideoPreference(saved.video),
           gaze: saved.gaze, outline: saved.outline, backgroundId: saved.backgroundId,
           microphoneEnabled: saved.microphoneEnabled === true,
         };
@@ -110,9 +115,27 @@ export class AvatarDesktopWindows {
     } catch {
       /* First launch or an interrupted/invalid preference file uses defaults. */
     }
+    avatar.videoSettings = this.prefs.video;
     this.reconcileDisplays();
     avatar.onDesktopChanged = () => this.changed();
     avatar.onWindowState = (state) => this.windowReport(state);
+    const checkSettingsWindow = (event: Electron.IpcMainInvokeEvent) => {
+      if (event.sender !== this.chatWindow()?.webContents || event.senderFrame !== event.sender.mainFrame)
+        throw new Error("仅主窗口可访问视频设置。");
+    };
+    ipcMain.handle(AVATAR_CHANNELS.getVideo, event => {
+      checkSettingsWindow(event);
+      return this.prefs.video;
+    });
+    ipcMain.handle(AVATAR_CHANNELS.setVideo, async (event, input: unknown) => {
+      checkSettingsWindow(event);
+      const video = avatarVideoSchema.parse(input);
+      if (this.avatar.status.phase === "ready")
+        await this.avatar.desktopCommand("video-settings", JSON.stringify(video));
+      this.avatar.videoSettings = this.prefs.video = video;
+      this.saveSoon();
+      return video;
+    });
     ipcMain.handle(DESKTOP_CHANNELS.get, (event) => {
       const surface = this.surfaceFor(event.sender);
       return this.snapshot(surface);
@@ -123,7 +146,8 @@ export class AvatarDesktopWindows {
         const command = desktopCommandSchema.parse(value);
         if (
           command.operation === "capsule-size" ||
-          command.operation === "panel-ready"
+          command.operation === "panel-ready" ||
+          command.operation === "move-input"
         ) {
           await this.command(surface, command);
           return;
@@ -140,6 +164,7 @@ export class AvatarDesktopWindows {
       const request = desktopTextSchema.parse(value);
       const status = this.avatar.status;
       if (!request.text.trim()) return { error: "请输入消息。" };
+      if (status.pendingBinding || status.failedBinding) return { error: "角色尚未切换，请稍后提交。" };
       if (status.phase !== "ready" || !status.binding || request.sessionId !== this.textSessionId)
         return { error: "会话已切换，请重新输入。" };
       const chat = this.chatWindow();
@@ -221,6 +246,7 @@ export class AvatarDesktopWindows {
       gaze: "none",
       backgroundId: DEFAULT_AVATAR_BACKGROUND,
       outline: false,
+      video: defaultAvatarVideo,
       microphoneEnabled: false,
     };
   }
@@ -410,7 +436,7 @@ export class AvatarDesktopWindows {
     if (this.avatar.liveActive) { this.closeWindows(); return; }
     const phase = this.avatar.status.phase;
     const binding = this.avatar.status.binding;
-    const key = phase === "ready" && binding ? JSON.stringify(binding) : "";
+    const key = phase === "ready" && !this.avatar.status.pendingBinding && !this.avatar.status.failedBinding && binding ? JSON.stringify(binding) : "";
     if (key !== this.textBindingKey) {
       this.textBindingKey = key;
       this.textSessionId = key ? randomUUID() : null;
@@ -447,7 +473,7 @@ export class AvatarDesktopWindows {
     ) {
       this.initialized = true;
       if (!this.hasSavedLayout) {
-        this.prefs = { ...this.defaults(this.display()), microphoneEnabled: this.prefs.microphoneEnabled };
+        this.prefs = { ...this.defaults(this.display()), video: this.prefs.video, microphoneEnabled: this.prefs.microphoneEnabled };
         const capsule = this.windows.get("capsule");
         if (capsule) {
           capsule.setBounds(this.capsuleBounds());
@@ -456,6 +482,8 @@ export class AvatarDesktopWindows {
         this.hasSavedLayout = true;
       }
       this.sendLayout();
+      void this.avatar.desktopCommand("video-settings", JSON.stringify(this.prefs.video))
+        .catch((e) => this.operationError(e));
       void this.avatar
         .desktopCommand("gaze", this.prefs.gaze)
         .catch((e) => this.operationError(e));
@@ -470,6 +498,7 @@ export class AvatarDesktopWindows {
       this.initialized = false;
       this.adjusting = false;
       this.mode = "desktop";
+      this.clearMoveInput();
       this.updateEscapeShortcut();
       this.lastInputZones = "";
       this.cancelLayout();
@@ -597,7 +626,12 @@ export class AvatarDesktopWindows {
       this.prefs.role.height = state.height;
       this.saveSoon();
     }
-    if (this.adjusting && !state.adjusting) this.closePanel();
+    if (this.adjusting && !state.adjusting) {
+      this.adjusting = false;
+      this.clearMoveInput();
+      this.updateEscapeShortcut();
+      if (this.mode === "desktop") this.hidePanel();
+    }
     this.publish();
   }
   private remember(
@@ -630,9 +664,20 @@ export class AvatarDesktopWindows {
     ];
     panel.setBounds(nearestPanelBounds(c, visibleWidth, areas));
   }
+  private clearMoveInput(): void {
+    const empty: DesktopMoveInput = {
+      x: 0,
+      z: 0,
+      sprint: false,
+      walkHeld: false,
+      walkToggleSeq: 0,
+      jumpSeq: 0,
+    };
+    this.avatar.sendMoveInput(empty);
+  }
   private updateEscapeShortcut(): void {
     globalShortcut.unregister("Escape");
-    if (this.adjusting && !this.inputOpen)
+    if (this.mode === "desktop" && this.adjusting && !this.inputOpen)
       globalShortcut.register("Escape", () => this.closePanel());
   }
   private hidePanel(): void {
@@ -644,13 +689,14 @@ export class AvatarDesktopWindows {
   private setAdjusting(adjusting: boolean): void {
     if (this.adjusting === adjusting) return;
     this.adjusting = adjusting;
+    if (!adjusting) this.clearMoveInput();
     this.updateEscapeShortcut();
     // Input mode changes must not round-trip the native position through DIP.
     this.sendLayout(false);
   }
   private closePanel(): void {
     this.hidePanel();
-    this.setAdjusting(false);
+    if (this.mode === "desktop") this.setAdjusting(false);
     this.publish();
   }
   private async command(
@@ -672,6 +718,7 @@ export class AvatarDesktopWindows {
         "panel",
         "close-panel",
         "adjust",
+        "move-input",
         "compact",
         "capsule-size",
       ],
@@ -701,6 +748,7 @@ export class AvatarDesktopWindows {
         if (!this.initialized) throw new Error("请等待角色加载完成。");
         this.mode = avatarDisplayModeSchema.parse(value);
         this.adjusting = false;
+        this.clearMoveInput();
         this.updateEscapeShortcut();
         this.sendLayout(false);
         break;
@@ -716,12 +764,14 @@ export class AvatarDesktopWindows {
       case "input": {
         this.hidePanel();
         this.inputOpen = value === "close" ? false : !this.inputOpen;
+        if (this.inputOpen) this.clearMoveInput();
         this.updateEscapeShortcut();
         break;
       }
       case "voice": {
         const status = this.avatar.status;
-        if (status.phase !== "ready") throw new Error("请等待桌宠启动后再开启麦克风。");
+        if (status.phase !== "ready" || status.pendingBinding || status.failedBinding)
+          throw new Error("请等待当前角色就绪后再开启麦克风。");
         const enabled = !status.voice?.desired;
         this.prefs.microphoneEnabled = enabled;
         this.saveSoon();
@@ -729,7 +779,7 @@ export class AvatarDesktopWindows {
         break;
       }
       case "retry": {
-        const binding = this.avatar.status.binding;
+        const binding = this.avatar.status.failedBinding ?? this.avatar.status.binding;
         if (binding) await this.avatar.start(binding);
         break;
       }
@@ -738,6 +788,7 @@ export class AvatarDesktopWindows {
         break;
       case "compact":
         this.compact = !this.compact;
+        this.setAdjusting(false);
         this.closePanel();
         break;
       case "capsule-size":
@@ -750,9 +801,15 @@ export class AvatarDesktopWindows {
         this.closePanel();
         break;
       case "adjust":
-        if (this.mode === "immersive") break;
         this.hidePanel();
         this.setAdjusting(!this.adjusting);
+        break;
+      case "move-input":
+        if (!this.initialized || this.mode !== "immersive" || !this.adjusting || this.inputOpen) {
+          this.clearMoveInput();
+          break;
+        }
+        if (c.moveInput) this.avatar.sendMoveInput(desktopMoveInputSchema.parse(c.moveInput));
         break;
       case "panel-ready": {
         const panel = this.windows.get("panel");
@@ -893,6 +950,8 @@ export class AvatarDesktopWindows {
     this.closeWindows();
     this.avatar.onDesktopChanged = undefined;
     this.avatar.onWindowState = undefined;
+    ipcMain.removeHandler(AVATAR_CHANNELS.getVideo);
+    ipcMain.removeHandler(AVATAR_CHANNELS.setVideo);
     ipcMain.removeHandler(DESKTOP_CHANNELS.get);
     ipcMain.removeHandler(DESKTOP_CHANNELS.command);
     ipcMain.removeHandler(DESKTOP_CHANNELS.submitText);

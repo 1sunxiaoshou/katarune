@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -6,8 +7,8 @@ namespace Katarune.Avatar.Tests
 {
     public sealed class ApricotRoomLightingTests
     {
-        private static GameObject Room => Resources.Load<GameObject>(
-            AvatarBackgroundCatalog.Find("apricot-room").Path);
+        private static GameObject Room => AssetDatabase.LoadAssetAtPath<GameObject>(
+            "Assets/Katarune/ApricotRoom/ApricotRoom.prefab");
 
         [Test]
         public void WindowAndOverheadShareABoundedRealtimeShadowBudget()

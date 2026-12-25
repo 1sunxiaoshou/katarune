@@ -66,6 +66,7 @@ export interface DatabaseRuntime extends ReturnType<typeof import("./mcpReposito
     kind?: "chat" | "live",
     initialAccessMode?: AgentAccessMode,
   ): InitializeThreadResponse;
+  assertAvatarBinding(threadId: string, characterId: string): void;
   fetchThread(threadId: string, characterId: string): ThreadMetadata;
   renameThread(threadId: string, characterId: string, title: string): void;
   setThreadStatus(
@@ -113,6 +114,7 @@ export interface DatabaseRuntime extends ReturnType<typeof import("./mcpReposito
   createCharacter(
     request: CreateCharacterRequest,
     portraitAsset?: ReadyAssetRegistration,
+    packageId?: string,
   ): Character;
   deleteCharacter(id: string): DeleteCharacterResult;
   fetchCharacter(id: string): Character;
@@ -165,6 +167,7 @@ export type ThreadRepository = Pick<
   DatabaseRuntime,
   | "listThreads"
   | "initializeThread"
+  | "assertAvatarBinding"
   | "fetchThread"
   | "renameThread"
   | "setThreadStatus"

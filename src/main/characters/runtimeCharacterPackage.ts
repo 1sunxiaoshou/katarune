@@ -1,8 +1,11 @@
-import type { CharacterActionRole } from "../../shared/characterAssets";
+import { join } from "node:path";
+import { resolveBody, type BodyLibrary } from "./bodyLibrary.ts";
+import { OperationRejected } from "../diagnostics/operationRejected.ts";
 import type {
   ActionPlayback,
   CharacterPackage,
   RuntimeCharacterPackage,
+  RuntimeBundleHashes,
 } from "../../shared/characterPackages";
 
 type PackageContents = Pick<CharacterPackage, "id" | "manifest" | "actions">;
@@ -15,6 +18,7 @@ export interface RuntimeAssemblyAction {
   description: string;
   playback: ActionPlayback;
   resolvePath: ResolvePath;
+  bundleHashes?: ReadonlyMap<string, string>;
 }
 
 export function disambiguateActionKey(
@@ -48,13 +52,29 @@ export function disambiguateActionKey(
   return candidate;
 }
 
-export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath): ActionPlayback {
+export const ACTION_BLEND_SECONDS = 0.2;
+
+export function resolvePlayback(
+  playback: ActionPlayback, resolvePath: ResolvePath, control = false,
+  bundleHashes?: ReadonlyMap<string, string>,
+): ActionPlayback & RuntimeBundleHashes {
+  const hashes: RuntimeBundleHashes = {};
+  if (bundleHashes) {
+    const phases = ["motion", "enter", "exit", "reference"] as const;
+    const files: Partial<Record<typeof phases[number], string | undefined>> = playback;
+    for (const phase of phases) {
+      const file = files[phase];
+      const hash = file && bundleHashes.get(file);
+      if (hash) hashes[`${phase}Sha256`] = hash;
+    }
+  }
   const layer = playback.layer ?? "body";
   const common = {
+    ...hashes,
     motion: resolvePath(playback.motion),
     layer,
     blending: playback.blending ?? (layer === "head" ? "additive" : "override"),
-    blendSeconds: playback.blendSeconds ?? 0.2,
+    blendSeconds: control ? playback.blendSeconds ?? ACTION_BLEND_SECONDS : ACTION_BLEND_SECONDS,
   } as const;
 
   if (playback.kind === "performance") {
@@ -79,73 +99,52 @@ export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePa
   return resolved;
 }
 
-export function assembleCharacterRuntimePackage(input: {
-  characterId: string;
-  modelId: string;
-  modelVersion: string;
-  modelPath: string;
-  idleBaseAction: RuntimeAssemblyAction | null;
-  mountedActions: readonly {
-    action: RuntimeAssemblyAction;
-    role: CharacterActionRole;
-  }[];
-}): RuntimeCharacterPackage {
-  const orderedActions: RuntimeAssemblyAction[] = [];
-  const seenIds = new Set<string>();
-
-  if (input.idleBaseAction) {
-    seenIds.add(input.idleBaseAction.id);
-    orderedActions.push(input.idleBaseAction);
+// Keep the author's keys (including locomotion conventions) in their own namespace.
+export function withSharedActions(
+  base: RuntimeCharacterPackage,
+  shared: readonly RuntimeAssemblyAction[],
+): RuntimeCharacterPackage {
+  const actions = [...base.actions];
+  const keys = new Set(actions.map(a => a.key));
+  const ids = new Set(actions.map(a => a.id));
+  const grants = [...base.grants.actions];
+  for (const action of shared) {
+    if (ids.has(action.id)) throw new OperationRejected("invalid-input", "共享动作标识重复。");
+    ids.add(action.id);
+    const key = disambiguateActionKey("shared-" + action.id, action.id, keys);
+    actions.push({ id: action.id, key, name: action.name, description: action.description,
+      playback: resolvePlayback(action.playback, action.resolvePath, false, action.bundleHashes) });
+    grants.push(key);
   }
-  for (const mount of input.mountedActions) {
-    if (seenIds.has(mount.action.id)) continue;
-    seenIds.add(mount.action.id);
-    orderedActions.push(mount.action);
-  }
-
-  const usedKeys = new Set<string>();
-  const actions: RuntimeCharacterPackage["actions"] = orderedActions.map(
-    (action) => ({
-      id: action.id,
-      key: disambiguateActionKey(action.key, action.id, usedKeys),
-      name: action.name,
-      description: action.description,
-      playback: resolvePlayback(action.playback, action.resolvePath),
-    }),
-  );
-
-  const variations = input.mountedActions
-    .filter(
-      (mount) =>
-        mount.role === "idleVariation" &&
-        mount.action.id !== input.idleBaseAction?.id,
-    )
-    .map((mount) => mount.action.id);
-
-  return {
-    formatVersion: 3,
-    id: input.modelId,
-    version: input.modelVersion,
-    model: input.modelPath,
-    actions,
-    idle: {
-      ...(input.idleBaseAction ? { base: input.idleBaseAction.id } : {}),
-      variations,
-    },
-    bindings: [],
-  };
+  if (actions.length > 288 || grants.length > 256)
+    throw new OperationRejected("operation-not-allowed", "动作数量或 AI 可调用动作已达上限，请先停用其他共享动作。");
+  return { ...base, actions, grants: { actions: grants, expressions: base.grants.expressions } };
 }
 
 export function createRuntimeCharacterPackage(
   pack: PackageContents,
   resolvePath: ResolvePath,
-  loadDefaults?: () => { pack: PackageContents; resolvePath: ResolvePath },
+  library?: BodyLibrary,
+  bundleHashes?: ReadonlyMap<string, string>,
 ): RuntimeCharacterPackage {
-  const { manifest } = pack;
+  // Untyped VRMs use the default rig without modifying the package manifest.
+  const bodyType = pack.manifest.bodyType ?? (library && pack.manifest.model.toLowerCase().endsWith(".vrm") ? "girl" : undefined);
+  const { manifest, inherited, programActionIds } = resolveBody(
+    { ...pack, manifest: { ...pack.manifest, bodyType } }, library,
+  );
+  const controlIds = new Set(programActionIds);
+  const controlKeys = new Set([manifest.idle?.base, manifest.body?.walk?.action,
+    ...(manifest.body?.gaits ?? []).map(gait => gait.action)]);
+  for (const action of pack.actions) if (controlKeys.has(action.key)) controlIds.add(action.id);
   const actions = pack.actions.map(action => ({
     ...action,
-    playback: resolvePlayback(action.playback, resolvePath),
+    playback: resolvePlayback(action.playback, resolvePath, controlIds.has(action.id), bundleHashes),
   }));
+
+  if (library) {
+    for (const action of inherited)
+      actions.push({ ...action, playback: resolvePlayback(action.playback, path => join(library.root, path), controlIds.has(action.id), library.bundleHashes) });
+  }
 
   const actionId = (key: string) => {
     const action = actions.find(action => action.key === key);
@@ -153,21 +152,7 @@ export function createRuntimeCharacterPackage(
     return action.id;
   };
 
-  let variations = manifest.idle?.variations?.map(actionId);
-  if (variations === undefined && loadDefaults) {
-    const defaults = loadDefaults();
-    variations = (defaults.pack.manifest.idle?.variations ?? []).map(defaultKey => {
-      const action = defaults.pack.actions.find(action => action.key === defaultKey);
-      if (!action) throw new Error("默认包待机引用已损坏。");
-      if (!actions.some(existing => existing.id === action.id)) {
-        let key = action.key;
-        while (actions.some(existing => existing.key === key)) key = `fallback-${key}`;
-        actions.push({ ...action, key, playback: resolvePlayback(action.playback, defaults.resolvePath) });
-      }
-      return action.id;
-    });
-  }
-
+  const variations = manifest.idle?.variations?.map(actionId);
   const model = resolvePath(manifest.model);
   const base = manifest.idle?.base ? actionId(manifest.idle.base) : undefined;
   const bindings: RuntimeCharacterPackage["bindings"] = [];
@@ -175,10 +160,23 @@ export function createRuntimeCharacterPackage(
     if (key !== undefined) bindings.push({ role, actionId: actionId(key) });
   }
   return {
-    formatVersion: 3,
+    descriptorVersion: 1,
     id: pack.id,
     version: manifest.version,
     model,
+    ...(manifest.model.endsWith(".prefab.bundle") ? { prefab: true } : {}),
+    ...(bodyType ? { bodyType } : {}),
+    // resolveBody removes the release metadata. Send the validated package's own
+    // motion table as JSON so Unity can preserve optional fields and reject unknowns.
+    ...(pack.manifest.native?.motion ? { originalMotionJson: JSON.stringify(pack.manifest.native.motion) } : {}),
+    ...(manifest.entrance ? { entrance: actionId(manifest.entrance) } : {}),
+    programActionIds: [...controlIds],
+    expressions: manifest.expressions,
+    grants: {
+      actions: actions.filter(a => !controlIds.has(a.id)).map(a => a.key),
+      expressions: manifest.aiExpressions,
+    },
+    ...(manifest.body ? { body: manifest.body } : {}),
     actions,
     idle: {
       ...(base ? { base } : {}),

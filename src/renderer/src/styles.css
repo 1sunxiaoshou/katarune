@@ -1644,9 +1644,6 @@ html[data-reduce-motion] *::after {
   .character-dock-avatar,
   .character-dock-action svg,
   .character-asset-row,
-  .character-asset-row-controls,
-  .character-actions-mounted-toggle,
-  .character-asset-checkbox,
   .chat-sidebar,
   .chat-sidebar.is-collapsed,
   .chat-character-entry,
@@ -1662,9 +1659,7 @@ html[data-reduce-motion] *::after {
   }
 }
 
-.character-appearance-panel,
-.character-actions-panel,
-.character-idle-panel {
+.character-appearance-panel {
   display: flex;
   min-height: 0;
   width: 100%;
@@ -1698,10 +1693,29 @@ html[data-reduce-motion] *::after {
   color: var(--foreground);
 }
 
-.character-asset-count {
+.character-asset-empty {
+  display: flex;
+  flex: 1;
+  min-height: 160px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.character-asset-empty strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.character-asset-empty p {
+  max-width: 240px;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
 }
 
 .character-image-slot {
@@ -1814,8 +1828,7 @@ html[data-reduce-motion] *::after {
   color: var(--foreground);
 }
 
-.character-asset-row-copy small,
-.character-asset-description {
+.character-asset-row-copy small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1836,21 +1849,6 @@ html[data-reduce-motion] *::after {
 .character-asset-badge[data-tone="active"] {
   background: var(--foreground);
   color: var(--background);
-}
-
-.character-asset-row-controls {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 140ms ease;
-}
-
-.character-asset-row:hover .character-asset-row-controls,
-.character-asset-row:focus-within .character-asset-row-controls,
-.character-asset-row-delete:focus-visible {
-  opacity: 1;
 }
 
 .character-asset-row-action {
@@ -1886,120 +1884,4 @@ html[data-reduce-motion] *::after {
 .character-asset-row-action:disabled {
   opacity: 0.35;
   cursor: not-allowed;
-}
-
-.character-actions-subbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.character-actions-search-wrap {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  height: 32px;
-  align-items: center;
-  gap: 6px;
-  border-radius: 9999px;
-  background: var(--character-pill-bg);
-  padding: 0 10px;
-}
-
-.character-actions-search-wrap svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  color: var(--muted-foreground);
-}
-
-.character-actions-search-wrap input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  font-size: 12px;
-  color: var(--foreground);
-}
-
-.character-actions-mounted-toggle {
-  height: 32px;
-  flex: none;
-  border: 0;
-  border-radius: 9999px;
-  background: var(--character-pill-bg);
-  padding: 0 11px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  cursor: pointer;
-  transition: background 150ms ease, color 150ms ease;
-}
-
-.character-actions-mounted-toggle[data-active="true"] {
-  background: var(--foreground);
-  color: var(--background);
-}
-
-.character-asset-checkbox {
-  display: inline-flex;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px solid color-mix(in oklch, var(--foreground) 30%, transparent);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--background);
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.character-asset-checkbox[data-checked="true"] {
-  border-color: var(--foreground);
-  background: var(--foreground);
-}
-
-.character-asset-checkbox svg {
-  width: 12px;
-  height: 12px;
-  stroke-width: 2.8;
-}
-
-.character-idle-base-field {
-  display: grid;
-  gap: 6px;
-}
-
-.character-idle-base-field label {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--foreground);
-}
-
-.character-asset-empty {
-  padding: 18px 8px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-
-.character-actions-import-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.character-import-file-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.character-import-file-copy {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
 }

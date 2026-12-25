@@ -4,6 +4,9 @@ import { diagnosticIpcMain } from "../diagnostics/ipc";
 import type { AvatarService } from "../avatar/avatarService";
 import type { LiveService } from "../live/liveService";
 import { ipcMain } from "electron";
+import { stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
+import { openFiles } from "../fileDialogs";
 import {
   appendThreadMessageRequestSchema,
   chatStreamRequestSchema,
@@ -12,6 +15,7 @@ import {
   generateThreadTitleRequestSchema,
   generateThreadTitleResponseSchema,
   IPC_CHANNELS,
+  DEFAULT_ATTACHMENT_MEDIA_TYPE,
   importChatAttachmentRequestSchema,
   referenceChatAttachmentRequestSchema,
   listThreadsRequestSchema,
@@ -30,6 +34,13 @@ import type { AssetService } from "../assets/assetService";
 import { createElectronChatImageProcessor } from "../assets/chatImageProcessor";
 import { validateAgentAccessMode, type AgentToolsService } from "../ai/agentTools";
 import type { McpService } from "../mcp/mcpService";
+
+const mediaTypes: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp",
+  pdf: "application/pdf", txt: "text/plain", md: "text/markdown", csv: "text/csv", json: "application/json",
+  mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac",
+  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mpeg: "video/mpeg", avi: "video/x-msvideo",
+};
 
 export function registerChatHandlers(
   database: DatabaseRuntime,
@@ -54,6 +65,14 @@ export function registerChatHandlers(
     },
   });
 
+  diagnosticIpcMain.handle(IPC_CHANNELS.pickChatAttachments, async ({ sender }) => {
+    const result = await openFiles("chatAttachments", sender, { properties: ["openFile", "multiSelections"] });
+    if (result.canceled) return [];
+    return Promise.all(result.filePaths.map(async path => ({
+      path, name: basename(path), size: (await stat(path)).size,
+      type: mediaTypes[extname(path).slice(1).toLowerCase()] ?? DEFAULT_ATTACHMENT_MEDIA_TYPE,
+    })));
+  });
   diagnosticIpcMain.handle(IPC_CHANNELS.importChatAttachment, (_event, value: unknown) => {
     const request = parseRequest(importChatAttachmentRequestSchema, value);
     database.fetchCharacter(request.characterId);

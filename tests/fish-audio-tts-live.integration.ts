@@ -69,6 +69,7 @@ void app
     const character: Character = {
       id: characterId,
       name: "Fish Audio TTS live test",
+      packageId: "builtin:default",
       portraitAssetId: null,
       useDefaultSpeechModel: false, useDefaultSpeechVoice: false,
       modelConfigId: null,

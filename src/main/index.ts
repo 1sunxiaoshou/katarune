@@ -1,4 +1,5 @@
 import { CharacterPackageService } from "./characters/characterPackageService";
+import { prepareDataDirectory } from "./dataDirectory";
 import { registerCharacterAssetHandlers } from "./ipc/characterAssetHandlers";
 import { registerCharacterPackageHandlers } from "./ipc/characterPackageHandlers";
 import { AvatarDesktopWindows } from "./avatar/avatarDesktopWindows";
@@ -6,7 +7,6 @@ import { setAvatarChatWindow } from "./ipc/avatarHandlers";
 import { AvatarService } from "./avatar/avatarService";
 import { registerAsrHandlers } from './ipc/asrHandlers';
 import type { AsrService } from './speech/asrService';
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow, Menu, net, safeStorage, shell } from "electron";
 import { createAiRuntime, type AiRuntime } from "./ai/runtime";
@@ -56,9 +56,12 @@ let mcpShutdown: Promise<void> | undefined;
 let mcpShutdownDone = false;
 let liveShutdownDone = false;
 
-if (!app.isPackaged) {
-  app.setPath("userData", `${app.getPath("userData")}-development`);
-}
+const dataDirectory = prepareDataDirectory(
+  app.commandLine.getSwitchValue("user-data-dir") || app.getPath("appData"),
+  app.isPackaged,
+);
+app.setPath("userData", dataDirectory);
+app.setPath("sessionData", dataDirectory);
 
 const windowsUpdater = createWindowsUpdater();
 if (windowsUpdater) {
@@ -230,21 +233,25 @@ void app.whenReady().then(async () => {
   registerWindowThemeHandler(() => mainWindow);
   avatarService = new AvatarService(
     app.isPackaged ? join(process.resourcesPath, "avatar", "KataruneAvatar.exe")
-      : join(app.getAppPath(), "unity", "KataruneAvatar", "Builds", "Windows", "KataruneAvatar.exe"),
+      : join(app.getAppPath(), "unity", "KataruneAvatar", "Builds", "Windows-v1", "KataruneAvatar.exe"),
     join(app.getPath("userData"), "avatar-runtime"),
     () => desktopWindows?.microphoneEnabled ?? false,
   );
   const builtinPackageRoot = app.isPackaged
     ? join(process.resourcesPath, "characters", "default-package")
     : join(app.getAppPath(), "resources", "characters", "default-package");
-  const localPackageRoot = join(app.getAppPath(), ".cache", "default-character-package");
   characterPackageService = new CharacterPackageService(databaseRuntime, assetService, app.getPath("userData"),
-    !app.isPackaged && existsSync(join(localPackageRoot, "manifest.json")) ? localPackageRoot : builtinPackageRoot,
-    (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted));
+    builtinPackageRoot,
+    (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted),
+    avatarService,
+  );
   await characterPackageService.initialize();
-  avatarService.configurePackages(characterId => characterPackageService!.runtimeForCharacter(characterId));
+  avatarService.configurePackages(
+    characterId => characterPackageService!.runtimeForCharacter(characterId),
+    id => characterPackageService!.retain(id),
+  );
   registerCharacterPackageHandlers(characterPackageService, databaseRuntime, avatarService);
-  registerCharacterAssetHandlers(characterPackageService, databaseRuntime, avatarService);
+  registerCharacterAssetHandlers(characterPackageService, databaseRuntime);
   avatarService.configureSpeech(speechService,
     await createSpeechTemporaryDirectory(join(app.getPath("userData"), "speech-playback")));
   diaryService = createDiaryService({ database: databaseRuntime, aiRuntime });

@@ -1,18 +1,21 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createRuntimeCharacterPackage } from "../src/main/characters/runtimeCharacterPackage.ts";
+import { loadDefaultRuntimePackage } from "../scripts/load-default-package.mjs";
+import { resolvePlayback } from "../src/main/characters/runtimeCharacterPackage.ts";
+import { parseActionPackManifest } from "../src/main/characters/packageArchive.ts";
 
-export async function loadDefaultRuntimePackage(root) {
-  const [manifestJson, idsJson] = await Promise.all([
-    readFile(join(root, "manifest.json"), "utf8"),
-    readFile(join(root, "action-ids.json"), "utf8"),
-  ]);
-  const manifest = JSON.parse(manifestJson);
-  const actionIds = JSON.parse(idsJson);
-  const actions = manifest.actions.map(action => ({ ...action, id: actionIds[action.key] }));
-  const runtime = createRuntimeCharacterPackage(
-    { id: "builtin:default", manifest, actions },
-    file => join(root, file),
-  );
+export { loadDefaultRuntimePackage };
+
+// Add the shared dance fixtures to the default character selection.
+export async function loadInteractionFixture(root) {
+  const { runtime, actionIds } = await loadDefaultRuntimePackage(root);
+  const pack = join(root, "../../shared-actions");
+  const data = parseActionPackManifest(await readFile(join(pack, "manifest.json"), "utf8"));
+  for (const action of data.actions) {
+    const id = actionIds[action.key] = randomUUID();
+    runtime.actions.push({ ...action, id, playback: resolvePlayback(action.playback, path => join(pack, path)) });
+    runtime.grants.actions.push(action.key);
+  }
   return { runtime, actionIds };
 }

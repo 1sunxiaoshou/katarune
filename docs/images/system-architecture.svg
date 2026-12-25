@@ -1,0 +1,242 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="1230" viewBox="0 0 1300 1230"
+     role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">Katarune 分层系统架构</title>
+  <desc id="desc">按职责划分。界面通过接口层提交请求。应用层负责对话、记忆、权限、语音、桌宠和直播的用例与规则。基础设施层提供存储、模型、工具、语音、直播和角色通信的技术实现，并连接独立的 Unity 角色运行时与外部系统。</desc>
+  <defs>
+    <style>
+      text { font-family: "Comic Sans MS", "Kaiti SC", "KaiTi", "STKaiti", "Noto Sans CJK SC", sans-serif;
+             font-size: 22px; text-anchor: middle; fill: #111; stroke: #111; stroke-width: .35px; }
+      .title { font-size: 43px; font-weight: bold; stroke-width: 1.1px }
+      .layer { font-size: 30px; font-weight: bold; stroke-width: .75px }
+      .label { font-size: 25px; font-weight: bold; stroke-width: .45px }
+      .note { font-size: 20px }
+      .left { text-anchor: start }
+      path, circle { stroke: #111; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.7 }
+      .thin { stroke-width: 1.55 }
+      .strong { stroke-width: 3.6 }
+      .solid { fill: #111 }
+      .outside { stroke-dasharray: 12 7; stroke-width: 2.2 }
+      .call { stroke-width: 3.5; marker-end: url(#call) }
+      .reply { marker-end: url(#reply) }
+      .media { stroke-dasharray: 9 7; marker-end: url(#call) }
+    </style>
+    <marker id="call" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" refX="16" refY="9" orient="auto">
+      <path class="solid" d="M2 2 16 9 1.5 16 4 9Z"/>
+    </marker>
+    <marker id="reply" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" refX="16" refY="9" orient="auto">
+      <path style="fill:white;stroke-width:2.2" d="M2 2 16 9 2 16 2 2Z"/>
+    </marker>
+    <g id="ring">
+      <path d="M-2-22C28-25 31 19 3 22S-31-19 0-23"/>
+      <path class="thin" d="M-23 5Q-29-21 1-25Q13-26 19-15"/>
+    </g>
+    <path id="shade" class="thin" d="M0 0l6-7M4 2l10-12M10 2l10-12M16 2l11-12M22 2l9-10M28 2l4-5"/>
+    <g id="strip">
+      <path d="M17 1Q-1 1 0 19L1 90Q1 111 19 110Q306 108 623 110T1201 109Q1221 109 1220 92L1221 17Q1220-1 1200 0Q907 2 574 0T17 1Z"/>
+      <path class="thin" d="M3 54Q-1 109 18 107L157 108M912 2Q1030-1 1202 2Q1218 2 1217 22"/>
+      <path d="M260 2Q257 58 260 109"/>
+      <use href="#shade" x="1180" y="101"/>
+    </g>
+  </defs>
+  <rect width="1300" height="1230" fill="white"/>
+
+  <g id="heading">
+    <g transform="translate(43 24) rotate(-4 26 23)">
+      <path class="strong" d="M0 13 26 0 53 13 27 26ZM10 19 0 25 26 38 52 25 42 19M10 31 0 37 26 50 52 36 43 31"/>
+      <path class="thin" d="M9 13 24 5M14 14 25 9M19 15 25 12"/>
+    </g>
+    <text class="title left" x="113" y="63" transform="rotate(-.6 113 63)">Katarune 分层系统架构</text>
+    <path class="strong" d="M114 77Q342 70 574 73"/>
+    <path class="thin" d="M172 81Q334 75 522 78"/>
+    <path class="call" d="M709 52q31-2 56 0"/>
+    <text x="837" y="59">请求与指令</text>
+    <path class="reply" d="M968 52q-33 2-56 0"/>
+    <text x="1040" y="59">结果与状态</text>
+    <path class="media" d="M1117 52q27-1 54 0"/>
+    <text x="1222" y="59">音视频</text>
+  </g>
+
+  <!-- 界面和进程接口 -->
+  <g id="ui" transform="translate(40 108)">
+    <use href="#strip"/>
+    <use href="#ring" x="44" y="41"/>
+    <text class="label" x="44" y="50">01</text>
+    <text class="layer" x="160" y="50">界面交互层</text>
+    <path d="M85 60q78-4 148-1"/>
+    <text x="130" y="89">Electron 渲染进程</text>
+    <path class="thin" d="M500 16q2 41-1 78M741 17q-3 34-1 75M980 16q1 48-1 78"/>
+    <path d="M287 24q17-2 31 0l-1 23h-30ZM288 31h29M292 27h1m4 0h1" transform="rotate(-3 302 35)"/>
+    <text class="label" x="407" y="46">React 主窗口</text>
+    <text x="380" y="83">角色、记忆与设置</text>
+    <path d="M544 23q-17 1-17 12t10 11l-2 7 10-6q14 0 14-13c0-6-6-12-15-11ZM536 35h1m6 0h1m6 0h1"/>
+    <text class="label" x="638" y="46">聊天运行时</text>
+    <text x="620" y="83">assistant-ui</text>
+    <path d="M778 30l16-8 16 8-16 8ZM780 38l14 7 15-7M780 45l14 7 15-7"/>
+    <text class="label" x="877" y="46">桌面浮层</text>
+    <text x="860" y="83">快聊与麦克风控制</text>
+    <path d="M1009 23h22l-1 24h-22ZM1031 31l10-6 1 20-11-6Z"/>
+    <text class="label" x="1119" y="46">直播工作台</text>
+    <text x="1100" y="83">画面预览与弹幕</text>
+  </g>
+  <path class="call" d="M338 221q-2 23 0 50"/>
+  <text x="438" y="254">提交消息与操作</text>
+  <path class="reply" d="M814 272q1-25-1-50"/>
+  <text x="922" y="254">更新会话与界面</text>
+
+  <g id="interface" transform="translate(40 276)">
+    <use href="#strip"/>
+    <use href="#ring" x="44" y="41"/>
+    <text class="label" x="44" y="50">02</text>
+    <text class="layer" x="160" y="50">接口层</text>
+    <path d="M113 60q49-4 94-1"/>
+    <text x="130" y="89">进程间通信</text>
+    <path class="thin" d="M578 15q3 43 1 80M901 15q-2 42 0 79"/>
+    <path d="M319 36l10-11q8-6 13 0t-5 15M334 38l-10 11q-9 4-13-2t5-15M321 41l12-11"/>
+    <text class="label" x="440" y="46">Preload 桥接</text>
+    <text x="420" y="83">按窗口开放接口</text>
+    <path d="M627 30l32-1-7-7M659 42l-32 1 7 7"/>
+    <text class="label" x="759" y="46">Electron IPC</text>
+    <text x="740" y="83">MessagePort 聊天流</text>
+    <path d="M981 21l25 1-1 29h-25ZM987 29h12M986 39l5 5 9-10"/>
+    <text class="label" x="1076" y="46">共享契约</text>
+    <text x="1060" y="83">Zod 校验请求与事件</text>
+  </g>
+  <path class="call" d="M338 389q2 26-1 50"/>
+  <text x="438" y="422">发起或取消请求</text>
+  <path class="reply" d="M814 440q-2-26 0-50"/>
+  <text x="921" y="422">流式回复与状态</text>
+
+  <!-- 应用层只描述业务用例和决策。 -->
+  <g id="application" transform="translate(40 444)">
+    <path class="strong" d="M15 0Q-1 0 0 19Q2 72 0 183Q1 202 19 201Q363 198 591 200T1201 200Q1220 199 1220 182L1219 15Q1219-1 1203 0Q948-2 690 0T15 0Z"/>
+    <path class="thin" d="M4 86 3 183Q2 199 19 197L214 198M896 3Q1039 0 1200 3"/>
+    <path d="M260 2q-3 102 0 197"/>
+    <use href="#ring" x="44" y="71"/>
+    <text class="label" x="44" y="80">03</text>
+    <text class="layer" x="160" y="81">应用层</text>
+    <path d="M112 91q44-5 99-1"/>
+    <text x="130" y="134">用例与业务规则</text>
+    <use href="#shade" x="10" y="189"/>
+    <use href="#shade" x="1180" y="190"/>
+    <path class="thin" d="M579 15q3 66 0 171M901 16q-3 68-1 167M280 100q243-2 489 0t431 0"/>
+    <g transform="translate(420 0)">
+      <path d="M-93 23q13-2 27 0v19h-14l-9 7v-7h-5Z M-88 29h15M-88 35h9"/>
+      <text class="label" x="14" y="44">对话编排</text>
+      <text y="78">组织对话上下文</text>
+      <path d="M-92 132v6q1 14 13 14t13-14v-6M-79 153v6m-7 0h14M-85 128c0-9 12-9 12 0v10c0 10-12 10-12 0Z" transform="translate(0 -5)"/>
+      <text class="label" x="14" y="144">语音对话</text>
+      <text y="178">连续对话与插话处理</text>
+    </g>
+    <g transform="translate(740 0)">
+      <path d="M-94 22q8-2 15 3 8-5 15-3l-1 22q-8-2-14 2-6-4-15-2ZM-79 25v21"/>
+      <text class="label" x="14" y="44">角色记忆</text>
+      <text y="78">按需回忆与整理日记</text>
+      <path d="M-94 122q15-2 30 0l-1 20h-29ZM-79 142v6m-8 1 16-1"/>
+      <text class="label" x="14" y="144">桌面陪伴</text>
+      <text y="178">切换形象与绑定会话</text>
+    </g>
+    <g transform="translate(1060 0)">
+      <path d="M-79 19l13 6q0 17-13 24-14-6-13-24ZM-86 34l5 5 9-10"/>
+      <text class="label" x="14" y="44">工具授权</text>
+      <text y="78">按会话判定可用工具</text>
+      <circle cx="-79" cy="134" r="3.5" class="solid"/>
+      <path d="M-86 126q-8 9 0 16M-72 126q8 8 0 16M-91 121q-13 13 0 26M-67 121q13 13 0 26"/>
+      <text class="label" x="14" y="144">直播互动</text>
+      <text y="178">选择弹幕与回复时机</text>
+    </g>
+  </g>
+  <path class="call" d="M199 648q1 27-1 54"/>
+  <text x="318" y="682">读写数据与调用服务</text>
+  <path class="reply" d="M556 703q2-26 0-55"/>
+  <text x="653" y="682">返回数据与事件</text>
+
+  <!-- 基础设施层只描述技术实现和适配器。 -->
+  <g id="infrastructure" transform="translate(40 707)">
+    <path class="strong" d="M19 0Q0 0 0 20Q2 143 0 335Q0 353 17 353Q215 351 376 353T731 352Q751 353 750 334Q748 150 751 20Q751 1 731 0Q534 2 348 0T19 0Z"/>
+    <path class="thin" d="M3 258 3 333Q3 351 20 350L197 349M555 3 728 2Q746 2 747 21L746 97"/>
+    <use href="#ring" x="42" y="37"/>
+    <text class="label" x="42" y="46">04</text>
+    <text class="layer" x="163" y="47">基础设施层</text>
+    <path d="M86 57q75-4 158-1"/>
+    <text x="573" y="46">主进程与辅助进程</text>
+    <use href="#shade" x="708" y="15"/>
+    <path d="M2 72q156-2 341-1t405 0"/>
+    <path class="thin" d="M250 85q2 142-1 250M501 86q-3 110-1 251M17 165q190-3 379 0t336-1M17 259q208 2 434 0t282 0"/>
+    <g transform="translate(125)">
+      <path d="M-98 90c0-7 26-7 26 0s-26 8-26 0v20c1 6 26 6 26-1V90M-98 100q12 8 26 0"/>
+      <text class="label" x="18" y="112">数据持久化</text>
+      <text class="note" y="146">SQLite · Drizzle</text>
+      <path d="M-100 205l1-23h10l5 5h14l-2 18ZM-97 192l26-1"/>
+      <text class="label" x="18" y="206">资产与缓存</text>
+      <text y="240">本地文件系统</text>
+      <path d="M-84 286v-5c-1-11 16-12 16 0v5M-88 286h24l-1 17h-23ZM-76 292v5"/>
+      <text class="label" x="18" y="300">凭据加密</text>
+      <text class="note" y="333">safeStorage</text>
+    </g>
+    <g transform="translate(375)">
+      <path d="M-90 93l27-1 1 20-28 1ZM-76 91v-6M-81 99v3M-71 99v3M-81 107h10M-94 99v7M-58 99v7"/>
+      <text class="label" x="19" y="112">模型接入</text>
+      <text class="note" y="146">AI SDK</text>
+      <path d="M-84 185l-8 9 8 8M-67 185l8 9-8 9M-73 182l-6 24"/>
+      <text class="label" x="19" y="206">工具执行</text>
+      <text class="note" y="240">Bash · MCP 客户端</text>
+      <path d="M-90 279l28-1v19h-13l-9 7v-7h-6ZM-84 285h15M-84 291h10"/>
+      <text class="label" x="19" y="300">弹幕接入</text>
+      <text y="333">HTTP · WebSocket</text>
+    </g>
+    <g transform="translate(625)">
+      <path d="M-92 96h30l-7-7M-62 106h-30l7 7"/>
+      <text class="label" x="18" y="112">角色通信</text>
+      <text class="note" y="146">命名管道 · JSON</text>
+      <path transform="translate(9)" d="M-119 191v8M-113 187v16M-107 181v27M-101 186v17M-95 191v7"/>
+      <text class="label" x="14" y="206">语音识别与合成</text>
+      <text class="note" y="240">sherpa-onnx · TTS</text>
+      <path d="M-111 278l29-1v24h-29ZM-100 284l8 5-8 5Z"/>
+      <text class="label" x="18" y="300">直播媒体处理</text>
+      <text class="note" y="333">FFmpeg · MediaMTX</text>
+    </g>
+  </g>
+
+  <!-- 角色运行时是独立进程，控制、语音和直播音视频分别传输。 -->
+  <g id="player" transform="translate(985 707)">
+    <path d="M17 0Q1 0 0 19Q2 165 0 331Q0 353 19 352Q131 355 259 352Q275 352 275 333Q273 139 275 21Q275 0 257 0Q130 2 17 0Z"/>
+    <path class="thin" d="M3 238 3 333Q2 350 21 349L179 350M100 3 254 2Q273 2 272 21"/>
+    <path d="M22 31l16-9 17 9-1 18-16 9-16-9ZM22 31l16 10 17-10M38 41v17"/>
+    <text class="layer" x="164" y="48" style="font-size:23px">Unity 角色运行时</text>
+    <path d="M2 72q152-3 271 0"/>
+    <text x="138" y="111">独立 Player 进程</text>
+    <path class="thin" d="M34 126q97-2 206 0"/>
+    <text class="label" x="138" y="160">加载与渲染</text>
+    <text x="138" y="194">VRM 与原生模型</text>
+    <text class="label" x="138" y="229">动作与表情</text>
+    <text x="138" y="263">舞台表演与场景移动</text>
+    <text class="label" x="138" y="298">播放时钟</text>
+    <text x="138" y="333">语音、口型与字幕同步</text>
+  </g>
+  <g id="transports">
+    <text x="887" y="765">对白与指令</text>
+    <path class="call" d="M794 783q83-3 185 0"/>
+    <text x="887" y="828">能力与状态</text>
+    <path class="reply" d="M981 845q-87 2-186 0"/>
+    <text class="note" x="887" y="910">音频流或临时文件</text>
+    <path class="media" d="M794 928q88 1 185 0"/>
+    <text x="887" y="1007">直播音视频</text>
+    <path class="media" d="M980 1025q-86-3-185 0"/>
+  </g>
+
+  <!-- 外部依赖不属于宿主内部层次。 -->
+  <g id="external">
+    <path class="call" d="M274 1065q1 26 0 54"/>
+    <path class="reply" d="M296 1119q1-25 0-53"/>
+    <text x="413" y="1100">服务调用与事件</text>
+    <path class="media" d="M663 1065v17q0 9 10 9 198-1 455 0 11 0 11 11v17"/>
+    <text class="note" x="1207" y="1101">本机 RTMP</text>
+    <path class="outside" d="M21 1Q0 1 0 18L1 54Q0 73 21 73Q352 71 689 73L939 72Q960 72 960 55V19Q960 0 940 1Q641-1 586 0T21 1ZM1002 1Q981 0 981 18V54Q982 73 1002 73L1200 72Q1218 72 1220 55V19Q1220 0 1201 1Z" transform="translate(40 1124)"/>
+    <text class="label" x="152" y="1169">外部服务</text>
+    <path class="thin" d="M252 1137v45M544 1137v45M792 1137v45"/>
+    <text x="398" y="1168">模型与语音供应商</text>
+    <text x="668" y="1168">MCP 服务器</text>
+    <text x="907" y="1168">B 站与抖音</text>
+    <text class="label" x="1139" y="1169">直播软件</text>
+  </g>
+</svg>

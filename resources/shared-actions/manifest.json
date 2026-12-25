@@ -1,0 +1,42 @@
+{
+  "formatVersion": 3,
+  "kind": "actions",
+  "name": "舞蹈演出",
+  "version": "1.0.0",
+  "actions": [
+    {
+      "key": "sad-water",
+      "name": "我的悲伤是水做的",
+      "description": "舞蹈-我的悲伤是水做的",
+      "playback": {
+        "kind": "performance",
+        "audio": "actions/sad-water/audio.mp3",
+        "subtitles": "actions/sad-water/subtitles.srt",
+        "blendSeconds": 0.2,
+        "motion": "actions/sad-water/motion.vrma",
+        "camera": {
+          "kind": "track",
+          "file": "actions/sad-water/camera.glb",
+          "referenceHeight": 1.7653304392347835
+        }
+      }
+    },
+    {
+      "key": "redreaming-angel",
+      "name": "复梦天使",
+      "description": "舞蹈-复梦天使",
+      "playback": {
+        "kind": "performance",
+        "audio": "actions/redreaming-angel/audio.wav",
+        "subtitles": "actions/redreaming-angel/subtitles.srt",
+        "blendSeconds": 0.2,
+        "motion": "actions/redreaming-angel/motion.vrma",
+        "camera": {
+          "kind": "track",
+          "file": "actions/redreaming-angel/camera.glb",
+          "referenceHeight": 1.6553590819239616
+        }
+      }
+    }
+  ]
+}

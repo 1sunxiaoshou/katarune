@@ -1,17 +1,17 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { mkdir, open, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import * as yauzl from "yauzl";
 import { z } from "zod";
-import { OperationRejected } from "../diagnostics/operationRejected";
+import { OperationRejected } from "../diagnostics/operationRejected.ts";
 import {
   isPackagePath,
   actionPackManifestSchema,
   characterPackageManifestSchema,
-} from "../../shared/characterPackages";
+} from "../../shared/characterPackages.ts";
 
 export async function hashFile(
   path: string,
@@ -21,6 +21,7 @@ export async function hashFile(
   await pipeline(createReadStream(path), hash, { signal });
   return hash.digest("hex");
 }
+
 export async function copyAndHashFile(
   sourcePath: string,
   destinationPath: string,
@@ -44,7 +45,7 @@ export async function copyAndHashFile(
 export function parsePackageManifest(source: string) {
   const raw = parseUniqueJson(source);
   if (raw !== null && typeof raw === "object" && !Array.isArray(raw) && "kind" in raw && raw.kind === "actions") {
-    throw new OperationRejected("unsupported-media", "这是动作扩展包，请在「动作」页签使用「导入动作包」。");
+    throw new OperationRejected("unsupported-media", "这是动作包，请在「角色 → 动作」中点击「导入动作」。");
   }
   return characterPackageManifestSchema.parse(raw);
 }
@@ -93,7 +94,126 @@ export function validateCameraGlb(bytes: Uint8Array): void {
   }
   if (!jsonSeen) throw fail();
 }
-function parseUniqueJson(source: string): unknown {
+
+const vrmaHeaderSchema = z.object({
+  asset: z.object({ version: z.literal("2.0") }),
+  animations: z.array(z.object({}).passthrough()).min(1),
+  extensions: z.object({
+    VRMC_vrm_animation: z.object({}).passthrough(),
+  }).passthrough(),
+  buffers: z.array(z.object({ byteLength: z.number().int().nonnegative(), uri: z.string().optional() })).max(1).optional(),
+  images: z.array(z.object({ uri: z.string().optional() }).passthrough()).max(256).optional(),
+});
+
+export function validateVrmaGlb(bytes: Uint8Array): void {
+  const fail = () => new OperationRejected("unsupported-media", "动作文件不是有效的 VRMA 1.0 格式，请检查文件。");
+  if (bytes.byteLength < 20 || bytes.byteLength > 128 * 1024 ** 2) throw fail();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2 || view.getUint32(8, true) !== bytes.byteLength) throw fail();
+  let offset = 12, jsonSeen = false, binSeen = false;
+  while (offset < bytes.byteLength) {
+    if (offset + 8 > bytes.byteLength) throw fail();
+    const length = view.getUint32(offset, true), type = view.getUint32(offset + 4, true);
+    if (length % 4 || length > bytes.byteLength - offset - 8) throw fail();
+    if (!jsonSeen && (offset !== 12 || type !== 0x4e4f534a)) throw fail();
+    if (type === 0x4e4f534a) {
+      if (jsonSeen) throw fail();
+      let document: z.infer<typeof vrmaHeaderSchema>;
+      try {
+        const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(offset + 8, offset + 8 + length));
+        document = vrmaHeaderSchema.parse(parseUniqueJson(source));
+      } catch {
+        throw fail();
+      }
+      if (document.buffers?.some(buffer => buffer.uri !== undefined) || document.images?.some(image => image.uri !== undefined)) throw fail();
+      jsonSeen = true;
+    } else if (type === 0x004e4942) {
+      if (binSeen) throw fail();
+      binSeen = true;
+    }
+    offset += 8 + length;
+  }
+  if (!jsonSeen) throw fail();
+}
+
+export async function validateVrmaFile(path: string, fileSize: number): Promise<void> {
+  const fail = () => new OperationRejected("unsupported-media", "动作文件不是有效的 VRMA 1.0 格式，请检查文件。");
+  if (fileSize < 20 || fileSize > 128 * 1024 ** 2) throw fail();
+  const handle = await open(path, "r");
+  try {
+    const header = Buffer.alloc(20);
+    if ((await handle.read(header, 0, 20, 0)).bytesRead !== 20) throw fail();
+    const magic = header.readUInt32LE(0);
+    const version = header.readUInt32LE(4);
+    const totalLength = header.readUInt32LE(8);
+    const jsonLength = header.readUInt32LE(12);
+    const jsonType = header.readUInt32LE(16);
+    if (magic !== 0x46546c67 || version !== 2 || totalLength !== fileSize || jsonType !== 0x4e4f534a) throw fail();
+    if (jsonLength === 0 || jsonLength % 4 !== 0 || jsonLength > 16 * 1024 ** 2 || 20 + jsonLength > fileSize) throw fail();
+    const jsonBuffer = Buffer.alloc(jsonLength);
+    if ((await handle.read(jsonBuffer, 0, jsonLength, 20)).bytesRead !== jsonLength) throw fail();
+    let document: z.infer<typeof vrmaHeaderSchema>;
+    try {
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(jsonBuffer);
+      document = vrmaHeaderSchema.parse(parseUniqueJson(source));
+    } catch {
+      throw fail();
+    }
+    if (document.buffers?.some(buffer => buffer.uri !== undefined) || document.images?.some(image => image.uri !== undefined)) throw fail();
+    let offset = 20 + jsonLength;
+    let binSeen = false;
+    const chunkHeader = Buffer.alloc(8);
+    while (offset < fileSize) {
+      if (offset + 8 > fileSize || (await handle.read(chunkHeader, 0, 8, offset)).bytesRead !== 8) throw fail();
+      const length = chunkHeader.readUInt32LE(0);
+      const type = chunkHeader.readUInt32LE(4);
+      if (length % 4 !== 0 || length > fileSize - offset - 8) throw fail();
+      if (type === 0x4e4f534a) throw fail();
+      if (type === 0x004e4942) {
+        if (binSeen) throw fail();
+        binSeen = true;
+      }
+      offset += 8 + length;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function validateAudioFileHeader(path: string, extension: string): Promise<void> {
+  const fail = () => new OperationRejected("unsupported-media", "配乐文件格式无效或与扩展名不匹配。");
+  const handle = await open(path, "r");
+  try {
+    const head = Buffer.alloc(16);
+    const { bytesRead } = await handle.read(head, 0, 16, 0);
+    if (bytesRead < 4) throw fail();
+    const ascii = (start: number, end: number) => head.subarray(start, end).toString("ascii");
+    if (extension === ".wav") {
+      if (bytesRead < 12 || ascii(0, 4) !== "RIFF" || ascii(8, 12) !== "WAVE") throw fail();
+    } else if (extension === ".ogg") {
+      if (ascii(0, 4) !== "OggS") throw fail();
+    } else if (extension === ".flac") {
+      if (ascii(0, 4) !== "fLaC") throw fail();
+    } else if (extension === ".aif" || extension === ".aiff") {
+      if (bytesRead < 12 || ascii(0, 4) !== "FORM" || (ascii(8, 12) !== "AIFF" && ascii(8, 12) !== "AIFC")) throw fail();
+    } else if (extension === ".m4a") {
+      if (bytesRead < 8 || ascii(4, 8) !== "ftyp") throw fail();
+    } else if (extension === ".mp3") {
+      const id3 = ascii(0, 3) === "ID3";
+      const frameSync = head[0] === 0xff && (head[1]! & 0xe0) === 0xe0;
+      if (!id3 && !frameSync) throw fail();
+    } else if (extension === ".aac") {
+      const adts = head[0] === 0xff && (head[1]! & 0xf0) === 0xf0;
+      const adif = ascii(0, 4) === "ADIF";
+      if (!adts && !adif) throw fail();
+    } else {
+      throw fail();
+    }
+  } finally {
+    await handle.close();
+  }
+}
+export function parseUniqueJson(source: string): unknown {
   const value: unknown = JSON.parse(source);
   // JSON.parse accepts duplicate keys; authors must not depend on last-key-wins.
   const stack: (Set<string> | null)[] = [];

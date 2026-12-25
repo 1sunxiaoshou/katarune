@@ -7,47 +7,23 @@ import {
 import { mcpApi } from "./mcp";
 import { liveApi } from "./live";
 import { APP_UPDATE_CHANNELS, appUpdateStateSchema, type AppUpdateState } from "../shared/appUpdates";
-import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
+import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, type PackageBindRequest, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
 import {
-  avatarActionIdRequestSchema,
-  avatarActionListSchema,
-  avatarActionSchema,
-  avatarModelIdRequestSchema,
-  avatarModelListSchema,
   CHARACTER_ASSET_CHANNELS,
+  actionScopeSchema, toggleActionSchema, actionLibrarySchema, avatarActionSchema,
+  actionImportFileKindSchema, importActionPackRequestSchema, importSingleActionRequestSchema, pickActionImportFileResultSchema, avatarActionListSchema,
+  type ActionScope, type ToggleAction, type ActionImportFileKind, type ImportActionPackRequest, type ImportSingleActionRequest,
   characterAssetCharacterRequestSchema,
-  characterAssetStateSchema,
   characterExportRequestSchema,
   characterImportRequestSchema,
-  importActionPackRequestSchema,
-  importActionPackResultSchema,
-  importAvatarModelResultSchema,
-  importModelRequestSchema,
-  importSingleActionRequestSchema,
-  importSingleActionResultSchema,
-  pickActionImportFileRequestSchema,
-  pickActionImportFileResultSchema,
-  setCharacterActionMountRequestSchema,
-  setCharacterIdleBaseRequestSchema,
-  setCharacterModelRequestSchema,
-  updateAvatarActionRequestSchema,
-  type AvatarActionIdRequest,
-  type AvatarModelIdRequest,
   type CharacterAssetCharacterRequest,
   type CharacterExportRequest,
   type CharacterImportRequest,
-  type ImportActionPackRequest,
-  type ImportModelRequest,
-  type ImportSingleActionRequest,
-  type PickActionImportFileRequest,
-  type SetCharacterActionMountRequest,
-  type SetCharacterIdleBaseRequest,
-  type SetCharacterModelRequest,
-  type UpdateAvatarActionRequest,
 } from "../shared/characterAssets";
+import { avatarVideoSchema } from "../shared/avatarVideo";
 import { AVATAR_CHANNELS, avatarBindingSchema, avatarSpeechErrorSchema, avatarStatusSchema, avatarVoiceStateSchema, avatarPlaybackControlSchema, avatarUserSubtitleSchema, type AvatarBinding } from "../shared/avatar";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import { referenceChatAttachmentRequestSchema } from "../shared/ipc";
+import { pickedChatFilesSchema, referenceChatAttachmentRequestSchema } from "../shared/ipc";
 import { avatarTextInputSchema, avatarTextResultSchema, type AvatarTextInput } from "../shared/avatar";
 import {
   MEMORY_CHANNELS, listMemoryRequestSchema, memoryDiarySettingsSchema, memoryDiaryStateSchema, memoryChangedSchema,
@@ -193,25 +169,18 @@ const api: KataruneApi = Object.freeze({
   importCharacterPackage: (value: { requestId: string }) => invokeValidated(PACKAGE_CHANNELS.import, packageImportResultSchema, packageImportRequestSchema.parse(value)),
   cancelCharacterPackageImport: (value: { requestId: string }) => invokeValidated(PACKAGE_CHANNELS.cancel, operationSuccessSchema, packageImportRequestSchema.parse(value)),
   deleteCharacterPackage: (value: { id: string }) => invokeValidated(PACKAGE_CHANNELS.remove, operationSuccessSchema, packageIdRequestSchema.parse(value)),
-  bindCharacterPackage: (value: { characterId: string; packageId: string }) => invokeValidated(PACKAGE_CHANNELS.bind, characterSchema, packageBindSchema.parse(value)),
+  bindCharacterPackage: (value: PackageBindRequest) => invokeValidated(PACKAGE_CHANNELS.bind, characterSchema, packageBindSchema.parse(value)),
   onCharacterPackageProgress: (listener: (value: PackageProgress) => void) => {
     const handle = (_event: Electron.IpcRendererEvent, value: unknown) => { const parsed = packageProgressSchema.safeParse(value); if (parsed.success) listener(parsed.data); };
     ipcRenderer.on(PACKAGE_CHANNELS.progress, handle); return () => { ipcRenderer.removeListener(PACKAGE_CHANNELS.progress, handle); };
   },
   onOpenCharacterPackages: (listener: (characterId: string | null) => void) => { const handle = (_event: Electron.IpcRendererEvent, value: unknown) => listener(typeof value === "string" ? value : null); ipcRenderer.on("character-packages:open", handle); return () => { ipcRenderer.removeListener("character-packages:open", handle); }; },
-  listAvatarModels: () => invokeValidated(CHARACTER_ASSET_CHANNELS.listModels, avatarModelListSchema),
-  deleteAvatarModel: (request: AvatarModelIdRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.deleteModel, operationSuccessSchema, avatarModelIdRequestSchema.parse(request)),
-  setCharacterModel: (request: SetCharacterModelRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.setCharacterModel, characterSchema, setCharacterModelRequestSchema.parse(request)),
-  importAvatarModel: (request: ImportModelRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importModel, importAvatarModelResultSchema, importModelRequestSchema.parse(request)),
-  listAvatarActions: () => invokeValidated(CHARACTER_ASSET_CHANNELS.listActions, avatarActionListSchema),
-  updateAvatarAction: (request: UpdateAvatarActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.updateAction, avatarActionSchema, updateAvatarActionRequestSchema.parse(request)),
-  deleteAvatarAction: (request: AvatarActionIdRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.deleteAction, operationSuccessSchema, avatarActionIdRequestSchema.parse(request)),
-  pickActionImportFile: (request: PickActionImportFileRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.pickActionFile, pickActionImportFileResultSchema, pickActionImportFileRequestSchema.parse(request)),
-  importSingleAvatarAction: (request: ImportSingleActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importSingleAction, importSingleActionResultSchema, importSingleActionRequestSchema.parse(request)),
-  importAvatarActionPack: (request: ImportActionPackRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importActionPack, importActionPackResultSchema, importActionPackRequestSchema.parse(request)),
-  getCharacterAssetState: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.getCharacterState, characterAssetStateSchema, characterAssetCharacterRequestSchema.parse(request)),
-  setCharacterActionMount: (request: SetCharacterActionMountRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.setCharacterActionMount, characterAssetStateSchema, setCharacterActionMountRequestSchema.parse(request)),
-  setCharacterIdleBase: (request: SetCharacterIdleBaseRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.setCharacterIdleBase, characterAssetStateSchema, setCharacterIdleBaseRequestSchema.parse(request)),
+  listAvatarActions: (request: ActionScope) => invokeValidated(CHARACTER_ASSET_CHANNELS.listActions, actionLibrarySchema, actionScopeSchema.parse(request)),
+  toggleAvatarAction: (request: ToggleAction) => invokeValidated(CHARACTER_ASSET_CHANNELS.toggleAction, operationSuccessSchema, toggleActionSchema.parse(request)),
+  deleteAvatarAction: (id: string) => invokeValidated(CHARACTER_ASSET_CHANNELS.deleteAction, operationSuccessSchema, avatarActionSchema.shape.id.parse(id)),
+  pickActionImportFile: (kind: ActionImportFileKind) => invokeValidated(CHARACTER_ASSET_CHANNELS.pickActionFile, pickActionImportFileResultSchema, actionImportFileKindSchema.parse(kind)),
+  importSingleAvatarAction: (request: ImportSingleActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importSingleAction, avatarActionSchema, importSingleActionRequestSchema.parse(request)),
+  importAvatarActionPack: (request: ImportActionPackRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importActionPack, avatarActionListSchema, importActionPackRequestSchema.parse(request)),
   replaceCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replacePortrait, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
   clearCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.clearPortrait, characterSchema, characterAssetCharacterRequestSchema.parse(request)),
   replaceCharacterThumbnail: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replaceThumbnail, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
@@ -267,6 +236,8 @@ const api: KataruneApi = Object.freeze({
   cancelAsr: (request: { requestId: string }) => ipcRenderer.send(ASR_CHANNELS.cancel, asrRequestIdSchema.parse(request)),
   startAvatar: (request: AvatarBinding) => invokeValidated(AVATAR_CHANNELS.start, avatarStatusSchema, avatarBindingSchema.parse(request)),
   stopAvatar: () => invokeValidated(AVATAR_CHANNELS.stop, avatarStatusSchema),
+  getAvatarVideo: () => invokeValidated(AVATAR_CHANNELS.getVideo, avatarVideoSchema),
+  setAvatarVideo: (value: import("../shared/avatarVideo").AvatarVideo) => invokeValidated(AVATAR_CHANNELS.setVideo, avatarVideoSchema, avatarVideoSchema.parse(value)),
   getAvatarStatus: () => invokeValidated(AVATAR_CHANNELS.status, avatarStatusSchema),
   setAvatarVoiceState: (request: import('../shared/avatar').AvatarVoiceStateRequest) => ipcRenderer.invoke(AVATAR_CHANNELS.voiceState, avatarVoiceStateSchema.parse(request)),
   controlAvatarPlayback: (request: import('../shared/avatar').AvatarPlaybackControlRequest) => ipcRenderer.invoke(AVATAR_CHANNELS.playbackControl, avatarPlaybackControlSchema.parse(request)),
@@ -363,6 +334,15 @@ const api: KataruneApi = Object.freeze({
       assetSchema,
       importChatAttachmentRequestSchema.parse(request),
     ),
+  pickChatAttachments: async () => {
+    const files = await invokeValidated(IPC_CHANNELS.pickChatAttachments, pickedChatFilesSchema);
+    // Keep paths inside preload. Only the file chosen by the user can be referenced.
+    return files.map(({ path, ...file }) => ({
+      ...file,
+      reference: (characterId: string) => invokeValidated(IPC_CHANNELS.referenceChatAttachment, assetSchema,
+        referenceChatAttachmentRequestSchema.parse({ characterId, path, mediaType: file.type })),
+    }));
+  },
   importLocalChatAttachment: async (characterId: string, file: File) => {
     const path = webUtils.getPathForFile(file);
     if (path) return invokeValidated(IPC_CHANNELS.referenceChatAttachment, assetSchema, referenceChatAttachmentRequestSchema.parse({ characterId, path, mediaType: file.type || "application/octet-stream" }));

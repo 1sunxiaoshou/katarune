@@ -1,17 +1,17 @@
+import type { AvatarService } from "../avatar/avatarService";
+import { applyCharacterChange } from "./applyCharacterChange";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
+import { loadBodyLibrary, type BodyLibrary } from "./bodyLibrary";
 import { copyFile, mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { readFileSync, copyFileSync, existsSync } from "node:fs";
-import { join, extname, basename } from "node:path";
+import { join, extname, basename, dirname } from "node:path";
 import { nativeImage } from "electron";
 import {
-  DEFAULT_MODEL_ID,
   avatarModelSchema,
   type AvatarAction,
+  type ActionLibrary,
   type AvatarModel,
-  type CharacterActionRole,
-  type CharacterAssetState,
-  type UpdateAvatarActionRequest,
 } from "../../shared/characterAssets";
 import type { Character } from "../../shared/ipc";
 import {
@@ -31,7 +31,6 @@ import {
 import type { AssetService } from "../assets/assetService";
 import {
   actionPlaybackResourcePaths,
-  type BuiltinActionSeed,
   type StoredAvatarAction,
 } from "../database/characterAssetRepository";
 import type {
@@ -44,42 +43,39 @@ import {
   hashFile,
   parseActionPackManifest,
   parsePackageManifest,
+  validateAudioFileHeader,
   validateCameraGlb,
   readImageHeader,
   validatePackageSrt,
+  validateVrmaFile,
 } from "./packageArchive";
 import {
-  assembleCharacterRuntimePackage,
+  withSharedActions,
+  ACTION_BLEND_SECONDS,
   createRuntimeCharacterPackage,
-  disambiguateActionKey,
-  resolvePlayback,
   type RuntimeAssemblyAction,
 } from "./runtimeCharacterPackage";
 import { OperationRejected } from "../diagnostics/operationRejected";
 import { readLegacyVrmInfo, readVrmMetadata } from "./vrmMetadata";
 import { writePackageZip, type ZipWriteEntry } from "./zipWriter";
 
+function bundleHashes(resources: readonly { path: string; sha256?: string | null }[]) {
+  const hashes = new Map<string, string>();
+  for (const { path, sha256 } of resources)
+    if (sha256 && path.toLowerCase().endsWith(".bundle")) hashes.set(path, sha256);
+  return hashes;
+}
+
 export class CharacterPackageService {
   private readonly jobs = new Map<string, AbortController>();
   private importing = false;
   private readonly leases = new Map<string, number>();
-  private readonly modelLeases = new Map<string, number>();
   retain(id: string): () => void {
-    this.detail(id);
     this.leases.set(id, (this.leases.get(id) ?? 0) + 1);
     return () => {
       const count = (this.leases.get(id) ?? 1) - 1;
       if (count) this.leases.set(id, count);
       else this.leases.delete(id);
-    };
-  }
-  retainModel(id: string): () => void {
-    this.db.fetchAvatarModel(id);
-    this.modelLeases.set(id, (this.modelLeases.get(id) ?? 0) + 1);
-    return () => {
-      const count = (this.modelLeases.get(id) ?? 1) - 1;
-      if (count) this.modelLeases.set(id, count);
-      else this.modelLeases.delete(id);
     };
   }
   constructor(
@@ -93,7 +89,11 @@ export class CharacterPackageService {
       convertedVrmPath?: string,
       onConverted?: () => void,
     ) => Promise<void>,
+    private readonly player?: Pick<AvatarService,
+      "status" | "beginPackageChange" | "switchPackage" | "updateAction" | "failDesktop">,
   ) {}
+
+  private bodyLibrary?: BodyLibrary;
 
   async initialize(): Promise<void> {
     const manifest = characterPackageManifestSchema.parse(
@@ -101,11 +101,15 @@ export class CharacterPackageService {
         readFileSync(join(this.builtinResources, "manifest.json"), "utf8"),
       ),
     );
+    this.bodyLibrary = await loadBodyLibrary(join(dirname(this.builtinResources), "body-types"));
     const ids = z.record(z.string(), z.uuid()).parse(JSON.parse(
       readFileSync(join(this.builtinResources, "action-ids.json"), "utf8"),
     ));
     if (Object.keys(ids).length !== manifest.actions.length || manifest.actions.some(a => !ids[a.key]) || new Set(Object.values(ids)).size !== manifest.actions.length)
       throw new Error("默认包动作 ID 清单无效。");
+    const actions = manifest.actions.map(a => ({ ...a, id: ids[a.key]! }));
+    createRuntimeCharacterPackage({ id: DEFAULT_PACKAGE_ID, manifest, actions },
+      path => join(this.builtinResources, path), this.bodyLibrary);
     const newAssets: ReadyAssetRegistration[] = [];
     const resources: { path: string; assetId: string }[] = [];
     for (const path of [manifest.portrait, manifest.thumbnail]) {
@@ -138,7 +142,7 @@ export class CharacterPackageService {
       thumbnailAssetId: resources[1]?.assetId ?? null,
       resources,
       newAssets,
-      actions: manifest.actions.map(a => ({ ...a, id: ids[a.key]! })),
+      actions,
     });
     this.db.upsertBuiltinAvatarModel({
       name: manifest.name,
@@ -150,22 +154,6 @@ export class CharacterPackageService {
       thumbnailAssetId: resources[1]?.assetId ?? null,
       newAssets: [],
     });
-    const variationKeys = new Set(manifest.idle?.variations ?? []);
-    const builtinSeeds: BuiltinActionSeed[] = manifest.actions.map((action) => ({
-      id: ids[action.key]!,
-      key: action.key,
-      name: action.name,
-      description: action.description,
-      playback: action.playback,
-      defaultRole:
-        manifest.idle?.base === action.key
-          ? "idleBase"
-          : variationKeys.has(action.key)
-            ? "idleVariation"
-            : "active",
-    }));
-    this.db.syncBuiltinAvatarActions(builtinSeeds, manifest.name);
-    this.db.backfillLegacyPackagesAndCharacters();
     await mkdir(join(this.userData, "package-staging"), { recursive: true });
   }
   list(): CharacterPackage[] {
@@ -188,91 +176,54 @@ export class CharacterPackageService {
   remove(id: string): void {
     if (this.importing) throw new Error("正在导入角色包，请稍后删除。");
     if (this.leases.has(id)) throw new Error("角色包正在切换，请稍候再删除。");
-    const pack = this.db.fetchCharacterPackage(id);
-    const modelAssetId = pack.resources.find(
-      (resource) => resource.path === pack.manifest.model,
-    )?.assetId;
-    const removedAssets = new Set(this.db.deleteCharacterPackage(id));
-    for (const action of pack.actions) {
-      try {
-        for (const assetId of this.db.deleteAvatarAction(action.id)) {
-          removedAssets.add(assetId);
-        }
-      } catch {
-        // Keep actions still mounted by characters or absent from the action library.
-      }
-    }
-    const modelStillInPackages =
-      modelAssetId !== undefined &&
-      this.db
-        .listCharacterPackages()
-        .some((remaining) =>
-          this.db
-            .fetchCharacterPackage(remaining.id)
-            .resources.some((resource) => resource.assetId === modelAssetId),
-        );
-    if (modelAssetId && !modelStillInPackages) {
-      const candidateModel = this.db
-        .listAvatarModels()
-        .find(
-          (model) =>
-            !model.builtin &&
-            model.referenceCount === 0 &&
-            this.db.fetchAvatarModel(model.id).modelAssetId === modelAssetId,
-        );
-      if (candidateModel) {
-        try {
-          for (const assetId of this.db.deleteAvatarModel(candidateModel.id)) {
-            removedAssets.add(assetId);
-          }
-        } catch {
-          // Keep models still referenced by characters.
-        }
-      }
-    }
-    for (const assetId of removedAssets) {
+    // The package owns its entries. Old custom combinations may still share the files.
+    for (const assetId of this.db.deleteCharacterPackage(id)) {
       this.assets.removeExact(assetId);
     }
   }
   listModels(): AvatarModel[] {
     return this.db.listAvatarModels();
   }
-  deleteModel(id: string): void {
-    if (this.importing) throw new Error("正在导入资源，请稍后删除。");
-    if (this.modelLeases.has(id)) throw new Error("模型正在切换，请稍候再删除。");
-    for (const assetId of this.db.deleteAvatarModel(id)) {
-      this.assets.removeExact(assetId);
-    }
+  private bodyIds(base: RuntimeCharacterPackage) {
+    const profile = base.bodyType && this.bodyLibrary?.profiles.get(base.bodyType);
+    return new Set(profile?.actions.filter(a => a.interactive).map(a => a.id));
   }
-  listActions(): AvatarAction[] {
-    return this.db.listAvatarActions();
+
+  actionLibrary(characterId: string, packageId: string): ActionLibrary {
+    this.checkSelection(characterId, packageId);
+    const base = this.runtime(packageId);
+    const body = this.bodyIds(base);
+    const disabled = this.db.disabledActionKeys(characterId, packageId, base.bodyType);
+    const controls = new Set(base.programActionIds);
+    const items: ActionLibrary = base.actions.filter(a => !controls.has(a.id)).map(a => ({
+      id: a.id, name: a.name, key: a.key, description: a.description,
+      kind: a.playback.kind, source: body.has(a.id) ? "body" : "package",
+      enabled: !(body.has(a.id) ? disabled.body.has(a.id) : disabled.pack.has(a.key)),
+      available: actionPlaybackResourcePaths(a.playback).every(path => existsSync(path)),
+    }));
+    const enabled = new Set(this.db.enabledSharedActionIds(characterId));
+    for (const action of this.db.listStoredAvatarActions()) items.push({
+      id: action.id, key: action.key, name: action.name, description: action.description,
+      kind: action.playback.kind, source: "shared", enabled: enabled.has(action.id), available: this.actionAvailable(action),
+    });
+    return items;
   }
-  updateAction(request: UpdateAvatarActionRequest): AvatarAction {
-    return this.db.updateAvatarAction(request);
+
+  checkSelection(characterId: string, packageId: string) {
+    const character = this.db.fetchCharacter(characterId);
+    if (character.packageId !== packageId)
+      throw new OperationRejected("ownership-mismatch", "当前形象已变更，请重新选择。");
   }
-  deleteAction(id: string): void {
-    if (this.importing) throw new Error("正在导入资源，请稍后删除。");
-    for (const assetId of this.db.deleteAvatarAction(id)) {
-      this.assets.removeExact(assetId);
-    }
-  }
-  getCharacterState(characterId: string): CharacterAssetState {
-    return this.db.getCharacterAssetState(characterId);
-  }
-  setCharacterModel(characterId: string, modelId: string): Character {
-    this.db.setCharacterModel(characterId, modelId);
-    return this.db.fetchCharacter(characterId);
-  }
-  setCharacterActionMount(
-    characterId: string,
-    actionId: string,
-    mounted: boolean,
-    role?: CharacterActionRole,
-  ): CharacterAssetState {
-    return this.db.setCharacterActionMount(characterId, actionId, mounted, role);
-  }
-  setCharacterIdleBase(characterId: string, actionId: string | null): CharacterAssetState {
-    return this.db.setCharacterIdleBase(characterId, actionId);
+
+  deleteSharedAction(id: string, afterRelease: (cleanup: () => void) => void = cleanup => cleanup()) {
+    if (this.importing || this.leases.size) throw new OperationRejected("operation-in-progress");
+    const removed = this.db.deleteAvatarAction(id);
+    afterRelease(() => {
+      for (const assetId of removed) {
+        try { this.assets.removeExact(assetId); }
+        catch { /* Startup asset reconciliation retries orphan cleanup. */ }
+      }
+    });
   }
   async replaceCharacterPortrait(characterId: string, sourceFilePath: string): Promise<Character> {
     return this.replaceCharacterImage(characterId, sourceFilePath, "portrait");
@@ -354,70 +305,100 @@ export class CharacterPackageService {
     return undefined;
   }
   runtimeForCharacter(characterId: string): RuntimeCharacterPackage {
-    const input = this.db.fetchCharacterRuntimeInput(characterId);
-    const modelPath = input.model.builtin
-      ? join(this.builtinResources, input.model.builtinPath ?? "avatar/model.vrm")
-      : this.assets.resolveManagedPath(input.model.modelAssetId!);
-    const toAssemblyAction = (action: StoredAvatarAction): RuntimeAssemblyAction => {
-      if (action.builtin) {
-        return {
-          id: action.id,
-          key: action.key,
-          name: action.name,
-          description: action.description,
-          playback: action.playback,
-          resolvePath: (file) => join(this.builtinResources, file),
-        };
-      }
-      const resourceMap = new Map(
-        action.resources.map((resource) => [resource.path, resource.assetId]),
-      );
-      return {
-        id: action.id,
-        key: action.key,
-        name: action.name,
-        description: action.description,
-        playback: action.playback,
-        resolvePath: (file) => {
-          const assetId = resourceMap.get(file);
-          if (!assetId) throw new Error("角色动作资源引用已损坏。");
-          return this.assets.resolveManagedPath(assetId);
-        },
-      };
-    };
-    return assembleCharacterRuntimePackage({
-      characterId: input.characterId,
-      modelId: input.model.id,
-      modelVersion: input.model.version,
-      modelPath,
-      idleBaseAction: input.idleBaseAction
-        ? toAssemblyAction(input.idleBaseAction)
-        : null,
-      mountedActions: input.mounts.map((mount) => ({
-        action: toAssemblyAction(mount.action),
-        role: mount.role,
-      })),
-    });
+    const character = this.db.fetchCharacter(characterId);
+    return this.runtime(character.packageId, characterId);
   }
-  runtime(id: string): RuntimeCharacterPackage {
-    const pack = this.db.fetchCharacterPackage(id);
-    if (pack.builtin) {
-      return createRuntimeCharacterPackage(pack, file => join(this.builtinResources, file));
-    }
 
-    return createRuntimeCharacterPackage(pack, file => {
+  private actionAvailable(action: StoredAvatarAction) {
+    return action.resources.every(r => existsSync(this.assets.resolveManagedPath(r.assetId)));
+  }
+
+  private toAssemblyAction(action: StoredAvatarAction): RuntimeAssemblyAction {
+    const resources = new Map(action.resources.map(r => [r.path, r.assetId]));
+    return {
+      id: action.id, key: action.key, name: action.name, description: action.description,
+      playback: action.playback,
+      bundleHashes: bundleHashes(action.resources),
+      resolvePath: file => {
+        const assetId = resources.get(file);
+        if (!assetId) throw new Error("角色动作资源引用已损坏。");
+        return this.assets.resolveManagedPath(assetId);
+      },
+    };
+  }
+
+  // Exports and authoring always resolve the original package without a character.
+  runtime(id: string, characterId?: string): RuntimeCharacterPackage {
+    const pack = this.db.fetchCharacterPackage(id);
+    const prefab = pack.manifest.model.endsWith(".prefab.bundle");
+    const base = createRuntimeCharacterPackage(pack, file => {
+      if (pack.builtin) return join(this.builtinResources, file);
       const resource = pack.resources.find(resource => resource.path === file);
       if (!resource) throw new Error("角色包资源引用已损坏。");
+      if (prefab && file === pack.manifest.model) {
+        const model = this.db.fetchAsset(resource.assetId);
+        if (model.kind !== "character_prefab" || model.status !== "ready")
+          throw new OperationRejected("resource-unavailable", "缺少已验证的原生人物模型。");
+      }
       return this.assets.resolveManagedPath(resource.assetId);
-    }, () => this.runtimeDefaults());
+    }, this.bodyLibrary, bundleHashes(pack.resources));
+    return characterId ? this.withSelection(base, characterId) : base;
   }
 
-  private runtimeDefaults() {
-    return {
-      pack: this.db.fetchCharacterPackage(DEFAULT_PACKAGE_ID),
-      resolvePath: (file: string) => join(this.builtinResources, file),
-    };
+  builtinTarget(base: RuntimeCharacterPackage, actionId: string) {
+    const own = base.actions.find(a => a.id === actionId);
+    if (!own || own.key.startsWith("shared-" + actionId)) return undefined;
+    if (base.programActionIds?.includes(actionId)) throw new OperationRejected("operation-not-allowed");
+    return base.bodyType && this.bodyIds(base).has(actionId)
+      ? { bodyType: base.bodyType, actionId } : { actionKey: own.key };
   }
+
+  // Patch an already resolved snapshot. Keep canonical order so the next start
+  // sees the same package as a cold assembly and does not reload the model.
+  changeAction(base: RuntimeCharacterPackage, { actionId, enabled }: { actionId: string; enabled: boolean }) {
+    const existing = base.actions.find(a => a.id === actionId);
+    if (base.programActionIds?.includes(actionId)) throw new OperationRejected("operation-not-allowed");
+    if (existing && base.grants.actions.includes(existing.key) === enabled) return base;
+    if (!existing && !enabled) return base;
+    let actions = base.actions;
+    const grants = new Set(base.grants.actions);
+    if (!existing) {
+      const shared = this.db.fetchAvatarAction(actionId);
+      if (!this.actionAvailable(shared))
+        throw new OperationRejected("resource-unavailable", "动作文件缺失，请重新导入。");
+      actions = withSharedActions(base, [this.toAssemblyAction(shared)]).actions;
+      const added = actions.pop()!;
+      const index = actions.findIndex(a => a.key.startsWith("shared-" + a.id) && a.id > actionId);
+      actions.splice(index < 0 ? actions.length : index, 0, added);
+      grants.add(added.key);
+    } else if (enabled) {
+      if (!actionPlaybackResourcePaths(existing.playback).every(path => existsSync(path)))
+        throw new OperationRejected("resource-unavailable");
+      if (grants.size >= 256) throw new OperationRejected("operation-not-allowed", "请先停用其他动作。");
+      grants.add(existing.key);
+    } else {
+      grants.delete(existing.key);
+      if (existing.key.startsWith("shared-" + actionId)) actions = actions.filter(a => a.id !== actionId);
+    }
+    return { ...base, actions, grants: { ...base.grants,
+      actions: actions.filter(a => grants.has(a.key)).map(a => a.key) } };
+  }
+
+  private withSelection(base: RuntimeCharacterPackage, characterId: string) {
+    const body = this.bodyIds(base);
+    const disabled = this.db.disabledActionKeys(characterId, base.id, base.bodyType);
+    const ids = this.db.enabledSharedActionIds(characterId);
+    const controls = new Set(base.programActionIds);
+    const allowed = base.actions.filter(a => !controls.has(a.id) &&
+      !(body.has(a.id) ? disabled.body.has(a.id) : disabled.pack.has(a.key)));
+    const selected = new Map(this.db.listStoredAvatarActions(ids).map(action => [action.id, action]));
+    const shared = ids.flatMap(id => {
+      const action = selected.get(id);
+      return action && this.actionAvailable(action) ? [this.toAssemblyAction(action)] : [];
+    });
+    return withSharedActions({ ...base, grants: { ...base.grants, actions: allowed.map(a => a.key) } }, shared);
+  }
+
   async import(
     path: string,
     requestId: string,
@@ -435,7 +416,10 @@ export class CharacterPackageService {
         throw new Error("ZIP 超过 1 GiB。");
       const sourceHash = await hashFile(path, signal);
       const installed = this.db.findCharacterPackageByHash(sourceHash);
-      if (installed) return this.detail(installed.id);
+      signal.throwIfAborted();
+      if (installed) {
+        return this.detail(installed.id);
+      }
       const prepared = await this.prepareFullPackageImport(path, requestId, sourceHash, signal, progress);
       stage = prepared.stage;
       for (const asset of prepared.newAssets) {
@@ -451,7 +435,12 @@ export class CharacterPackageService {
       const thumbnailAssetId = prepared.manifest.thumbnail
         ? prepared.resourceRows.find((r) => r.path === prepared.manifest.thumbnail)!.assetId
         : null;
-      this.db.registerCharacterPackage({
+      if (this.leases.has(prepared.packageId)) throw new OperationRejected("operation-in-progress");
+      const active = this.player?.status.binding?.characterId;
+      const character = active ? this.db.fetchCharacter(active) : undefined;
+      const replacing = character?.packageId === prepared.packageId;
+      const previous = replacing && active ? this.runtime(prepared.packageId, active) : undefined;
+      const persist = () => this.db.registerCharacterPackage({
         id: prepared.packageId,
         builtin: false,
         sourceHash,
@@ -462,34 +451,21 @@ export class CharacterPackageService {
         portraitAssetId,
         thumbnailAssetId,
       });
-      const resourceMap = new Map(prepared.resourceRows.map((row) => [row.path, row.assetId]));
-      const modelAssetId = resourceMap.get(prepared.manifest.model)!;
-      this.db.registerAvatarModel({
-        name: prepared.manifest.name,
-        version: prepared.manifest.version,
-        author: prepared.manifest.author ?? null,
-        license: prepared.manifest.license ?? null,
-        modelAssetId,
-        portraitAssetId,
-        thumbnailAssetId,
-        sourceHash,
-      });
-      for (const action of prepared.actions) {
-        const actionPaths = actionPlaybackResourcePaths(action.playback);
-        this.db.registerAvatarAction({
-          preferredId: action.id,
-          key: action.key,
-          name: action.name,
-          description: action.description,
-          playback: action.playback,
-          sourceLabel: prepared.manifest.name,
-          resources: actionPaths.map((filePath) => ({
-            path: filePath,
-            assetId: resourceMap.get(filePath)!,
-          })),
-        });
-      }
+      let removed: string[];
+      if (previous && active && this.player) {
+        const candidate = createRuntimeCharacterPackage(
+          { id: prepared.packageId, manifest: prepared.manifest, actions: prepared.actions },
+          file => this.assets.resolveManagedPath(prepared.resourceRows.find(r => r.path === file)!.assetId),
+          this.bodyLibrary, prepared.bundleHashes,
+        );
+        const release = this.retain(prepared.packageId);
+        try {
+          removed = await applyCharacterChange(this.db, this.player, active, previous,
+            this.withSelection(candidate, active), persist, undefined, signal);
+        } finally { release(); }
+      } else removed = persist();
       copied.length = 0;
+      for (const id of removed) this.assets.removeExact(id);
       return this.detail(prepared.packageId);
     } finally {
       for (const id of copied) this.assets.removeExact(id);
@@ -503,95 +479,28 @@ export class CharacterPackageService {
     requestId: string,
     progress: (value: PackageProgress) => void,
   ): Promise<Character> {
-    if (this.importing) throw new Error("另一个角色包正在导入，请等待完成。");
-    this.importing = true;
-    const controller = new AbortController();
-    this.jobs.set(requestId, controller);
-    const signal = controller.signal;
-    let stage: string | undefined;
-    const copied: string[] = [];
-    try {
-      if ((await stat(path)).size > 1024 ** 3)
-        throw new Error("ZIP 超过 1 GiB。");
-      const sourceHash = await hashFile(path, signal);
-      const prepared = await this.prepareFullPackageImport(path, requestId, sourceHash, signal, progress);
-      stage = prepared.stage;
-      for (const asset of prepared.newAssets) {
-        const file = prepared.resourceRows.find((r) => r.assetId === asset.id)!;
-        copied.push(asset.id);
-        await copyFile(
-          join(stage, file.path),
-          this.assets.resolveManagedPath(asset.id),
-        );
-      }
-      signal.throwIfAborted();
-      const resourceMap = new Map(prepared.resourceRows.map((row) => [row.path, row.assetId]));
-      const portraitAssetId = resourceMap.get(prepared.manifest.portrait)!;
-      const thumbnailAssetId = prepared.manifest.thumbnail
-        ? resourceMap.get(prepared.manifest.thumbnail)!
-        : null;
-      const modelAssetId = resourceMap.get(prepared.manifest.model)!;
-      const variationKeys = new Set(prepared.manifest.idle?.variations ?? []);
-      const idleBaseKey = prepared.manifest.idle?.base;
-      const characterName = [...prepared.manifest.name.trim()].slice(0, 50).join("") || "未命名角色";
-      const characterId = this.db.registerImportedCharacterPackage({
-        name: characterName,
-        systemPrompt: prepared.manifest.persona ?? "",
-        sourceHash,
-        model: {
-          name: prepared.manifest.name,
-          version: prepared.manifest.version,
-          author: prepared.manifest.author ?? null,
-          license: prepared.manifest.license ?? null,
-          modelAssetId,
-          portraitAssetId,
-          thumbnailAssetId,
-          sourceHash,
-        },
-        actions: prepared.actions.map((action) => ({
-          key: action.key,
-          name: action.name,
-          description: action.description,
-          playback: action.playback,
-          resources: actionPlaybackResourcePaths(action.playback).map((filePath) => ({
-            path: filePath,
-            assetId: resourceMap.get(filePath)!,
-          })),
-          mountRole:
-            idleBaseKey === action.key
-              ? "idleBase"
-              : variationKeys.has(action.key)
-                ? "idleVariation"
-                : "active",
-        })),
-        packagePortraitAssetId: portraitAssetId,
-        packageThumbnailAssetId: thumbnailAssetId,
-        inheritDefaultIdleVariations: prepared.manifest.idle?.variations === undefined,
-        newAssets: prepared.newAssets,
-      });
-      copied.length = 0;
-      return this.db.fetchCharacter(characterId);
-    } finally {
-      for (const id of copied) this.assets.removeExact(id);
-      if (stage) await rm(stage, { recursive: true, force: true });
-      this.jobs.delete(requestId);
-      this.importing = false;
-    }
+    const pack = await this.import(path, requestId, progress);
+    return this.db.createCharacter({
+      name: pack.manifest.name.trim().slice(0, 50).replace(/[\uD800-\uDBFF]$/, ""),
+      systemPrompt: pack.manifest.persona ?? "",
+      modelConfigId: null,
+      speechModelConfigId: null,
+      speechVoice: null,
+      useDefaultSpeechModel: true,
+      useDefaultSpeechVoice: true,
+    }, undefined, pack.id);
   }
+
   async exportCharacterToPackage(
     characterId: string,
     destinationPath: string,
     signal?: AbortSignal,
   ): Promise<void> {
     const character = this.db.fetchCharacter(characterId);
-    const runtimeInput = this.db.fetchCharacterRuntimeInput(characterId);
-    const builtinModel = runtimeInput.model.builtin
-      ? runtimeInput.model
-      : this.db.fetchAvatarModel(DEFAULT_MODEL_ID);
-    const effectivePortraitAssetId =
-      character.customPortraitAssetId ??
-      character.packagePortraitAssetId ??
-      builtinModel.portraitAssetId;
+    const pack = this.db.fetchCharacterPackage(character.packageId);
+    const model = pack.manifest;
+    const runtime = this.runtime(pack.id);
+    const effectivePortraitAssetId = character.packagePortraitAssetId;
     const effectiveThumbnailAssetId =
       character.customThumbnailAssetId ??
       (character.customPortraitAssetId ? null : character.packageThumbnailAssetId);
@@ -622,51 +531,20 @@ export class CharacterPackageService {
         ? resolveImageEntry(effectiveThumbnailAssetId, "thumbnail")
         : null;
 
-    const modelFilePath = runtimeInput.model.builtin
-      ? join(this.builtinResources, runtimeInput.model.builtinPath ?? "avatar/model.vrm")
-      : this.assets.resolveManagedPath(runtimeInput.model.modelAssetId!);
-
+    const exportedModel = runtime.prefab ? "avatar/model.prefab.bundle" : "avatar/model.vrm";
     const entries: ZipWriteEntry[] = [
-      { name: "avatar/model.vrm", filePath: modelFilePath },
+      { name: exportedModel, filePath: runtime.model },
       { name: portraitEntry.zipPath, filePath: portraitEntry.filePath },
     ];
     if (thumbnailEntry) {
       entries.push({ name: thumbnailEntry.zipPath, filePath: thumbnailEntry.filePath });
     }
 
-    const orderedActions: { action: StoredAvatarAction; isIdleBase: boolean; isIdleVariation: boolean }[] = [];
-    const seenActionIds = new Set<string>();
-    if (runtimeInput.idleBaseAction) {
-      seenActionIds.add(runtimeInput.idleBaseAction.id);
-      orderedActions.push({
-        action: runtimeInput.idleBaseAction,
-        isIdleBase: true,
-        isIdleVariation: false,
-      });
-    }
-    for (const mount of runtimeInput.mounts) {
-      if (seenActionIds.has(mount.action.id)) continue;
-      seenActionIds.add(mount.action.id);
-      orderedActions.push({
-        action: mount.action,
-        isIdleBase: false,
-        isIdleVariation: mount.role === "idleVariation",
-      });
-    }
-
-    const usedKeys = new Set<string>();
     const manifestActions: PackageAction[] = [];
-    let idleBaseKey: string | undefined;
-    const idleVariationKeys: string[] = [];
-
-    for (const item of orderedActions) {
-      const { action } = item;
-      const uniqueKey = disambiguateActionKey(action.key, action.id, usedKeys);
-      const resourceMap = new Map(
-        action.resources.map((resource) => [resource.path, resource.assetId]),
-      );
+    const resourceMap = new Map(pack.resources.map(resource => [resource.path, resource.assetId]));
+    for (const action of pack.actions) {
       const mapResourceFile = (relativePath: string, targetBase: string): string => {
-        const sourcePath = action.builtin
+        const sourcePath = pack.builtin
           ? join(this.builtinResources, relativePath)
           : (() => {
               const assetId = resourceMap.get(relativePath);
@@ -674,7 +552,7 @@ export class CharacterPackageService {
               return this.assets.resolveManagedPath(assetId);
             })();
         const ext = extname(relativePath).toLowerCase() || ".bin";
-        const zipPath = `actions/${uniqueKey}/${targetBase}${ext}`;
+        const zipPath = `actions/${action.key}/${targetBase}${ext}`;
         entries.push({ name: zipPath, filePath: sourcePath });
         return zipPath;
       };
@@ -724,32 +602,34 @@ export class CharacterPackageService {
       }
 
       manifestActions.push({
-        key: uniqueKey,
+        key: action.key,
         name: action.name,
         description: action.description,
         playback: exportedPlayback,
       });
-      if (item.isIdleBase) idleBaseKey = uniqueKey;
-      if (item.isIdleVariation) idleVariationKeys.push(uniqueKey);
     }
 
     const manifest = characterPackageManifestSchema.parse({
-      formatVersion: 3,
+      formatVersion: 4,
       name: character.name,
-      version: /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(runtimeInput.model.version)
-        ? runtimeInput.model.version
+      version: /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(model.version)
+        ? model.version
         : "1.0.0",
-      ...(runtimeInput.model.author ? { author: runtimeInput.model.author } : {}),
-      ...(runtimeInput.model.license ? { license: runtimeInput.model.license } : {}),
+      ...(model.author ? { author: model.author } : {}),
+      ...(model.license ? { license: model.license } : {}),
       ...(character.systemPrompt.length > 0 ? { persona: character.systemPrompt } : {}),
       portrait: portraitEntry.zipPath,
       ...(thumbnailEntry ? { thumbnail: thumbnailEntry.zipPath } : {}),
-      model: "avatar/model.vrm",
+      model: exportedModel,
+      native: model.native ? { ...model.native, packageId: randomUUID() } : undefined,
+      bodyType: model.bodyType,
+      entrance: model.entrance,
       actions: manifestActions,
-      idle: {
-        ...(idleBaseKey ? { base: idleBaseKey } : {}),
-        variations: idleVariationKeys,
-      },
+      expressions: runtime.expressions,
+      aiExpressions: model.aiExpressions,
+      body: model.body,
+      bindings: model.bindings,
+      idle: model.idle,
     });
     entries.unshift({
       name: "manifest.json",
@@ -775,6 +655,7 @@ export class CharacterPackageService {
     manifest: CharacterPackageManifest;
     newAssets: ReadyAssetRegistration[];
     resourceRows: { path: string; assetId: string }[];
+    bundleHashes: Map<string, string>;
     actions: CharacterPackage["actions"];
   }> {
       const stage = await mkdtemp(join(this.userData, "package-staging", "import-"));
@@ -793,11 +674,11 @@ export class CharacterPackageService {
       );
       const references = new Map<
         string,
-        "character_portrait" | "character_vrm" | "character_animation" | "character_audio" | "character_subtitle" | "character_camera"
+        "character_portrait" | "character_vrm" | "character_prefab" | "character_animation" | "character_audio" | "character_subtitle" | "character_camera"
       >();
       const add = (
         path: string,
-        kind: "character_portrait" | "character_vrm" | "character_animation" | "character_audio" | "character_subtitle" | "character_camera",
+        kind: "character_portrait" | "character_vrm" | "character_prefab" | "character_animation" | "character_audio" | "character_subtitle" | "character_camera",
       ) => {
         if (references.has(path) && references.get(path) !== kind)
           throw new Error("同一文件不能用作不同资源类型。");
@@ -805,28 +686,14 @@ export class CharacterPackageService {
       };
       add(manifest.portrait, "character_portrait");
       if (manifest.thumbnail) add(manifest.thumbnail, "character_portrait");
-      add(manifest.model, "character_vrm");
+      add(manifest.model, manifest.model.endsWith(".prefab.bundle") ? "character_prefab" : "character_vrm");
       for (const file of packageAnimationFiles(manifest)) add(file, "character_animation");
       for (const file of packageAudioFiles(manifest)) add(file, "character_audio");
       for (const file of packageSubtitleFiles(manifest)) add(file, "character_subtitle");
       for (const file of packageCameraFiles(manifest)) add(file, "character_camera");
-      const allowed = new Set([
-        "manifest.json",
-        "LICENSE.txt",
-        "CREDITS.txt",
-        ...references.keys(),
-      ]);
-      if (files.some((f) => !allowed.has(f)))
-        throw new Error("角色包包含清单未引用的额外文件。");
-      for (const file of ["LICENSE.txt", "CREDITS.txt"]) {
-        if (!files.includes(file)) continue;
-        const docPath = join(stage, file);
-        if ((await stat(docPath)).size > 1024 ** 2)
-          throw new Error("说明文件超过 1 MiB。");
-        new TextDecoder("utf-8", { fatal: true }).decode(await readFile(docPath));
-      }
       const newAssets: ReadyAssetRegistration[] = [];
       const resourceRows: { path: string; assetId: string }[] = [];
+      const hashes = new Map<string, string>();
       const recordAsset = async (
         file: string,
         kind: ReadyAssetRegistration["kind"],
@@ -834,6 +701,7 @@ export class CharacterPackageService {
         mimeType: string,
       ) => {
         const sha256 = await hashFile(join(stage, file), signal);
+        if (kind === "character_animation" && file.toLowerCase().endsWith(".bundle")) hashes.set(file, sha256);
         const shared = newAssets.find((a) => a.kind === kind && a.sha256 === sha256)
           ?? await this.findExistingAssetByHash(kind, sha256, signal);
         const id = shared?.id ?? randomUUID();
@@ -865,7 +733,7 @@ export class CharacterPackageService {
                 ? 1
                 : kind === "character_camera"
                   ? 16
-                : kind === "character_vrm"
+                : kind === "character_vrm" || kind === "character_prefab"
                   ? 512
                   : 128) *
               1024 ** 2
@@ -874,27 +742,17 @@ export class CharacterPackageService {
         const extension = extname(file).toLowerCase();
         let mimeType = "model/gltf-binary";
         if (kind === "character_portrait") {
-          mimeType = validatePortraitImageBytes(await readFile(source), extension);
+          mimeType = readPortraitMime(await readFile(source), extension);
         } else if (kind === "character_camera") {
           if (extension !== ".glb") throw new Error("舞蹈镜头仅支持 glTF 2.0 GLB 文件。");
-          validateCameraGlb(await readFile(source));
         } else if (kind === "character_audio") {
-          // Format and duration are checked by the same Unity decoder used for playback.
           mimeType = ({ ".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".flac": "audio/flac",
             ".aif": "audio/aiff", ".aiff": "audio/aiff", ".aac": "audio/aac", ".m4a": "audio/mp4" } as Record<string, string>)[extension]
             ?? "application/octet-stream";
         } else if (kind === "character_subtitle") {
           if (extension !== ".srt") throw new Error("舞蹈字幕仅支持 SRT 文件。");
-          validatePackageSrt(await readFile(source));
           mimeType = "application/x-subrip";
-        } else if (kind === "character_animation" && extension === ".bundle") {
-          const handle = await open(source, "r");
-          try {
-            const header = Buffer.alloc(8);
-            const { bytesRead } = await handle.read(header, 0, header.length, 0);
-            if (bytesRead !== 8 || !header.equals(Buffer.from("UnityFS\0", "ascii")))
-              throw new Error("原生动画须为 Unity 制作的 .bundle，不能直接使用裸 .anim 文件。");
-          } finally { await handle.close(); }
+        } else if ((kind === "character_animation" || kind === "character_prefab") && extension === ".bundle") {
           mimeType = "application/vnd.unity.assetbundle";
         } else if (extension !== (kind === "character_vrm" ? ".vrm" : ".vrma"))
           throw new Error("模型或动画扩展名不支持。");
@@ -904,25 +762,22 @@ export class CharacterPackageService {
         }
         await recordAsset(file, kind, size, mimeType);
       }
-      const packageId = randomUUID();
-      const actions = manifest.actions.map(a => ({ ...a, id: randomUUID() }));
-      const convertedVrmPath = legacyVrm
-        ? join(await mkdtemp(join(stage, "converted-")), basename(manifest.model))
-        : undefined;
-      const validating = () => progress({ requestId, phase: "validating", files: files.length });
-      if (convertedVrmPath) progress({ requestId, phase: "converting", files: files.length });
-      else validating();
-      await this.validate(
-        createRuntimeCharacterPackage(
-          { id: packageId, manifest, actions },
-          (file) => join(stage, file),
-          () => this.runtimeDefaults(),
-        ),
-        signal,
-        convertedVrmPath,
-        convertedVrmPath ? validating : undefined,
+      const previous = manifest.native && this.db.listCharacterPackages().find(p =>
+        !p.builtin && p.manifest.native?.packageId === manifest.native?.packageId);
+      signal.throwIfAborted();
+      const packageId = previous?.id ?? randomUUID();
+      const actions = manifest.actions.map(a => ({
+        ...a, id: previous?.actions.find(old => old.key === a.key)?.id ?? randomUUID(),
+      }));
+      const runtimePack = createRuntimeCharacterPackage(
+        { id: packageId, manifest, actions },
+        (file) => join(stage, file),
+        this.bodyLibrary, hashes,
       );
-      if (convertedVrmPath) {
+      if (legacyVrm) {
+        const convertedVrmPath = join(await mkdtemp(join(stage, "converted-")), basename(manifest.model));
+        progress({ requestId, phase: "converting", files: files.length });
+        await this.validate(runtimePack, signal, convertedVrmPath);
         const { size, mimeType } = await this.validateResourceFile(
           convertedVrmPath, manifest.model, "character_vrm",
         );
@@ -930,20 +785,15 @@ export class CharacterPackageService {
         signal.throwIfAborted();
         await rename(convertedVrmPath, join(stage, manifest.model));
         await recordAsset(manifest.model, "character_vrm", size, mimeType);
-        if (legacyVrm?.license && !manifest.license) manifest.license = legacyVrm.license;
+        if (legacyVrm.license && !manifest.license) manifest.license = legacyVrm.license;
       }
       signal.throwIfAborted();
       progress({ requestId, phase: "publishing", files: files.length });
-      return { stage, packageId, manifest, newAssets, resourceRows, actions };
+      return { stage, packageId, manifest, newAssets, resourceRows, actions, bundleHashes: hashes };
       } catch (error) {
         await rm(stage, { recursive: true, force: true });
         throw error;
       }
-  }
-
-  private builtinModelPath(): string {
-    const builtinModel = this.db.fetchAvatarModel(DEFAULT_MODEL_ID);
-    return join(this.builtinResources, builtinModel.builtinPath ?? "avatar/model.vrm");
   }
 
   private async validateResourceFile(
@@ -984,6 +834,7 @@ export class CharacterPackageService {
       if (extension !== ".glb") throw new OperationRejected("unsupported-media", "舞蹈镜头仅支持 glTF 2.0 GLB 文件。");
       validateCameraGlb(await readFile(source));
     } else if (kind === "character_audio") {
+      await validateAudioFileHeader(source, extension);
       mimeType =
         (
           {
@@ -1013,6 +864,8 @@ export class CharacterPackageService {
         await handle.close();
       }
       mimeType = "application/vnd.unity.assetbundle";
+    } else if (kind === "character_animation" && extension === ".vrma") {
+      await validateVrmaFile(source, size);
     } else if (extension !== (kind === "character_vrm" ? ".vrm" : ".vrma")) {
       throw new OperationRejected("unsupported-media", "所选模型或动画的文件格式不受支持。");
     }
@@ -1084,14 +937,16 @@ export class CharacterPackageService {
         filePath = join(stage, basename(sourcePath));
         progress({ requestId, phase: "converting", files: 1 });
         await this.validate({
-          formatVersion: 3,
+          descriptorVersion: 1,
           id: randomUUID(),
           version: "1.0.0",
           model: sourcePath,
           idle: { variations: [] },
           actions: [],
+          expressions: [],
+          grants: { actions: [], expressions: [] },
           bindings: [],
-        }, signal, filePath, () => progress({ requestId, phase: "validating", files: 1 }));
+        }, signal, filePath);
         resource = await this.validateResourceFile(filePath, sourcePath, "character_vrm");
       }
       const metadata = await readVrmMetadata(filePath);
@@ -1223,7 +1078,6 @@ export class CharacterPackageService {
   async importActionPack(
     path: string,
     requestId: string,
-    characterId: string | null,
     progress: (value: PackageProgress) => void,
   ): Promise<AvatarAction[]> {
     if (this.importing) throw new Error("另一个导入任务正在进行，请等待完成。");
@@ -1292,26 +1146,6 @@ export class CharacterPackageService {
         resourceMap.set(filePath, staged.assetId);
       }
 
-      const validationActions = manifest.actions.map((action) => ({
-        id: randomUUID(),
-        key: action.key,
-        name: action.name,
-        description: action.description,
-        playback: resolvePlayback(action.playback, (file) => join(stage!, file)),
-      }));
-      progress({ requestId, phase: "validating", files: files.length });
-      await this.validate(
-        {
-          formatVersion: 3,
-          id: randomUUID(),
-          version: manifest.version,
-          model: this.builtinModelPath(),
-          actions: validationActions,
-          idle: { variations: [] },
-          bindings: [],
-        },
-        signal,
-      );
       signal.throwIfAborted();
       progress({ requestId, phase: "publishing", files: files.length });
 
@@ -1323,13 +1157,12 @@ export class CharacterPackageService {
 
       const registered = this.db.registerImportedActionPack({
         sourceLabel: manifest.name,
-        mountToCharacterId: characterId,
         newAssets,
         actions: manifest.actions.map((action) => ({
           key: action.key,
           name: action.name,
           description: action.description,
-          playback: action.playback,
+          playback: { ...action.playback, blendSeconds: ACTION_BLEND_SECONDS },
           resources: actionPlaybackResourcePaths(action.playback).map((filePath) => ({
             path: filePath,
             assetId: resourceMap.get(filePath)!,
@@ -1349,13 +1182,10 @@ export class CharacterPackageService {
   async importSingleAction(
     input: {
       requestId: string;
-      characterId: string;
-      mountToCharacter: boolean;
       name: string;
       description: string;
       kind: "oneShot" | "loop" | "performance";
       layer?: "body" | "upperBody" | "head";
-      blendSeconds?: number;
       motionPath: string;
       enterPath?: string;
       exitPath?: string;
@@ -1402,7 +1232,7 @@ export class CharacterPackageService {
       };
 
       const motionLogical = await addFile(input.motionPath, "motion", "character_animation");
-      const blendSeconds = input.blendSeconds ?? 0.2;
+      const blendSeconds = ACTION_BLEND_SECONDS;
       let playback: ActionPlayback;
       if (input.kind === "performance") {
         const audioLogical = input.audioPath
@@ -1455,39 +1285,19 @@ export class CharacterPackageService {
       }
 
       const key = slugifyActionKey(input.name, input.motionPath);
-      progress?.({ requestId: input.requestId, phase: "validating", files: sourceByLogical.size });
-      await this.validate(
-        {
-          formatVersion: 3,
-          id: randomUUID(),
-          version: "1.0.0",
-          model: this.builtinModelPath(),
-          actions: [
-            {
-              id: randomUUID(),
-              key,
-              name: input.name,
-              description: input.description,
-              playback: resolvePlayback(playback, (logical) => sourceByLogical.get(logical)!),
-            },
-          ],
-          idle: { variations: [] },
-          bindings: [],
-        },
-        signal,
-      );
       signal.throwIfAborted();
       progress?.({ requestId: input.requestId, phase: "publishing", files: sourceByLogical.size });
 
       for (const pending of pendingCopies) {
         copied.push(pending.assetId);
-        await copyFile(pending.sourcePath, this.assets.resolveManagedPath(pending.assetId));
+        const hash = await copyAndHashFile(pending.sourcePath, this.assets.resolveManagedPath(pending.assetId), signal);
+        if (hash !== newAssets.find(asset => asset.id === pending.assetId)?.sha256)
+          throw new OperationRejected("invalid-input", "文件在导入时发生了变化，请重新选择。");
       }
       signal.throwIfAborted();
 
       const registered = this.db.registerImportedActionPack({
         sourceLabel: "手动导入",
-        mountToCharacterId: input.mountToCharacter ? input.characterId : null,
         newAssets,
         actions: [
           {
@@ -1525,7 +1335,7 @@ function slugifyActionKey(name: string, motionPath: string): string {
   return chosen.slice(0, 64).replace(/-+$/g, "") || "action";
 }
 
-function validatePortraitImageBytes(bytes: Buffer, extension: string): string {
+function readPortraitMime(bytes: Buffer, extension: string): string {
   const header = readImageHeader(bytes);
   if (
     header.width < 1 ||
@@ -1545,6 +1355,11 @@ function validatePortraitImageBytes(bytes: Buffer, extension: string): string {
   if (!expected || expected !== header.mime) {
     throw new Error("图片格式不匹配或无法解码。");
   }
+  return header.mime;
+}
+
+function validatePortraitImageBytes(bytes: Buffer, extension: string): string {
+  const mime = readPortraitMime(bytes, extension);
   const decoded = nativeImage.createFromBuffer(bytes);
   const dimensions = decoded.getSize();
   if (
@@ -1556,7 +1371,7 @@ function validatePortraitImageBytes(bytes: Buffer, extension: string): string {
   ) {
     throw new Error("图片无法解码或宽高超过 4096。");
   }
-  return header.mime;
+  return mime;
 }
 
 function extensionFromImageMime(mimeType: string | null): string {

@@ -18,7 +18,7 @@ const output=resolve(process.env.KATARUNE_LIVE_TEST_OUTPUT??(aspectRatio==='9:16
 await build({configFile:false,logLevel:'error',build:{ssr:resolve('src/main/live/media.ts'),outDir:join(output,'module'),emptyOutDir:false,rollupOptions:{output:{entryFileNames:'media.mjs'}}}});
 const {LiveMedia}=await import(pathToFileURL(join(output,'module/media.mjs')).href);
 const tools=resolve('resources/live-media'), ffmpeg=join(tools,'ffmpeg.exe'), ffprobe=join(tools,'ffprobe.exe');
-const executable=resolve(process.env.KATARUNE_LIVE_PLAYER??'unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe');
+const executable=resolve(process.env.KATARUNE_LIVE_PLAYER??'unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe');
 const control=`katarune-live-control-${randomUUID()}`, pipe=`katarune-live-${randomUUID()}`;
 const width=Number(process.env.KATARUNE_LIVE_WIDTH??1920);
 assert.ok([1280,1920,2560].includes(width),'Unsupported live output resolution');
@@ -38,7 +38,9 @@ const danmaku = [
   ['长昵称测试观众', '这是一条用于检查昵称和正文是否在同一段里换行的合成弹幕，<b>这里也是普通文字</b>。'],
 ];
 const characterRoot=resolve('resources/characters/default-package'), packageFile=join(output,'avatar-package.json');
-const { runtime: characterPackage } = await loadDefaultRuntimePackage(characterRoot);
+const { runtime: characterPackage } = process.env.KATARUNE_ORIGINAL_OUTPUT
+  ? await (await import("../scripts/build-original.mjs")).originalPackage(process.env.KATARUNE_ORIGINAL_OUTPUT)
+  : await loadDefaultRuntimePackage(characterRoot);
 await writeFile(packageFile, JSON.stringify(characterPackage));
 const messages=[]; let socket, child, playerFailure; let previews=0;
 const server=createServer(connection=>{

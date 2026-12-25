@@ -1,3 +1,4 @@
+import { loadInteractionFixture } from "./runtimePackage.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
@@ -5,9 +6,13 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve, join } from "node:path";
 
-const executable = resolve("unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
-const output = resolve(".test-dist/avatar-speech", `${Date.now()}`);
+const executable = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
+const fixtureRoot = resolve(process.env.KATARUNE_SPEECH_FIXTURES ?? ".test-dist/lipsync-live");
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/avatar-speech", `${Date.now()}`);
 await mkdir(output, { recursive: true });
+const { runtime, actionIds } = await loadInteractionFixture(resolve("resources/characters/default-package"));
+const packageFile = join(output, "package.json");
+await writeFile(packageFile, JSON.stringify(runtime));
 const pipe = `katarune-speech-test-${randomUUID()}`;
 let socket, child;
 const messages = [];
@@ -37,7 +42,7 @@ try {
   child = spawn(executable, ["--opaque-window", "-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "720",
     "-logFile", join(output, "player.log"), "--exit-on-error"], {
     cwd: dirname(executable), windowsHide: false, stdio: "ignore",
-    env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_SPEECH_CAPTURE: output,
+    env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_CHARACTER_PACKAGE: packageFile, KATARUNE_SPEECH_CAPTURE: output,
       KATARUNE_SPEECH_CLOSEUP: process.argv.includes("--closeup") ? "1" : "0" },
   });
   const ready = await wait(m => m.type === "ready");
@@ -45,9 +50,9 @@ try {
   const runId = randomUUID();
   const event = event => send({ type: "event", runId, speechEnabled: true, event });
   const artifacts = await Promise.all(["zh", "ja", "en"].map(async language => ({
-    ...JSON.parse(await readFile(resolve(`.test-dist/lipsync-live/${language}.json`), "utf8")),
-    value: resolve(`.test-dist/lipsync-live/${language}.wav`),
-    ...(process.argv.includes("--calibrated") ? { profilePath: resolve(".test-dist/lipsync-live/calibrated-profile.json") } : {}),
+    ...JSON.parse(await readFile(join(fixtureRoot, `${language}.json`), "utf8")),
+    value: join(fixtureRoot, `${language}.wav`),
+    ...(process.argv.includes("--calibrated") ? { profilePath: join(fixtureRoot, "calibrated-profile.json") } : {}),
   })));
   for (let i = 0; i < 3; i++) {
     event({ type: "text-start", id: `text-${i}` });
@@ -55,7 +60,7 @@ try {
     event({ type: "text-end", id: `text-${i}` });
     if (i === 0) {
       event({ type: "tool-input-available", toolCallId: "action-1", toolName: "avatar_action" });
-      send({ id: randomUUID(), operation: "action", value: ready.capabilities.actions[0].id, toolCallId: "action-1", allowSpeech: false });
+      send({ id: randomUUID(), operation: "action", value: actionIds.greet, toolCallId: "action-1", allowSpeech: false });
     }
   }
   // Deliberately make later audio ready first. It must remain behind the first dialogue and action.
@@ -105,12 +110,19 @@ try {
       { type: "text-delta", id: "waiting", delta: "等待合成。" }, { type: "text-end", id: "waiting" }])
       send({ type: "event", runId: queuedRun, speechEnabled: true, event });
     const id = randomUUID(); queuedDrains.push(id);
-    send({ id, operation: "drain", value: "" });
+    send({ id, operation: "drain", value: queuedRun });
   }
   const clearQueue = randomUUID();
   send({ id: clearQueue, operation: "run-cancel", value: queuedRuns[1] });
   assert.equal((await wait(m => m.id === clearQueue)).ok, true);
-  for (const id of queuedDrains) assert.equal((await wait(m => m.id === id)).ok, true);
+  assert.ok(!messages.some(m => m.id === queuedDrains[0]), "Cancelling another run must not release earlier speech");
+  const switchThread = randomUUID();
+  send({ id: switchThread, operation: "bind-thread", value: "42" });
+  assert.equal((await wait(m => m.id === switchThread)).ok, true);
+  for (const id of queuedDrains) assert.equal((await wait(m => m.id === id)).ok, false);
+  send({ type: "dialogue-audio", runId: queuedRuns[0], dialogueId: "waiting", ...artifacts[0] });
+  await delay(200);
+  assert.ok(!messages.some(m => queuedRuns.includes(m.runId) && m.type === "speech"), "Late audio must not play on a new thread");
   if (process.argv.includes("--expressions")) for (const expression of ready.capabilities.expressions) {
     const expressionId = randomUUID();
     event({ type: "tool-input-available", toolCallId: expressionId, toolName: "set_expression" });

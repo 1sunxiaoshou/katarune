@@ -18,7 +18,7 @@ export function AvatarTextInputBridge(): null {
     const avatar = useAvatarState.getState().status;
     const item = aui.threadListItem().getState();
     const thread = aui.thread();
-    if (avatar.phase !== "ready"
+    if (avatar.phase !== "ready" || avatar.pendingBinding || avatar.failedBinding
       || avatar.binding?.characterId !== request.binding.characterId
       || avatar.binding.threadId !== request.binding.threadId
       || activeCharacter.id !== request.binding.characterId
@@ -49,13 +49,15 @@ export function AvatarSessionBinding(): null {
     if (wasLive.current) { wasLive.current = false; restoredSelection.current = selection; }
     if (restoredSelection.current === selection || liveThread) return;
     restoredSelection.current = null;
-    if (!followEnabled || !useAvatarState.getState().followEnabled || !enabled || (status.binding?.characterId === activeCharacter.id && status.binding.threadId === threadId)) return;
+    if (!followEnabled || !useAvatarState.getState().followEnabled || !enabled) return;
+    const target = status.pendingBinding ?? status.failedBinding ?? status.binding;
+    if (target?.characterId === activeCharacter.id && target.threadId === threadId) return;
     let cancelled = false;
     void window.katarune.startAvatar({ characterId: activeCharacter.id, threadId }).catch(error => {
       if (!cancelled) notify({ level: "error", message: error instanceof Error ? error.message : "桌宠会话切换失败。" });
     });
     return () => { cancelled = true; };
-  }, [activeCharacter.id, threadId, enabled, followEnabled, status.binding, status.live, live, liveThread]);
+  }, [activeCharacter.id, threadId, enabled, followEnabled, status.binding, status.pendingBinding, status.failedBinding, status.live, live, liveThread]);
   return null;
 }
 
@@ -70,16 +72,17 @@ export function AvatarControl(): React.JSX.Element {
   const operationVersion = useRef(0);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const enabled = status.phase === "ready" || status.phase === "starting" || status.phase === "switching";
+  const retry = status.failedBinding?.characterId === activeCharacter.id && status.failedBinding.threadId === threadId;
   const disabled = operation === "stopping" || (operation === "connecting" && !enabled) || (readOnly && !enabled);
   const toggle = async () => {
     if (status.live) return;
     if (disabled) return;
     const version = ++operationVersion.current;
-    useAvatarState.getState().setFollowEnabled(!enabled);
-    setOperation(enabled ? "stopping" : "connecting");
+    useAvatarState.getState().setFollowEnabled(!enabled || retry);
+    setOperation(enabled && !retry ? "stopping" : "connecting");
     setError(null);
     try {
-      if (enabled) await window.katarune.stopAvatar();
+      if (enabled && !retry) await window.katarune.stopAvatar();
       else {
         await window.katarune.startAvatar({ characterId: activeCharacter.id, threadId });
       }
@@ -88,10 +91,10 @@ export function AvatarControl(): React.JSX.Element {
         setError(failure instanceof Error ? failure.message : "桌宠连接失败。");
     } finally { if (alive.current && operationVersion.current === version) setOperation(null); }
   };
-  const pending = operation !== null || status.phase === "starting" || status.phase === "switching";
+  const pending = operation !== null || !!status.pendingBinding || status.phase === "starting" || status.phase === "switching";
   const failure = error || status.error;
   const state = pending ? "pending" : failure ? "error" : enabled ? "connected" : "disconnected";
-  const label = status.live ? "直播正在使用角色" : enabled ? "停止桌宠" : readOnly ? "直播记录仅供查看" : failure ? "重试桌宠连接" : "开启桌宠";
+  const label = status.live ? "直播正在使用角色" : retry ? "重试切换角色" : enabled ? "停止桌宠" : readOnly ? "直播记录仅供查看" : failure ? "重试桌宠连接" : "开启桌宠";
   const tooltip = [status.phase === "switching" ? "切换会话中 · 停止桌宠" : label, failure].filter(Boolean).join("；");
   return (
     <TooltipIconButton

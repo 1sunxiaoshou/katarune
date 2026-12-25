@@ -4,10 +4,15 @@
   "references": [
     "uLipSync.Runtime",
     "Katarune.Avatar.Core",
+    "Katarune.Avatar.Movement",
+    "Katarune.Avatar.Audio",
     "Katarune.Avatar.Editor",
     "Katarune.Avatar.Motion",
     "Katarune.Avatar.Runtime",
     "Katarune.Avatar.UniVrm",
+    "Unity.Animation.Rigging",
+    "UniHumanoid",
+    "VRM10",
     "VRM10.MToon10"
   ],
   "includePlatforms": ["Editor"],

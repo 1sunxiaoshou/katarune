@@ -2,18 +2,27 @@
   "entries": [
     {
       "key": "film",
+      "sceneType": "stage",
       "displayName": "动态胶片",
       "content": "Film/Film"
     },
     {
       "key": "cloud-observatory",
+      "sceneType": "stage",
       "displayName": "背景1",
       "content": "Bedroom/背景1"
     },
     {
       "key": "apricot-room",
+      "sceneType": "world",
       "displayName": "卧室",
-      "content": "ApricotRoom"
+      "content": "Lakeside"
+    },
+    {
+      "key": "movement-range",
+      "sceneType": "world",
+      "displayName": "移动测试场",
+      "content": "Court/MovementRange"
     }
   ]
 }

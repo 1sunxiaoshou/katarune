@@ -485,6 +485,8 @@ export class LiveService {
   }
   private async failRun(event: string, error: unknown) {
     if (this.state.phase !== "running" && this.state.phase !== "starting") return;
-    this.failure(event, error); await this.stop(); this.change({ phase: "error" });
+    this.failure(event, error);
+    await this.stop(event !== "live.avatar-failed");
+    this.change({ phase: "error" });
   }
 }

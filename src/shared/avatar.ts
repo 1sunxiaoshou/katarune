@@ -36,6 +36,8 @@ export const avatarStatusSchema = z.object({
   busy: z.optional(z.boolean()),
   phase: z.enum(["stopped", "starting", "switching", "ready", "error"]),
   binding: z.nullable(avatarBindingSchema),
+  pendingBinding: z.optional(avatarBindingSchema),
+  failedBinding: z.optional(avatarBindingSchema),
   error: z.nullable(z.string()),
   voice: z.optional(z.object({
     desired: z.boolean(),
@@ -86,10 +88,19 @@ export const avatarCapabilitiesSchema = z.object({
       }),
     )
     .check(z.maxLength(288)),
-  expressions: z.array(identifier).check(z.maxLength(32)),
-});
+  expressions: z.array(identifier).check(z.maxLength(129)),
+  expressionOptions: z.optional(z.array(z.object({
+    key: identifier, name: identifier, description: z.string().check(z.maxLength(2000)),
+  })).check(z.maxLength(128))),
+}).check(z.superRefine((caps, ctx) => {
+  const keys = caps.expressionOptions?.map(item => item.key) ?? [];
+  if (new Set(keys).size !== keys.length || keys.some(key => !caps.expressions.includes(key) || key === "neutral"))
+    ctx.addIssue({ code: "custom", message: "人物表情声明不匹配。" });
+}));
 export type AvatarCapabilities = z.infer<typeof avatarCapabilitiesSchema>;
+export const AVATAR_PROTOCOL = 1;
 export const avatarReplySchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("hello"), protocol: z.number(), connectionId: z.uuid() }),
   z.object({ type: z.literal("diagnostic"), processInstanceId: z.uuid(), sequence: z.number().check(z.int(), z.gte(0)),
     timestamp: z.string().check(z.maxLength(40)), dropped: z.number().check(z.int(), z.gte(0)), error: safeErrorSchema }),
   z.object({ type: z.literal("dance"), id: z.uuid(), actionId: identifier,
@@ -125,6 +136,17 @@ export const avatarReplySchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("ready"),
+    instanceId: z.uuid(),
+    capabilities: avatarCapabilitiesSchema,
+  }),
+  z.object({
+    type: z.literal("selection"),
+    id: z.uuid(),
+    selectionId: z.union([z.uuid(), z.literal("")]),
+    instanceId: z.uuid(),
+    packageId: identifier,
+    version: identifier,
+    state: z.enum(["prepared", "committed"]),
     capabilities: avatarCapabilitiesSchema,
   }),
   z.object({
@@ -134,10 +156,13 @@ export const avatarReplySchema = z.discriminatedUnion("type", [
     error: z.optional(z.string()),
   }),
 ]);
+export type AvatarReply = z.infer<typeof avatarReplySchema>;
 export const AVATAR_CHANNELS = {
   start: "avatar:start",
   stop: "avatar:stop",
   status: "avatar:status",
+  getVideo: "avatar:video:get",
+  setVideo: "avatar:video:set",
   changed: "avatar:changed",
   speechError: "avatar:speech-error",
   voiceState: "avatar:voice-state",

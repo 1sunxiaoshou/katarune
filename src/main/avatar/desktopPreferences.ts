@@ -1,5 +1,11 @@
 import { rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { avatarVideoSchema, defaultAvatarVideo, type AvatarVideo } from "../../shared/avatarVideo";
+
+export function readVideoPreference(value: unknown): AvatarVideo {
+  const current = avatarVideoSchema.safeParse(value);
+  return current.success ? current.data : defaultAvatarVideo;
+}
 
 /** Replace only after a complete write; Windows readers may briefly lock rename. */
 export async function writeDesktopPreferences(file: string, contents: string): Promise<void> {

@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { DefaultCharacterConfig } from "../../shared/characters";
 import type {
   Asset,
@@ -160,7 +160,6 @@ export function createAssetService({
 }: CreateAssetServiceOptions): AssetService {
   const assetDirectory = resolve(userDataPath, "assets");
   const stagingDirectory = resolve(userDataPath, "asset-staging");
-  const legacyDirectory = resolve(userDataPath, "character-assets");
   mkdirSync(assetDirectory, { recursive: true });
   mkdirSync(stagingDirectory, { recursive: true });
   for (const entry of readdirSync(stagingDirectory)) {
@@ -255,16 +254,6 @@ export function createAssetService({
               database.markAssetReady(asset.id, registration);
               continue;
             }
-          }
-
-          for (const extension of Object.keys(PORTRAIT_MIME_BY_EXTENSION)) {
-            const legacyPath = join(legacyDirectory, `${asset.id}${extension}`);
-            if (!existsSync(legacyPath)) continue;
-            const metadata = inspectPortrait(legacyPath, basename(legacyPath));
-            renameSync(legacyPath, finalPath);
-            database.markAssetReady(asset.id, metadata);
-            originalName = undefined;
-            break;
           }
         }
 

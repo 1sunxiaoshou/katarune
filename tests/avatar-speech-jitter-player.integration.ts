@@ -1,3 +1,4 @@
+import { loadBodyLibrary } from "../src/main/characters/bodyLibrary";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer, type Socket } from "node:net";
@@ -15,17 +16,18 @@ const fixtureRoot = resolve(args.find(arg => !arg.startsWith("--")) ?? ".test-di
 const filePlayback = args.includes("--file");
 const shortStream = args.includes("--short-stream");
 assert.ok(!filePlayback || !shortStream, "--short-stream requires streaming playback");
-const output = resolve(".test-dist/speech-jitter-player", String(Date.now()));
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/speech-jitter-player", String(Date.now()));
 await mkdir(output, { recursive: true });
-const executable = resolve("unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const executable = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const assets = resolve("resources/characters/default-package");
 const manifest = JSON.parse(await readFile(join(assets, "manifest.json"), "utf8"));
 const packageFile = join(output, "package.json");
-const ids = JSON.parse(await readFile(join(assets, "action-ids.json"), "utf8"));
-const idleAction = manifest.actions.find((a: { key: string }) => a.key === manifest.idle.base);
-await writeFile(packageFile, JSON.stringify({ formatVersion: 3, id: "builtin:default", version: manifest.version,
-  model: join(assets, manifest.model), idle: { base: ids[idleAction.key], variations: [] }, bindings: [],
-  actions: [{ ...idleAction, id: ids[idleAction.key], playback: { ...idleAction.playback, motion: join(assets, idleAction.playback.motion) } }] }));
+const library = await loadBodyLibrary(join(dirname(assets), "body-types"));
+const idleAction = library.profiles.get(manifest.bodyType)?.actions.find(a => a.key === "idle");
+assert.ok(idleAction);
+await writeFile(packageFile, JSON.stringify({ descriptorVersion: 1, id: "builtin:default", version: manifest.version,
+  model: join(assets, manifest.model), idle: { base: idleAction.id, variations: [] }, bindings: [],
+  actions: [{ ...idleAction, playback: { ...idleAction.playback, motion: join(library.root, idleAction.playback.motion) } }] }));
 type Message = { type?: string; id?: string; status?: string; receivedAt: number };
 const messages: Message[] = [];
 let socket: Socket | undefined, child: ChildProcess | undefined;

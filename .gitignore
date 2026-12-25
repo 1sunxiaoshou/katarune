@@ -40,7 +40,7 @@ Thumbs.db
 .playwright-cli/
 
 # Unity generated state and local build output
-unity/**/Library/
+unity/*/Library/
 unity/**/Temp/
 unity/**/Obj/
 unity/**/Logs/
@@ -60,11 +60,15 @@ unity/**/*.vrm
 unity/**/*.vrma
 unity/**/*.bvh
 unity/**/*.fbx
+!unity/KataruneAvatar/Assets/Katarune/Lakeside/Lakeside.fbx
 unity/KataruneAvatar/Assets/KataruneLocal/
 unity/KataruneAvatar/Assets/KataruneLocal.meta
+unity/KataruneAvatar/Assets/MagicaCloth2/
+unity/KataruneAvatar/Assets/MagicaCloth2.meta
 
 # Local, separately distributed Unity animation bundles
 unity/KataruneAvatar/MotionPacks/
+/output/character-packs/
 resources/asr/silero-vad/
 # Downloaded, checksum-verified livestream runtime tools.
 /resources/live-media/

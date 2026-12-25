@@ -1,55 +1,38 @@
 import { diagnostic } from "../diagnostics/logger";
 import { validateCharacterPackage } from "./validateCharacterPackage";
 import type { RuntimeCharacterPackage } from "../../shared/characterPackages";
-import { writeFileSync } from "node:fs";
-import type { AvatarPresentation, AvatarWindowReport, DesktopRect } from "../../shared/avatarDesktop";
+import { AvatarHandoff, sameBinding, type Selection } from "./avatarHandoff";
+import { PlayerRequests } from "./playerRequests";
+import { PlayerConnection } from "./playerConnection";
+import type { AvatarPresentation, AvatarWindowReport, DesktopMoveInput, DesktopRect } from "../../shared/avatarDesktop";
 import { randomUUID } from "node:crypto";
-import { createServer, type Server, type Socket } from "node:net";
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { existsSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { toSpeechServiceError, type SpeechServiceResult, type SpeechService } from "../speech/ttsService";
 import { AvatarDialogueSpeech } from "./avatarDialogueSpeech";
-import { dirname, join } from "node:path";
-import { tool, type ToolSet, type UIMessageChunk } from "ai";
-import { z } from "zod";
-import { avatarControlSchema, avatarStepSchema, avatarPerformSchema, type AvatarPerformResult, type AvatarPerformanceState } from "../../shared/avatarPerformance";
-import { extractSpokenText } from "../speech/spokenText";
+import { join } from "node:path";
+import type { ToolSet, UIMessageChunk } from "ai";
+import { createAvatarTools } from "./avatarTools";
+import type { AvatarPerformanceState } from "../../shared/avatarPerformance";
+import { AvatarDialogueRelay } from "./avatarDialogueRelay";
 import {
-  avatarReplySchema,
+  type AvatarReply,
   type AvatarBinding,
   type AvatarCapabilities,
   type AvatarDanceState,
   type AvatarStatus,
 } from "../../shared/avatar";
 
-type Pending = {
-  started?: () => void;
-  resolve: () => void;
-  reject: (error: Error) => void;
-  cleanup: () => void;
-};
-type DancePlayback = { actionId: string; action: string; toolCallId: string; state: AvatarDanceState | null };
+type DancePlayback = { manual: boolean; actionId: string; action: string; toolCallId: string; state: AvatarDanceState | null };
 const danceTerminal = (state: AvatarDanceState["state"]) => ["completed", "cancelled", "failed"].includes(state);
-
-function describeAction(action: AvatarCapabilities["actions"][number]): string {
-  const duration = action.durationSeconds;
-  const timing =
-    duration !== undefined && duration > 0
-      ? `，约 ${Math.max(1, Math.round(duration))} 秒`
-      : "";
-  const layer = action.layer === "head" ? "，头部" : action.layer === "upperBody" ? "，上半身" : "，全身";
-  return `${actionSelector(action)}（${action.label}${layer}${action.kind === "loop" ? "，持续姿态" : timing}）${action.description ? `：${action.description}` : ""}`;
-}
-function actionSelector(action: AvatarCapabilities["actions"][number]): string {
-  return action.key ? `action:${action.key}` : action.id;
-}
 
 export class AvatarService {
   private liveBinding: AvatarBinding | null = null;
   private beforeLive: AvatarBinding | null = null;
   private beforeLiveVoice = false;
+  private restoringLive = false;
   get liveActive() { return this.liveBinding !== null; }
   get livePlaybackBusy() { return this.activeRuns.size > 0 || this.playingRunId !== null || [...this.dialogueRuns.values()].some(run => !run.isIdle) || [...this.dances.values()].some(dance => !dance.state || !danceTerminal(dance.state.state)); }
   async acquireLive(binding: AvatarBinding) {
@@ -60,19 +43,53 @@ export class AvatarService {
     await this.start(binding, false);
     this.voiceDesired = false; this.voicePhase = "idle"; this.changed();
   }
-  async resetLivePresentation() { if (this.liveBinding && this.state.phase === "ready") await this.rebind(this.liveBinding); }
+  async resetLivePresentation() { if (this.liveBinding && this.state.phase === "ready") await this.changeBinding(this.liveBinding, undefined, true); }
   async releaseLive(restore: boolean, available: (binding: AvatarBinding) => boolean = () => true) {
     if (!this.liveBinding) return;
     try { if (this.state.phase === "ready") await this.desktopCommand("live-stop", ""); } catch { /* Restore the desktop after an output failure. */ }
     const previous = this.beforeLive; this.beforeLive = null; this.liveBinding = null;
-    if (restore && previous && available(previous)) { this.voiceDesired = this.beforeLiveVoice; await this.start(previous, this.beforeLiveVoice); }
+    if (this.state.phase === "error") {
+      // Ending a failed livestream may release the old binding, never restart it.
+      this.state = { ...this.state, binding: previous && available(previous) ? previous : null };
+      return;
+    }
+    if (restore && this.state.phase === "ready" && previous && available(previous)) { this.voiceDesired = this.beforeLiveVoice;
+      this.restoringLive = true;
+      try { await this.start(previous, this.beforeLiveVoice); }
+      finally { this.restoringLive = false; } }
     else this.stop();
     this.changed();
   }
   private diagnosticSource = { source: "unity" as const, processInstanceId: randomUUID() };
   private packageResolver?: (characterId: string) => RuntimeCharacterPackage;
-  private activePackageId: string | undefined;
-  configurePackages(resolve: (characterId: string) => RuntimeCharacterPackage): void { this.packageResolver = resolve; }
+  private activePackage: RuntimeCharacterPackage | undefined;
+  private retainPackage: ((id: string) => () => void) | undefined;
+  private packageWrite: {
+    characterId: string;
+    previous: RuntimeCharacterPackage;
+    candidate: RuntimeCharacterPackage;
+    beforeCommit: (id: string) => void;
+    done: Promise<void>;
+  } | undefined;
+
+  configurePackages(resolve: (characterId: string) => RuntimeCharacterPackage, retain?: (id: string) => () => void): void {
+    this.packageResolver = resolve;
+    this.retainPackage = retain;
+  }
+
+  beginPackageChange(characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage,
+    beforeCommit: (id: string) => void) {
+    if (this.packageWrite) throw new Error("正在保存人物资源，请稍后重试。");
+    let finish!: () => void;
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    this.packageWrite = { characterId, previous, candidate, beforeCommit, done };
+    this.changed();
+    return () => {
+      this.packageWrite = undefined;
+      finish();
+      this.changed();
+    };
+  }
   async validatePackage(pack: RuntimeCharacterPackage, signal: AbortSignal, convertedVrmPath?: string, onConverted?: () => void): Promise<void> {
     // Baking and cancellation belong to an import worker, keeping the current
     // avatar's animation and speech independent of preparation.
@@ -81,9 +98,44 @@ export class AvatarService {
   async switchPackage(characterId: string, pack: RuntimeCharacterPackage): Promise<void> {
     if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再切换角色包。");
     if (this.starting) await this.starting;
+    if (this.handoff.running) await this.handoff.running;
     if (this.switching) await this.switching;
     if (this.state.binding?.characterId !== characterId || this.state.phase !== "ready") return;
-    await this.rebind(this.state.binding, pack);
+    await this.changeBinding(this.state.binding, pack);
+  }
+  activeActionsFor(characterId: string) {
+    return this.state.phase === "ready" && this.state.binding?.characterId === characterId
+      ? this.activePackage : undefined;
+  }
+
+  async updateAction(
+    characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage, actionId: string,
+  ): Promise<void> {
+    if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再调整动作。");
+    if (this.starting) await this.starting;
+    if (this.handoff.running) await this.handoff.running;
+    if (this.switching) await this.switching;
+    if (this.state.binding?.characterId !== characterId || this.state.phase !== "ready") return;
+    if (isDeepStrictEqual(this.activePackage, candidate)) return;
+    if (!isDeepStrictEqual(this.activePackage, previous) || previous.id !== candidate.id || previous.model !== candidate.model)
+      throw new Error("当前形象已变化，请刷新后重试。");
+    const action = candidate.actions.find(item => item.id === actionId);
+    const enabled = !!action && candidate.grants.actions.includes(action.key);
+    const shared = !action || !previous.actions.some(a => a.id === actionId);
+    const socket = this.socket;
+    const epoch = this.bindingEpoch;
+    this.packageWrite?.beforeCommit(randomUUID());
+    const update = this.request("update-action", JSON.stringify({
+      packageId: candidate.id, actionId, enabled, shared, ...(shared && enabled && { action }),
+    }), new AbortController().signal).then(() => {
+      if (this.socket !== socket || this.bindingEpoch !== epoch) throw new Error("角色连接已切换。");
+      this.activePackage = candidate;
+      this.changed();
+      return this.status;
+    });
+    this.switching = update;
+    try { await update; }
+    finally { if (this.switching === update) this.switching = undefined; }
   }
   async reloadPackage(): Promise<void> {
     const binding = this.state.binding;
@@ -94,28 +146,78 @@ export class AvatarService {
   onWindowState: ((state: AvatarWindowReport) => void) | undefined;
   onDesktopChanged: (() => void) | undefined;
   presentation: AvatarPresentation | null = null;
-  get desktopCapabilities() { return this.capabilities ?? null; }
+  // Unity keeps retiring shared clips in its loaded catalog until their last sample.
+  // Public menus and tools use only the committed grants.
+  private actionInUse(id: string) {
+    return this.capabilities?.actions.some(a => a.id === id) ||
+      [...this.dances.values()].some(d => d.actionId === id && (!d.state || !danceTerminal(d.state.state)));
+  }
+
+  private readonly releaseCallbacks = new Map<string, () => void>();
+  afterActionRelease(id: string, cleanup: () => void) {
+    if (this.actionInUse(id)) this.releaseCallbacks.set(id, cleanup);
+    else cleanup();
+  }
+  private collectReleasedActions() {
+    for (const [id, cleanup] of this.releaseCallbacks) {
+      if (this.actionInUse(id)) continue;
+      this.releaseCallbacks.delete(id);
+      cleanup();
+    }
+  }
+
+  get desktopCapabilities() {
+    const pack = this.activePackage;
+    if (!this.capabilities || !pack) return this.capabilities ?? null;
+    const write = this.packageWrite?.characterId === this.state.binding?.characterId ? this.packageWrite : undefined;
+    const revisions = write ? [pack, write.previous, write.candidate] : [pack];
+    const allowed = new Set(pack.grants.actions);
+    const declared = new Set(pack.expressions.map(expression => expression.key));
+    return {
+      ...this.capabilities,
+      actions: this.capabilities.actions.filter(action => {
+        const key = action.key;
+        return key && allowed.has(key) && revisions.every(revision =>
+          revision.grants.actions.includes(key) && revision.actions.some(item => item.key === key && item.id === action.id)
+          && !revision.programActionIds?.includes(action.id));
+      }),
+      expressions: this.capabilities.expressions.filter(key => key === "neutral" || declared.has(key)),
+      ...(this.capabilities.expressionOptions && {
+        expressionOptions: this.capabilities.expressionOptions.filter(expression => declared.has(expression.key)),
+      }),
+    };
+  }
   get inputLevel() { return this.voiceLevel; }
   setVoiceDesired(enabled: boolean): void {
     this.voiceDesired = enabled; this.voicePhase = enabled ? "preparing" : "idle";
     this.voiceError = null; this.changed();
   }
+  videoSettings?: import("../../shared/avatarVideo").AvatarVideo;
+
   desktopCommand(operation: string, value: string): Promise<string> {
+    if (operation === "desktop-affect" && this.activePackage && !this.desktopCapabilities?.expressions.includes(value))
+      return Promise.reject(new Error("该表情不可用。"));
+    if (operation === "desktop-action" && value !== "none" && this.activePackage && !this.desktopCapabilities?.actions.some(a => a.id === value))
+      return Promise.reject(new Error("该动作未启用或不可用。"));
     const dance = operation === "desktop-action" ? this.capabilities?.actions.find(action => action.id === value && action.kind === "performance") : undefined;
     return this.request(operation, value, new AbortController().signal, "", dance ? { actionId: dance.id, action: dance.label } : undefined);
   }
   sendWindowLayout(value: unknown): void {
     if (this.liveActive) return;
-    this.socket?.write(`${JSON.stringify({ type: "window-layout", value: JSON.stringify(value) })}\n`);
+    this.socket?.send({ type: "window-layout", value: JSON.stringify(value) });
   }
   sendLiveDanmaku(value: string): boolean {
     const socket = this.socket;
     if (!this.liveActive || this.state.phase !== "ready" || !socket?.writable || socket.writableNeedDrain) return false;
-    socket.write(`${JSON.stringify({ operation: "live-danmaku", value })}\n`);
+    socket.send({ operation: "live-danmaku", value });
     return true;
   }
   sendWindowInputZones(rects: DesktopRect[]): void {
-    this.socket?.write(`${JSON.stringify({ type: "window-input-zones", value: JSON.stringify({ rects }) })}\n`);
+    this.socket?.send({ type: "window-input-zones", value: JSON.stringify({ rects }) });
+  }
+  sendMoveInput(input: DesktopMoveInput): void {
+    if (this.liveActive) return;
+    this.socket?.send({ type: "window-move-input", value: JSON.stringify(input) });
   }
   failDesktop(message: string): void { this.fail(message); }
   private speechService?: SpeechService;
@@ -129,11 +231,13 @@ export class AvatarService {
   private voiceLevel = 0;
   private speechDirectory = tmpdir();
   configureSpeech(service: SpeechService, directory = tmpdir()) { this.speechService = service; this.speechDirectory = directory; }
-  private server: Server | undefined;
-  private socket: Socket | undefined;
-  private child: ChildProcess | undefined;
+  private connection: PlayerConnection | undefined;
+  private get socket() { return this.connection?.connected ? this.connection : undefined; }
   private capabilities: AvatarCapabilities | undefined;
-  private pending = new Map<string, Pending>();
+  private readonly pending = new PlayerRequests();
+  private readonly handoff = new AvatarHandoff(this.pending, () => this.changed());
+  private instanceId: string | undefined;
+  private failedBinding: AvatarBinding | undefined;
   private activeRuns = new Set<string>();
   private bindingEpoch = 0;
   private switching: Promise<AvatarStatus> | undefined;
@@ -169,7 +273,10 @@ export class AvatarService {
     private readonly microphoneOnStartup: () => boolean = () => false,
   ) {}
   get status(): AvatarStatus {
-    return { ...this.state, live: this.liveActive, performances: [...this.performances.values()].flatMap(state => state ? [state] : []), busy: this.activeRuns.size > 0 || this.pending.size > 0,
+    return { ...this.state, live: this.liveActive,
+      ...(this.handoff.target && { pendingBinding: this.handoff.target }),
+      ...(this.failedBinding && { failedBinding: this.failedBinding }),
+      performances: [...this.performances.values()].flatMap(state => state ? [state] : []), busy: this.activeRuns.size > 0 || this.pending.busy,
       ...(this.latestDance ? { dance: this.latestDance } : {}),
       voice: { desired: this.voiceDesired, phase: this.voicePhase, error: this.voiceError }, playback: this.playbackState };
   }
@@ -195,7 +302,7 @@ export class AvatarService {
   }
 
   setVoiceState(binding: AvatarBinding, phase: NonNullable<AvatarStatus["voice"]>["phase"], error: string | null, level?: number): void {
-    if (!this.matches(binding) || this.state.phase !== "ready") return;
+    if (!this.matches(binding) || this.state.phase !== "ready" || this.handoff.target || this.failedBinding) return;
     const changed = phase !== this.voicePhase || error !== this.voiceError || (phase === "error" && this.voiceDesired);
     if (phase === "error") this.voiceDesired = false;
     this.voicePhase = phase;
@@ -205,41 +312,57 @@ export class AvatarService {
   }
 
   controlPlayback(binding: AvatarBinding, action: "pause" | "resume" | "interrupt"): void {
-    if (!this.matches(binding) || this.state.phase !== "ready") return;
+    if (!this.matches(binding) || this.state.phase !== "ready" || (action !== "resume" && (this.handoff.target || this.failedBinding))) return;
     const runId = this.playingRunId;
     if (action === "interrupt") {
       for (const [id, run] of this.dialogueRuns) {
         this.mutedRuns.add(id);
         run.silence();
-        this.socket?.write(`${JSON.stringify({ operation: "voice-interrupt", value: id })}\n`);
+        this.socket?.send({ operation: "voice-interrupt", value: id });
       }
     } else if (runId) {
-      this.socket?.write(`${JSON.stringify({ operation: action === "pause" ? "voice-pause" : "voice-resume", value: runId })}\n`);
+      this.socket?.send({ operation: action === "pause" ? "voice-pause" : "voice-resume", value: runId });
     }
   }
 
   showUserSubtitle(binding: AvatarBinding, text: string): void {
     const socket = this.socket;
     const subtitle = text.trim();
-    if (!socket || socket.destroyed || this.state.phase !== "ready" || !this.matches(binding)
+    if (!socket || socket.destroyed || this.state.phase !== "ready" || this.handoff.target || this.failedBinding || !this.matches(binding)
       || !subtitle || subtitle.length > 20_000) return;
     // User captions are immediate display events, not actions in the playback queue.
-    socket.write(`${JSON.stringify({ type: "user-subtitle", text: subtitle })}\n`);
+    socket.send({ type: "user-subtitle", text: subtitle });
   }
 
   clearError(): void { this.state = { ...this.state, error: null }; }
 
   async start(binding: AvatarBinding, restoreVoice?: boolean): Promise<AvatarStatus> {
     if (this.liveBinding && (binding.threadId !== this.liveBinding.threadId || binding.characterId !== this.liveBinding.characterId)) throw new Error("直播正在占用角色，请先停止直播。");
-    const startupPackage = this.packageResolver?.(binding.characterId);
-    if (this.matches(binding) && this.state.phase === "ready" && (!startupPackage || this.activePackageId === startupPackage.id))
-      return this.status;
-    if (this.starting || this.switching) {
-      await (this.switching ?? this.starting)!;
+    if (this.packageWrite) {
+      const connection = this.connection;
+      const epoch = this.bindingEpoch;
+      await this.packageWrite.done;
+      if (this.connection !== connection || (!connection && this.bindingEpoch !== epoch)) throw new Error("角色连接已改变。");
       return this.start(binding, restoreVoice);
     }
-    if (this.state.phase === "ready" && this.socket && !this.socket.destroyed)
-      return this.rebind(binding);
+    if (this.starting || this.switching) {
+      const connection = this.connection;
+      await (this.switching ?? this.starting)!;
+      if (this.connection !== connection) throw new Error("角色连接已改变。");
+      return this.start(binding, restoreVoice);
+    }
+    if (this.socket && (this.state.phase === "ready" || this.handoff.running)) {
+      if (!this.handoff.running && this.matches(binding) && !this.liveActive && !this.restoringLive &&
+          isDeepStrictEqual(this.activePackage, this.packageResolver?.(binding.characterId))) {
+        if (this.failedBinding) {
+          this.failedBinding = undefined;
+          this.clearError();
+        }
+        return this.status;
+      }
+      return this.changeBinding(binding, undefined, this.liveActive || this.restoringLive);
+    }
+    const startupPackage = this.packageResolver?.(binding.characterId);
     this.stop();
     if (!existsSync(this.executable)) {
       this.state = { phase: "error", binding, error: "未找到 Unity Runtime，请先构建 Windows Player。" };
@@ -247,10 +370,6 @@ export class AvatarService {
     }
     const enableMicrophone = !this.liveActive && (restoreVoice ?? this.microphoneOnStartup());
     this.state = { phase: "starting", binding, error: null };
-    mkdirSync(this.logsDirectory, { recursive: true });
-    const packageFile = join(this.logsDirectory, "avatar-package.json");
-    if (startupPackage) writeFileSync(packageFile, JSON.stringify(startupPackage));
-    const pipeName = `katarune-avatar-${randomUUID()}`;
     this.starting = new Promise<AvatarStatus>((resolve, reject) => {
       const timer = setTimeout(
         () => this.fail("Unity 启动或模型加载超时。"),
@@ -265,136 +384,18 @@ export class AvatarService {
         clearTimeout(timer);
         reject(error);
       };
-      const server = createServer((socket) => {
-        if (this.socket) {
-          socket.destroy();
-          return;
-        }
-        this.socket = socket;
-        let buffer = "";
-        socket.setEncoding("utf8");
-        socket.on("data", (chunk: string) => {
-          if (this.socket !== socket) return;
-          buffer += chunk;
-          if (Buffer.byteLength(buffer) > 2 * 1024 ** 2) {
-            this.fail("Unity 返回了过大的消息。");
-            return;
-          }
-          let end: number;
-          while ((end = buffer.indexOf("\n")) >= 0) {
-            const line = buffer.slice(0, end);
-            buffer = buffer.slice(end + 1);
-            try {
-              const reply = avatarReplySchema.parse(JSON.parse(line));
-              if (reply.type === "diagnostic") {
-                diagnostic("error", "unity.engine-error", { count: reply.dropped }, { name: reply.error.name, stack: `Error\n${reply.error.frames.join("\n")}` }, { ...this.diagnosticSource, sourceSequence: reply.sequence, timestamp: reply.timestamp });
-              } else if (reply.type === "presentation") {
-                this.presentation = reply;
-              } else if (reply.type === "window-state") {
-                this.onWindowState?.(reply);
-              } else if (reply.type === "startup-error") {
-                this.fail(reply.error);
-                return;
-              } else if (reply.type === "ready") {
-                this.capabilities = reply.capabilities;
-                if (this.state.phase === "starting") {
-                  this.activePackageId = startupPackage?.id;
-                  this.voiceDesired = enableMicrophone;
-                  this.voicePhase = enableMicrophone ? "preparing" : "idle";
-                  this.state = { ...this.state, phase: "ready", error: null };
-                  socket.write(`${JSON.stringify({ type: "binding", epoch: this.bindingEpoch })}\n`);
-                                finish();
-                }
-              } else if (reply.type === "performance") {
-                if (!this.performances.has(reply.performance.performanceId)) continue;
-                this.performances.set(reply.performance.performanceId, reply.performance);
-                diagnostic(reply.performance.state === "failed" ? "error" : "info", `performance.${reply.performance.state}`, { performanceId: reply.performance.performanceId, toolCallId: reply.performance.toolCallId, bindingEpoch: this.bindingEpoch }, undefined, this.diagnosticSource);
-                if (reply.performance.state === "failed") this.state = { ...this.state, error: reply.performance.error || "角色表演失败。" };
-              } else if (reply.type === "dance") {
-                diagnostic(reply.status === "failed" ? "error" : "info", `dance.${reply.status}`, { performanceId: reply.id, bindingEpoch: this.bindingEpoch }, undefined, this.diagnosticSource);
-                const dance = this.dances.get(reply.id);
-                if (dance?.actionId === reply.actionId) this.updateDance(reply.id, reply.status, reply.status === "failed" ? reply.error || "舞蹈播放失败。" : undefined);
-              } else if (reply.type === "playback") {
-                if (!this.activeRuns.has(reply.runId) || this.state.phase !== "ready") continue;
-                diagnostic("info", `playback.${reply.state}`, { runId: reply.runId }, undefined, this.diagnosticSource);
-                this.playingRunId = reply.active ? reply.runId : this.playingRunId === reply.runId ? null : this.playingRunId;
-                this.playbackState = { runId: reply.runId, state: reply.state };
-                this.changed();
-              } else if (reply.type === "dialogue-completed") {
-                this.dialogueRuns.get(reply.runId)?.completed(reply.dialogueId);
-              } else if (reply.type === "dialogue-delivery") {
-                this.dialogueRuns.get(reply.runId)?.admit(reply.dialogueId, reply.delivery);
-              } else if (reply.type === "speech") {
-                const request = this.pending.get(reply.id);
-                if (!request && !(reply.runId && this.activeRuns.has(reply.runId))) continue;
-                if (!request && reply.status === "failed") this.onSpeechError?.(reply.error || "桌宠语音播放失败。");
-                if (!request) continue;
-                if (reply.status === "started") { request.started?.(); continue; }
-                this.pending.delete(reply.id);
-                request.cleanup();
-                if (reply.status === "completed") request.resolve();
-                else request.reject(new Error(reply.error || "语音播放已停止。"));
-              } else if (reply.type === "result") {
-                if (!reply.ok) this.performances.delete(reply.id);
-                const request = this.pending.get(reply.id);
-                if (!request) continue;
-                this.pending.delete(reply.id);
-                request.cleanup();
-                if (reply.ok) request.resolve();
-                else request.reject(new Error(reply.error || "角色执行失败。"));
-              }
-            } catch (error) {
-              diagnostic("error", "unity.invalid-message", {}, error, this.diagnosticSource);
-              this.fail("Unity 控制消息无效。");
-              return;
-            } finally { this.changed(); }
-          }
-        });
-        socket.on("error", (error) => {
-          if (this.socket === socket) diagnostic("error", "unity.connection-failed", {}, error, this.diagnosticSource);
-          if (this.socket === socket) this.fail("Unity 连接失败。");
-        });
-        socket.on("close", () => {
-          if (this.socket === socket) this.fail("Unity 已断开。");
-        });
+      const connection = new PlayerConnection({
+        executable: this.executable, directory: this.logsDirectory, pack: startupPackage, video: this.videoSettings,
+        receive: reply => {
+          if (this.connection !== connection) return;
+          try { this.receive(reply, startupPackage, enableMicrophone, finish); }
+          finally { this.changed(); }
+        },
+        failure: message => { if (this.connection === connection) this.fail(message); },
       });
-      this.server = server;
-      server.on("error", () => { if (this.server === server) this.fail("无法建立 Unity 本机连接。"); });
-      server.listen(`\\\\.\\pipe\\${pipeName}`, () => {
-        if (this.server !== server) return;
-        try {
-          mkdirSync(this.logsDirectory, { recursive: true });
-          this.diagnosticSource = { source: "unity", processInstanceId: randomUUID() };
-          const child = spawn(
-            this.executable,
-            [
-              // Start directly in Unity's borderless full-screen mode.
-              "-screen-fullscreen",
-              "1",
-              "-window-mode", "borderless",
-              "-nolog",
-            ],
-            {
-              cwd: dirname(this.executable),
-              windowsHide: true,
-              stdio: "ignore",
-              env: { ...process.env, KATARUNE_DIAGNOSTICS_FALLBACK: join(this.logsDirectory, "unity-fallback.jsonl"), KATARUNE_AVATAR_PIPE: pipeName, KATARUNE_CHARACTER_PACKAGE: startupPackage ? packageFile : "" },
-            },
-          );
-          this.child = child;
-          child.on("error", (error) => {
-            diagnostic("error", "unity.start-failed", {}, error);
-            if (this.child === child) this.fail("Unity 无法启动。");
-          });
-          child.on("exit", (code) => {
-            if (this.child === child) diagnostic("error", "unity.exited", { exitCode: code ?? -1 }, undefined, this.diagnosticSource);
-            if (this.child === child) this.fail("Unity 已退出。");
-          });
-        } catch (error) {
-          diagnostic("error", "unity.launch-failed", {}, error);
-          this.fail("Unity 无法启动或日志目录不可写。");
-        }
-      });
+      this.connection = connection;
+      this.diagnosticSource = connection.source;
+      connection.start();
     });
     const startup = this.starting;
     try {
@@ -404,59 +405,158 @@ export class AvatarService {
     }
   }
 
-  private async rebind(binding: AvatarBinding, packageOverride?: RuntimeCharacterPackage): Promise<AvatarStatus> {
-    const socket = this.socket;
-    const previousBinding = this.state.binding;
-    const previousCapabilities = this.capabilities;
-    const pack = packageOverride ?? this.packageResolver?.(binding.characterId);
-    const epoch = ++this.bindingEpoch;
-    const runs = [...this.dialogueRuns.values()];
-    const pending = [...this.pending.values()];
-    for (const run of runs) run.cancel();
-    for (const request of pending) request.cleanup();
-    this.pending.clear();
+  private receive(reply: AvatarReply, startupPackage: RuntimeCharacterPackage | undefined,
+    enableMicrophone: boolean, finish: () => void): void {
+    if (reply.type === "diagnostic") {
+      diagnostic("error", "unity.engine-error", { count: reply.dropped }, { name: reply.error.name, stack: `Error\n${reply.error.frames.join("\n")}` }, { ...this.diagnosticSource, sourceSequence: reply.sequence, timestamp: reply.timestamp });
+    } else if (reply.type === "presentation") {
+      this.presentation = reply;
+    } else if (reply.type === "window-state") {
+      this.onWindowState?.(reply);
+    } else if (reply.type === "startup-error") {
+      this.fail(reply.error);
+      return;
+    } else if (reply.type === "selection") {
+      this.pending.finish(reply.id, undefined, reply);
+    } else if (reply.type === "ready") {
+      if (this.state.phase === "starting") this.instanceId = reply.instanceId;
+      if (reply.instanceId !== this.instanceId) return;
+      this.capabilities = reply.capabilities;
+      this.collectReleasedActions();
+      if (this.state.phase === "starting") {
+        this.activePackage = startupPackage;
+        this.voiceDesired = enableMicrophone;
+        this.voicePhase = enableMicrophone ? "preparing" : "idle";
+        this.state = { ...this.state, phase: "ready", error: null };
+        if (this.socket) {
+          this.socket.epoch = this.bindingEpoch;
+          this.socket.send({ type: "binding", epoch: this.bindingEpoch });
+        }
+        finish();
+      }
+    } else if (reply.type === "performance") {
+      if (!this.performances.has(reply.performance.performanceId)) return;
+      this.performances.set(reply.performance.performanceId, reply.performance);
+      diagnostic(reply.performance.state === "failed" ? "error" : "info", `performance.${reply.performance.state}`, { performanceId: reply.performance.performanceId, toolCallId: reply.performance.toolCallId, bindingEpoch: this.bindingEpoch }, undefined, this.diagnosticSource);
+      if (reply.performance.state === "failed") this.state = { ...this.state, error: reply.performance.error || "角色表演失败。" };
+    } else if (reply.type === "dance") {
+      diagnostic(reply.status === "failed" ? "error" : "info", `dance.${reply.status}`, { performanceId: reply.id, bindingEpoch: this.bindingEpoch }, undefined, this.diagnosticSource);
+      const dance = this.dances.get(reply.id);
+      if (dance?.actionId === reply.actionId) this.updateDance(reply.id, reply.status, reply.status === "failed" ? reply.error || "舞蹈播放失败。" : undefined);
+      this.collectReleasedActions();
+    } else if (reply.type === "playback") {
+      if (!this.activeRuns.has(reply.runId) || this.state.phase !== "ready") return;
+      diagnostic("info", `playback.${reply.state}`, { runId: reply.runId }, undefined, this.diagnosticSource);
+      this.playingRunId = reply.active ? reply.runId : this.playingRunId === reply.runId ? null : this.playingRunId;
+      this.playbackState = { runId: reply.runId, state: reply.state };
+      this.changed();
+    } else if (reply.type === "dialogue-completed") {
+      this.dialogueRuns.get(reply.runId)?.completed(reply.dialogueId);
+    } else if (reply.type === "dialogue-delivery") {
+      this.dialogueRuns.get(reply.runId)?.admit(reply.dialogueId, reply.delivery);
+    } else if (reply.type === "speech") {
+      if (!this.pending.speech(reply) && reply.runId && this.activeRuns.has(reply.runId) && reply.status === "failed")
+        this.onSpeechError?.(reply.error || "桌宠语音播放失败。");
+    } else if (reply.type === "result") {
+      if (this.pending.finish(reply.id, reply.ok ? undefined : new Error(reply.error || "角色执行失败。")) && !reply.ok)
+        this.performances.delete(reply.id);
+    }
+  }
+
+  private changeBinding(binding: AvatarBinding, pack?: RuntimeCharacterPackage, reset = false) {
+    this.failedBinding = undefined;
+    return this.handoff.choose(binding, async choice => {
+      const socket = this.socket;
+      if (!socket || this.state.phase !== "ready") throw new Error("角色连接已改变。");
+      try {
+        const target = pack ?? this.packageResolver?.(binding.characterId);
+        const replace = target && (pack || this.state.binding?.characterId !== binding.characterId ||
+          !isDeepStrictEqual(target, this.activePackage));
+        if (!replace && !reset && this.matches(binding)) {
+          this.clearError();
+          return;
+        }
+        const release = replace && target ? this.retainPackage?.(target.id) : undefined;
+        try { await this.rebind(choice, replace ? target : undefined, reset); }
+        finally { release?.(); }
+      } catch (error) {
+        if (this.socket === socket && !choice.controller.signal.aborted) {
+          if (!pack) this.failedBinding = binding;
+          this.state = { phase: "ready", binding: this.state.binding,
+            error: error instanceof Error ? error.message : "角色切换失败。" };
+        }
+        throw error;
+      }
+    }, () => this.status);
+  }
+
+  private async rebind(choice: Selection, pack: RuntimeCharacterPackage | undefined, reset: boolean) {
+    const socket = this.socket!;
+    const epoch = this.bindingEpoch + 1;
+    const candidate = pack ? await this.handoff.prepare(socket, choice, pack) : undefined;
+    if (choice.controller.signal.aborted || this.socket !== socket) {
+      this.handoff.cancel(socket, choice);
+      throw new Error("桌宠切换已取消。");
+    }
+    if (pack && this.packageWrite?.candidate === pack) {
+      try { this.packageWrite.beforeCommit(choice.id); }
+      catch (error) { this.handoff.cancel(socket, choice); throw error; }
+    }
+    choice.committing = true;
+    this.state = { ...this.state, phase: "switching", error: null };
+    const confirmation = candidate
+      ? this.handoff.commit(socket, choice, candidate, epoch, message => { if (this.socket === socket) this.fail(message); })
+      : this.request(reset ? "session-reset" : "bind-thread", String(epoch), choice.controller.signal).then(() => undefined);
+    this.releaseBarrier = confirmation.catch(() => {});
+    const actual = await confirmation.catch(error => {
+      if (candidate) this.handoff.cancel(socket, choice);
+      throw error;
+    });
+    if (this.socket !== socket) throw new Error("角色连接已改变。");
+    socket.epoch = this.bindingEpoch = epoch;
+    this.releaseConversation(!!actual || reset);
+    if (actual) {
+      this.instanceId = actual.instanceId;
+      this.capabilities = actual.capabilities;
+      this.activePackage = pack;
+      this.collectReleasedActions();
+    }
+    this.state = { phase: "ready", binding: choice.binding, error: null };
+  }
+
+  private releaseConversation(replaceInstance: boolean) {
+    this.pending.release(new Error("桌宠已切换会话。"), replaceInstance ? "instance" : "chat");
+    for (const run of this.dialogueRuns.values()) {
+      run.cancel();
+      void run.dispose().catch(() => {});
+    }
     this.dialogueRuns.clear();
     this.activeRuns.clear();
     this.performances.clear();
-    this.dances.clear(); this.latestDanceId = undefined;
+    for (const [id, dance] of this.dances) {
+      if (replaceInstance || !dance.manual) this.dances.delete(id);
+    }
+    if (this.latestDanceId && !this.dances.has(this.latestDanceId)) this.latestDanceId = undefined;
     this.mutedRuns.clear();
     this.playingRunId = null;
     this.playbackState = undefined;
     this.voiceError = null;
     this.voiceLevel = 0;
     this.voicePhase = this.voiceDesired ? "preparing" : "idle";
-    this.state = { phase: "switching", binding, error: null };
-    const reset = this.request("session-reset", String(epoch), new AbortController().signal);
-    this.releaseBarrier = reset.catch(() => {});
-    const switching = reset.then(async () => {
-      if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
-      if (pack && (packageOverride || this.activePackageId !== pack.id)) {
-        this.capabilities = undefined;
-        await this.request("load-package", JSON.stringify(pack), new AbortController().signal);
-        if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
-        this.activePackageId = pack.id;
-      }
-      if (epoch !== this.bindingEpoch || this.socket !== socket) throw new Error("桌宠切换已取消。");
-      this.state = { ...this.state, phase: "ready" };
-        return this.status;
-    }).catch(error => {
-      if (epoch === this.bindingEpoch && this.socket === socket) {
-        this.capabilities = previousCapabilities;
-        this.state = { phase: "ready", binding: previousBinding, error: error instanceof Error ? error.message : "角色包切换失败。" };
-      }
-      throw error;
-    }).finally(() => {
-      for (const request of pending) request.reject(new Error("桌宠已切换会话。"));
-      for (const run of runs) void run.dispose().catch(() => {});
-      if (this.switching === switching) this.switching = undefined;
-    });
-    this.switching = switching;
-    return switching;
   }
 
   stop(error = new Error("桌宠控制已停止。")): AvatarStatus {
+    this.teardown(error);
+    this.state = { phase: "stopped", binding: null, error: null };
+    return this.status;
+  }
+
+  private teardown(error: Error) {
     this.bindingEpoch++;
-    this.activePackageId = undefined;
+    this.handoff.stop();
+    this.instanceId = undefined;
+    this.failedBinding = undefined;
+    this.activePackage = undefined;
     this.presentation = null;
     this.starting = undefined;
     this.switching = undefined;
@@ -473,45 +573,30 @@ export class AvatarService {
     this.voiceLevel = 0;
     this.rejectStartup?.(error);
     this.rejectStartup = undefined;
-    for (const request of this.pending.values()) {
-      request.cleanup();
-      request.reject(error);
-    }
-    this.pending.clear();
+    this.pending.release(error, "connection");
     this.performances.clear();
     this.dances.clear(); this.latestDanceId = undefined;
-    const socket = this.socket;
-    this.socket = undefined;
-    socket?.destroy();
-    const server = this.server;
-    this.server = undefined;
-    server?.close();
-    const child = this.child;
-    this.child = undefined;
-    child?.kill();
+    this.connection?.close();
+    this.connection = undefined;
     for (const run of speechRuns) void run.dispose().catch(() => {});
     this.capabilities = undefined;
-    this.state = { phase: "stopped", binding: null, error: null };
-    return this.status;
+    this.collectReleasedActions();
   }
 
   private fail(message: string): void {
     const binding = this.state.binding;
     for (const [id, dance] of this.dances) if (!dance.state || !danceTerminal(dance.state.state)) this.updateDance(id, "failed", message);
     const dance = this.latestDance;
-    this.stop(new Error(message));
+    this.teardown(new Error(message));
     if (dance) {
-      this.dances.set(dance.performanceId, { actionId: dance.actionId, action: dance.action, toolCallId: dance.toolCallId, state: dance });
+      this.dances.set(dance.performanceId, { manual: false, actionId: dance.actionId, action: dance.action, toolCallId: dance.toolCallId, state: dance });
       this.latestDanceId = dance.performanceId;
     }
     this.state = { phase: "error", binding, error: message };
   }
 
   private matches(binding: AvatarBinding): boolean {
-    return (
-      this.state.binding?.characterId === binding.characterId &&
-      this.state.binding.threadId === binding.threadId
-    );
+    return sameBinding(this.state.binding, binding);
   }
 
   captureBinding(binding: AvatarBinding): number | null {
@@ -519,6 +604,7 @@ export class AvatarService {
   }
 
   createTools(binding: AvatarBinding, signal: AbortSignal, epoch = this.bindingEpoch, runId?: string): ToolSet {
+    if (this.presentation?.sceneType === "world" || this.packageWrite?.characterId === binding.characterId) return {};
     const capabilities = this.capabilities;
     const socket = this.socket;
     if (
@@ -530,89 +616,35 @@ export class AvatarService {
     )
       return {};
     const current = () => {
-      if (this.socket !== socket || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready")
+      if (this.presentation?.sceneType === "world")
+        throw new Error("世界仅支持手动控制，请切换到舞台后再安排角色动作。");
+      if (this.socket !== socket || epoch !== this.bindingEpoch || !this.matches(binding) || this.state.phase !== "ready" ||
+        !this.activePackage || !this.capabilities || (this.capabilities !== capabilities &&
+          (!isDeepStrictEqual(this.capabilities.expressionOptions ?? [], capabilities.expressionOptions ?? []) ||
+           !isDeepStrictEqual(this.capabilities.expressions, capabilities.expressions))))
         throw new Error("角色连接已改变。");
     };
-    if (!capabilities.actions.length && !capabilities.expressions.length) return {};
-    const actions = capabilities.actions.filter(action => action.kind !== "performance" && !action.idle);
-    const dances = capabilities.actions.filter(action => action.kind === "performance");
-    const inputSchema = avatarPerformSchema.safeExtend({ steps: z.array(avatarStepSchema.extend({
-      action: (actions.length ? z.enum(actions.map(actionSelector)).nullish() : z.null().optional())
-        .describe("身体动作，只能选择本字段枚举中的动作名称；动作名称不代表同名面部表情。不需要动作时省略或填 null。"),
-      expression: (capabilities.expressions.length ? z.enum(capabilities.expressions).nullish() : z.null().optional())
-        .describe("面部表情，只能选择本字段枚举中的表情名称，不能照搬 action 的名称。动作不要求搭配表情；没有合适表情时省略或填 null，保持现有表情。"),
-    })).min(1).max(32) }).superRefine(({ steps }, ctx) => {
-      let previousAction: AvatarCapabilities["actions"][number] | undefined;
-      steps.forEach((step, index) => {
-        if (step.at === "after_action" && previousAction?.kind === "loop")
-          ctx.addIssue({ code: "custom", path: ["steps", index, "at"], message: "不能等待持续姿态，请使用 sentence 或 end 触发。" });
-        if (step.action) previousAction = actions.find(action => actionSelector(action) === step.action);
-      });
-    });
-    const exampleAction = actions.find(action => action.kind !== "loop") ?? actions[0];
-    const exampleExpression = capabilities.expressions.includes("happy") ? "happy" : capabilities.expressions[0];
-    const example = { steps: [{ at: "start", ...(exampleAction ? { action: actionSelector(exampleAction) } : {}),
-      ...(exampleExpression ? { expression: exampleExpression } : {}) }] };
-    const calls = new Map<string, { operation: string; value: string; result: Promise<string> }>();
-    const executeRequest = (operation: string, value: string, abort: AbortSignal, toolCallId: string, dance?: { actionId: string; action: string }) => {
-      const prior = calls.get(toolCallId);
-      if (prior) {
-        if (prior.operation !== operation || prior.value !== value) throw new Error("重复工具调用的参数不一致。");
-        return prior.result;
+    const grants = this.activePackage?.grants;
+    if (!grants) return {};
+    const permitted = this.desktopCapabilities?.actions ?? [];
+    // A tool may outlive a single-action update. Recheck only the selected actions.
+    const requireEnabled = (ids: (string | null)[]) => {
+      if (!this.packageWrite && this.capabilities === capabilities && this.activePackage?.grants === grants) return;
+      const available = this.desktopCapabilities?.actions ?? [];
+      for (const id of ids) {
+        if (!id) continue;
+        const oldKey = permitted.find(a => a.id === id)?.key;
+        if (!oldKey || !available.some(a => a.id === id && a.key === oldKey))
+          throw new Error("该动作未启用或不可用。");
       }
-      const result = this.request(operation, value, abort, toolCallId, dance, runId);
-      calls.set(toolCallId, { operation, value, result });
-      return result;
     };
-    return {
-      ...(actions.length || capabilities.expressions.length ? {
-      avatar_perform: tool({
-        description: `为接下来一段正文安排动作和表情，调用后正常输出对白。steps 是步骤列表，每步直接填 action 和/或 expression 名称，不填写 id、when 或内部节点引用。身体动作与面部表情是独立能力，动作存在不代表有同名表情；没有合适表情时省略 expression 或填 null，不必为每个动作搭配表情。调用示例：${JSON.stringify(example)}。at：start=对白开始；sentence=第 sentence 句开始（从1编号，按句末标点或换行分句）；after_action=列表中最近一个带动作的步骤正常完成后；end=对白结束。after_action 只能接在一次性动作后。相同触发条件并行，同身体通道的一次性动作排队。表情统一使用100%强度，不填写权重；表情保持到下次改变。无关字段可省略或填null。持续姿态在对白结束时播完当前循环再退出，一次性动作完整播完。未出现的句子和失败动作的后继步骤跳过。返回接收确认，实际播放由身体执行。可用动作：${actions.map(describeAction).join("；")}。可用表情：${capabilities.expressions.join("、")}。`,
-        inputSchema,
-        execute: async (input, { toolCallId }): Promise<AvatarPerformResult> => {
-          current();
-          const resolved = { steps: input.steps.map(step => ({ ...step,
-            sentence: step.sentence ?? undefined,
-            action: step.action ? actions.find(action => actionSelector(action) === step.action)!.id : null,
-          })) };
-          const performanceId = await executeRequest("performance", JSON.stringify(resolved), signal, toolCallId);
-          current();
-          return { status: "accepted", performanceId, steps: resolved.steps.map(step => ({
-            action: step.action ? capabilities.actions.find(action => action.id === step.action)!.label : undefined,
-            expression: step.expression ?? undefined,
-          })) };
-        },
-      }),
-      } : {}),
-      avatar_control: tool({
-        description: "控制本会话已接收的日常编排或完整演出。cancel 停止目标并释放占用；finish 仅支持日常编排的自然收尾，舞蹈不支持。使用 avatar_perform 或 avatar_play 返回的 performanceId。明确停止成功后，后续新正文恢复出声。",
-        inputSchema: avatarControlSchema,
-        execute: async ({ performanceId, command }, { toolCallId }) => {
-          current();
-          const dance = this.dances.get(performanceId);
-          if (dance) {
-            if (command !== "cancel") throw new Error("舞蹈不支持 finish，请使用 cancel 停止演出。");
-            await executeRequest("dance-cancel", performanceId, signal, toolCallId);
-          } else {
-            if (!this.performances.has(performanceId)) throw new Error("该表演不属于当前角色会话或已经释放。");
-            await executeRequest(`performance-${command}`, performanceId, signal, toolCallId);
-          }
-          return { status: "accepted" as const, performanceId, command };
-        },
-      }),
-      ...(dances.length ? { avatar_play: tool({
-        description: `安排一支完整舞蹈，只填写 action。需要引导语时先输出原生正文，再调用本工具；播放器会等待前文播完。返回 accepted 仅表示接收，实际启动与终态由播放器回报。接收后的正文和演出期间的新回复只进入聊天记录，不出声、不占用歌词、不在演后补播。演出期间不能再次安排舞蹈或日常动作；用户要求停止时调用 avatar_control.cancel。可用舞蹈：${dances.map(describeAction).join("；")}。`,
-        inputSchema: z.object({ action: z.enum(dances.map(actionSelector)) }),
-        execute: async ({ action }, { toolCallId }) => {
-          current();
-          signal.throwIfAborted();
-          const dance = dances.find(dance => actionSelector(dance) === action)!;
-          const performanceId = await executeRequest("dance", dance.id, new AbortController().signal, toolCallId, { actionId: dance.id, action: dance.label });
-          current();
-          return { status: "accepted" as const, performanceId, action: dance.label };
-        },
-      }) } : {}),
-    };
+    return createAvatarTools({
+      capabilities, permitted, signal, current, requireEnabled,
+      options: this.desktopCapabilities?.expressionOptions?.filter(item => grants.expressions.includes(item.key)) ?? [],
+      ownsDance: id => this.dances.has(id) && !this.dances.get(id)?.manual,
+      ownsPerformance: id => this.performances.has(id),
+      request: (operation, value, abort, toolCallId, dance) => this.request(operation, value, abort, toolCallId, dance, runId),
+    });
   }
 
   relay(
@@ -628,23 +660,19 @@ export class AvatarService {
     const current = () => this.socket === socket && epoch === this.bindingEpoch && this.state.phase === "ready";
     const reader = stream.getReader();
     this.activeRuns.add(runId);
-    socket.write(`${JSON.stringify({ type: "run-start", runId })}\n`);
+    socket.send({ type: "run-start", runId });
     this.state = { ...this.state, error: null };
     const speech = this.speechService
       ? new AvatarDialogueSpeech(runId, binding.characterId, this.speechService, message => {
-        if (current()) socket.write(`${JSON.stringify(message)}\n`);
+        if (current()) socket.send(message);
       }, this.speechDirectory, (error, incidentId) => {
         if (current() && this.activeRuns.has(runId))
           this.onSpeechError?.(`桌宠语音合成失败：${toSpeechServiceError(error).message}${incidentId ? `（故障编号：${incidentId}）` : ""}`);
       }) : undefined;
     if (speech) this.dialogueRuns.set(runId, speech);
-    const textBlocks = new Map<string, string>();
-    const sealText = (id: string) => {
-      const text = textBlocks.get(id);
-      if (text === undefined) return;
-      textBlocks.delete(id);
-      if (current()) socket.write(`${JSON.stringify({ type: "dialogue-text", runId, dialogueId: id, text: extractSpokenText(text) })}\n`);
-    };
+    const relay = new AvatarDialogueRelay((dialogueId, text) => {
+      if (current()) socket.send({ type: "dialogue-text", runId, dialogueId, text });
+    });
     let released = false;
     let cancellation: Promise<unknown> | undefined;
     const abort = () => {
@@ -671,7 +699,7 @@ export class AvatarService {
         try {
           const chunk = await reader.read();
           if (chunk.done) {
-            for (const id of textBlocks.keys()) sealText(id);
+            relay.finish();
             if (current()) speech?.seal();
             // Unity owns playback; acknowledgement only releases borrowed audio files.
             // A completed generation's signal must not cancel its ongoing playback.
@@ -684,10 +712,10 @@ export class AvatarService {
             controller.close();
             return;
           }
-          if (current() && !cancellation) {
+          const event = current() && !cancellation && relay.project(chunk.value);
+          if (event) {
             await new Promise<void>((resolve) => {
-              socket.write(
-                `${JSON.stringify({ type: "event", runId, speechEnabled: !!speech && !this.mutedRuns.has(runId), event: chunk.value })}\n`,
+              socket.send({ type: "event", runId, speechEnabled: !!speech && !this.mutedRuns.has(runId), event },
                 (error) => {
                   if (error && current())
                     this.fail("Unity 事件转发失败。");
@@ -696,12 +724,8 @@ export class AvatarService {
               );
             });
           }
-          const event = chunk.value;
-          if (event.type === "text-start") textBlocks.set(event.id, "");
-          if (event.type === "text-delta" && textBlocks.has(event.id)) textBlocks.set(event.id, textBlocks.get(event.id)! + event.delta);
-          if (event.type === "text-end") sealText(event.id);
-          if (["finish-step", "finish", "error", "abort"].includes(event.type)) for (const id of textBlocks.keys()) sealText(id);
-          if (current() && !this.mutedRuns.has(runId)) speech?.observe(event);
+          if (event) relay.after(chunk.value);
+          if (current() && !cancellation && !this.mutedRuns.has(runId)) speech?.observe(chunk.value);
           controller.enqueue(chunk.value);
         } catch (error) {
           abort();
@@ -741,21 +765,21 @@ export class AvatarService {
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           // Keep the request until Unity acknowledges cancellation, so the file stays valid during decode.
-          if (this.socket === socket) socket.write(`${JSON.stringify({
+          if (this.socket === socket) socket.send({
             id: randomUUID(), operation: "speech-stop", value: id,
-          })}\n`);
+          });
         };
         const timer = setTimeout(() => this.fail("语音播放超时。"), 600_000);
         this.pending.set(id, {
-          resolve,
+          owner: "manual", resolve: () => resolve(),
           reject,
           started: onStarted,
           cleanup: () => { clearTimeout(timer); signal.removeEventListener("abort", abort); },
         });
         this.changed();
         signal.addEventListener("abort", abort, { once: true });
-        socket.write(`${JSON.stringify({ id, operation: "speech", value: path, text: audio.spokenText ?? "",
-          segments: audio.segments ?? [], profilePath: audio.profilePath ?? "" })}\n`);
+        socket.send({ id, operation: "speech", value: path, text: audio.spokenText ?? "",
+          segments: audio.segments ?? [], profilePath: audio.profilePath ?? "" });
         if (signal.aborted) abort();
       });
       signal.throwIfAborted();
@@ -775,7 +799,7 @@ export class AvatarService {
   ): Promise<string> {
     signal.throwIfAborted();
     const socket = this.socket;
-    if (!socket || (this.state.phase !== "ready" && !((operation === "session-reset" || operation === "load-package") && this.state.phase === "switching")))
+    if (!socket || (this.state.phase !== "ready" && !((operation === "session-reset" || operation === "bind-thread") && this.state.phase === "switching")))
       return Promise.reject(new Error("Unity 尚未连接。"));
     const id = randomUUID();
     diagnostic(operation === "dance" || operation === "performance" ? "info" : "debug", `unity.${operation}.requested`, { operationId: id, ...(runId ? { runId } : {}), ...(toolCallId ? { toolCallId } : {}), performanceId: id, bindingEpoch: this.bindingEpoch });
@@ -785,20 +809,18 @@ export class AvatarService {
         if (!retired) return Promise.reject(new Error("舞蹈请求过多，请等待当前播放结束。"));
         this.dances.delete(retired);
       }
-      this.dances.set(id, { ...danceAction, toolCallId: toolCallId || id, state: null });
+      this.dances.set(id, { ...danceAction, manual: operation === "desktop-action", toolCallId: toolCallId || id, state: null });
     }
     return new Promise<string>((resolve, reject) => {
       const abort = () => {
-        this.pending.delete(id);
+        if (!this.pending.finish(id, signal.reason ?? new Error("角色请求已取消。"))) return;
         if (operation === "performance") this.performances.delete(id);
         this.changed();
-        cleanup();
-        if (danceAction) this.updateDance(id, "failed", "舞蹈启动已取消。");
-        reject(signal.reason ?? new Error("角色请求已取消。"));
       };
+      const binding = operation === "session-reset" || operation === "bind-thread";
       const timer = setTimeout(() => {
-        this.fail(operation === "session-reset" ? "桌宠会话切换超时。" : "角色执行超时。");
-      }, operation === "session-reset" ? 5_000 : operation === "load-package" || operation === "dance" ? 120_000 : 600_000);
+        this.fail(binding ? "桌宠会话切换超时。" : "角色执行超时。");
+      }, binding ? 5_000 : operation === "update-action" || operation === "dance" ? 120_000 : 600_000);
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);
@@ -811,13 +833,13 @@ export class AvatarService {
         }
         this.performances.set(id, null);
       }
-      this.pending.set(id, { resolve: () => { if (danceAction) this.updateDance(id, "accepted"); resolve(id); },
+      this.pending.set(id, {
+        owner: toolCallId || operation === "drain" || operation === "run-cancel" ? "chat" : operation.startsWith("desktop-") ? "manual" : "control",
+        resolve: () => { if (danceAction) this.updateDance(id, "accepted"); resolve(id); },
         reject: error => { if (danceAction) this.updateDance(id, "failed", error.message); reject(error); }, cleanup });
       this.changed();
       signal.addEventListener("abort", abort, { once: true });
-      socket.write(
-        `${JSON.stringify({ id, operation, value, toolCallId, runId })}\n`,
-      );
+      socket.send({ id, operation, value, toolCallId, runId, epoch: this.bindingEpoch });
     });
   }
 }

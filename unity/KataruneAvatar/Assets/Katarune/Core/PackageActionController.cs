@@ -32,7 +32,7 @@ namespace Katarune.Avatar
             public PerformanceInstance Instance;
             public PackageActionPhase Phase;
             public float Time;
-            public bool FinishAfterCycle;
+            public bool FinishAfterCycle, Retiring;
         }
         private readonly Dictionary<string, PackageActionDefinition> _definitions = new(StringComparer.Ordinal);
         private readonly PerformanceScheduler _scheduler;
@@ -48,6 +48,12 @@ namespace Katarune.Avatar
         public string ParentActionId => _parent?.Definition.Id;
         public PackageActionPhase Phase => _current?.Phase ?? PackageActionPhase.Loop;
         public float Time => _current?.Time ?? 0f;
+
+        internal void MatchLoopPhase(float phase)
+        {
+            if (_current?.Phase == PackageActionPhase.Loop && phase >= 0f && phase < 1f)
+                _current.Time = _current.Definition.Duration * phase;
+        }
         public float BlendSeconds => _current?.Definition.BlendSeconds ?? .2f;
         public ulong ActionSequence { get; private set; }
         public long Revision => _revision;
@@ -55,9 +61,14 @@ namespace Katarune.Avatar
         public string Diagnostics => $"action={CurrentActionId ?? "idle"}; instance={CurrentInstanceId}; phase={Phase}; time={Time.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}; parent={ParentActionId}; active={ActiveCount}; next={_next?.Definition.Id}";
 
         public void Add(PackageActionDefinition definition) => _definitions.Add(definition.Id, definition);
+        public void Remove(string id)
+        {
+            while (CancelAction(id)) { }
+            _definitions.Remove(id);
+        }
         public PerformanceInstanceState? GetState(string instanceId) => instanceId != null && instanceId.StartsWith(_instancePrefix, StringComparison.Ordinal)
             ? _scheduler.Find(instanceId.Substring(_instancePrefix.Length))?.State : null;
-        public bool Request(string id)
+        public bool Request(string id, bool waitForExit = true)
         {
             if (!_definitions.TryGetValue(id, out var definition)) return false;
             if (_next?.Definition.Id == id) return true;
@@ -75,7 +86,7 @@ namespace Katarune.Avatar
                 End(_current, false); _current = _parent; _parent = null;
                 _scheduler.ResumeSuspended(_current.Instance.InstanceId); Notify();
             }
-            if (definition.IsLoop && _current?.Definition.IsLoop == true)
+            if (waitForExit && definition.IsLoop && _current?.Definition.IsLoop == true)
             {
                 End(_next, false); _next = CreatePlayback(definition, PerformanceRequestPolicy.Queue);
                 ActionSequence++; BeginExit(); return true;
@@ -84,7 +95,7 @@ namespace Katarune.Avatar
             else
             {
                 End(_next, false); _next = null;
-                if (_current?.Definition.IsLoop == true && _current.Instance.State == PerformanceInstanceState.Running)
+                if (_current?.Definition.IsLoop == true && !_current.Retiring && _current.Instance.State == PerformanceInstanceState.Running)
                 {
                     _parent = _current;
                     _scheduler.Suspend(_parent.Instance.InstanceId);
@@ -105,6 +116,13 @@ namespace Katarune.Avatar
             if (result.Outcome == PerformanceRequestOutcome.Rejected) throw new InvalidOperationException(result.Error);
             return new Playback { Definition = definition, Instance = result.Instance,
                 Phase = definition.IsLoop ? (definition.EnterDuration > 0f ? PackageActionPhase.Enter : PackageActionPhase.Loop) : PackageActionPhase.OneShot };
+        }
+        // Disabling an action must not start a queued or suspended instance.
+        public void Retire(string id)
+        {
+            if (_next?.Definition.Id == id) CancelAction(id);
+            if (_parent?.Definition.Id == id) CancelAction(id);
+            if (_current?.Definition.Id == id && _current.Definition.IsLoop) _current.Retiring = true;
         }
         public bool Finish(string id, bool completeCycle = false)
         {
@@ -153,7 +171,7 @@ namespace Katarune.Avatar
             {
                 if (_current.Phase == PackageActionPhase.Loop)
                 {
-                    if (!_current.FinishAfterCycle)
+                    if (!_current.FinishAfterCycle && !_current.Retiring)
                     { _current.Time = (_current.Time + remaining) % _current.Definition.Duration; return; }
                     var untilBoundary = _current.Definition.Duration - _current.Time;
                     if (remaining < untilBoundary) { _current.Time += remaining; return; }
@@ -164,9 +182,9 @@ namespace Katarune.Avatar
                 }
                 var duration = _current.Phase == PackageActionPhase.Enter ? _current.Definition.EnterDuration
                     : _current.Phase == PackageActionPhase.Exit ? _current.Definition.ExitDuration : _current.Definition.Duration;
-                var step = Math.Min(remaining, Math.Max(0f, duration - _current.Time));
-                _current.Time += step; remaining -= step;
-                if (_current.Time < duration) return;
+                var untilEnd = Math.Max(0f, duration - _current.Time);
+                if (remaining < untilEnd) { _current.Time += remaining; return; }
+                remaining -= untilEnd;
                 if (_current.Phase == PackageActionPhase.Enter)
                 { _current.Phase = PackageActionPhase.Loop; _current.Time = 0f; Notify(); }
                 else CompleteCurrent();
@@ -227,13 +245,29 @@ namespace Katarune.Avatar
         public int QueuedCount => _scheduler.QueuedInstances.Count;
         public string Diagnostics => $"body[{_lanes[0].Diagnostics}]; upperBody[{_lanes[1].Diagnostics}]; head[{_lanes[2].Diagnostics}]";
         public void Add(PackageActionDefinition definition) { _layers.Add(definition.Id, definition.Layer); Lane(definition.Layer).Add(definition); }
-        public bool Request(string id) => _layers.TryGetValue(id, out var layer) && Lane(layer).Request(id);
+        public void Remove(string id)
+        {
+            if (!_layers.TryGetValue(id, out var layer)) return;
+            Lane(layer).Remove(id);
+            _layers.Remove(id);
+        }
+        public bool Request(string id, bool waitForExit = true) =>
+            _layers.TryGetValue(id, out var layer) && Lane(layer).Request(id, waitForExit);
+        public void Retire(string id)
+        {
+            if (_layers.TryGetValue(id, out var layer)) Lane(layer).Retire(id);
+        }
         public bool Finish(string id, bool completeCycle = false) => _layers.TryGetValue(id, out var layer) && Lane(layer).Finish(id, completeCycle);
         public bool CancelAction(string id) => _layers.TryGetValue(id, out var layer) && Lane(layer).CancelAction(id);
         public string InstanceFor(string id) => _layers.TryGetValue(id, out var layer) ? Lane(layer).InstanceFor(id) : null;
         public string ActionFor(string instanceId) { foreach (var id in _layers.Keys) if (InstanceFor(id) == instanceId) return id; return null; }
         public PerformanceInstanceState? GetState(string instanceId) => _lanes[0].GetState(instanceId);
         public void Cancel(bool notify = true) { foreach (var lane in _lanes) lane.Cancel(notify); }
-        public void Tick(float deltaTime) { foreach (var lane in _lanes) lane.Tick(deltaTime); }
+        public void Tick(float deltaTime, float? bodyDeltaTime = null)
+        {
+            _lanes[0].Tick(bodyDeltaTime ?? deltaTime);
+            _lanes[1].Tick(deltaTime);
+            _lanes[2].Tick(deltaTime);
+        }
     }
 }

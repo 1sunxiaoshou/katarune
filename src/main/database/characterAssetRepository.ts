@@ -1,36 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, inArray, notExists, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, notExists } from "drizzle-orm";
 import {
-  avatarActionListSchema,
   avatarActionSchema,
   avatarModelListSchema,
   avatarModelSchema,
-  characterAssetStateSchema,
   DEFAULT_MODEL_ID,
   type AvatarAction,
   type AvatarModel,
-  type CharacterActionRole,
-  type CharacterAssetState,
   type UpdateAvatarActionRequest,
 } from "../../shared/characterAssets";
-import {
-  DEFAULT_PACKAGE_ID,
-  packageAnimationFiles,
-  packageAudioFiles,
-  packageCameraFiles,
-  packageSubtitleFiles,
-  type ActionPlayback,
-} from "../../shared/characterPackages";
+import type { ActionPlayback } from "../../shared/characterPackages";
 import {
   assets,
   avatarActionResources,
   avatarActions,
   avatarModels,
-  characterActions,
+  sharedActions,
+  disabledBodyActions,
+  disabledPackageActions,
   characterPackages,
   characters,
   messageAssets,
-  packageActions,
   packageResources,
 } from "./schema";
 import type { KataruneDatabase, ReadyAssetRegistration } from "./types";
@@ -44,24 +34,7 @@ export interface StoredAvatarModel extends AvatarModel {
 }
 
 export interface StoredAvatarAction extends AvatarAction {
-  defaultRole: "active" | "idleBase" | "idleVariation" | null;
-  resources: { path: string; assetId: string }[];
-}
-
-export interface CharacterRuntimeInput {
-  characterId: string;
-  model: StoredAvatarModel;
-  idleBaseAction: StoredAvatarAction | null;
-  mounts: { action: StoredAvatarAction; role: CharacterActionRole }[];
-}
-
-export interface BuiltinActionSeed {
-  id: string;
-  key: string;
-  name: string;
-  description: string;
-  playback: ActionPlayback;
-  defaultRole: "active" | "idleBase" | "idleVariation";
+  resources: { path: string; assetId: string; sha256?: string | null }[];
 }
 
 export interface RegisterModelInput {
@@ -76,39 +49,8 @@ export interface RegisterModelInput {
   newAssets?: readonly ReadyAssetRegistration[];
 }
 
-export interface RegisterActionInput {
-  key: string;
-  name: string;
-  description: string;
-  playback: ActionPlayback;
-  sourceLabel: string | null;
-  resources: { path: string; assetId: string }[];
-  newAssets?: readonly ReadyAssetRegistration[];
-  preferredId?: string;
-}
-
-export interface ImportCharacterFromPackageDbInput {
-  name: string;
-  systemPrompt: string;
-  sourceHash: string | null;
-  model: Omit<RegisterModelInput, "newAssets">;
-  actions: {
-    key: string;
-    name: string;
-    description: string;
-    playback: ActionPlayback;
-    resources: { path: string; assetId: string }[];
-    mountRole: "active" | "idleBase" | "idleVariation" | null;
-  }[];
-  packagePortraitAssetId: string;
-  packageThumbnailAssetId: string | null;
-  inheritDefaultIdleVariations: boolean;
-  newAssets: readonly ReadyAssetRegistration[];
-}
-
 export interface ImportActionPackDbInput {
   sourceLabel: string | null;
-  mountToCharacterId: string | null;
   actions: {
     key: string;
     name: string;
@@ -142,7 +84,6 @@ function playbackSignature(
   const mapPath = (path: string) => pathToAssetId.get(path) ?? path;
   const layer = playback.layer ?? "body";
   const blending = playback.blending ?? (layer === "head" ? "additive" : "override");
-  const blendSeconds = playback.blendSeconds ?? 0.2;
   if (playback.kind === "performance") {
     return JSON.stringify({
       kind: "performance",
@@ -154,7 +95,6 @@ function playbackSignature(
           ? { ...playback.camera, file: mapPath(playback.camera.file) }
           : playback.camera
         : null,
-      blendSeconds,
     });
   }
   if (playback.kind === "loop") {
@@ -166,7 +106,6 @@ function playbackSignature(
       reference: playback.reference ? mapPath(playback.reference) : null,
       layer,
       blending,
-      blendSeconds,
     });
   }
   return JSON.stringify({
@@ -175,7 +114,6 @@ function playbackSignature(
     reference: playback.reference ? mapPath(playback.reference) : null,
     layer,
     blending,
-    blendSeconds,
   });
 }
 
@@ -231,54 +169,14 @@ export function insertReadyAssets(
   }
 }
 
-function validateIdleBasePlayback(playback: ActionPlayback): void {
-  if (
-    playback.kind !== "loop" ||
-    (playback.layer ?? "body") !== "body" ||
-    (playback.blending ?? "override") !== "override" ||
-    playback.enter !== undefined ||
-    playback.exit !== undefined
-  ) {
-    throw new Error("基础待机必须为无进退段的全身循环动作。");
-  }
-}
-
-function validateIdleVariationPlayback(playback: ActionPlayback): void {
-  if (
-    playback.kind !== "oneShot" ||
-    (playback.layer ?? "body") !== "body" ||
-    (playback.blending ?? "override") !== "override"
-  ) {
-    throw new Error("待机变化必须为全身覆盖的单次动作。");
-  }
-}
-
 export function createCharacterAssetRepository(db: KataruneDatabase) {
-  const countActionReferences = (tx: DbExecutor, actionId: string): number => {
-    const row = tx
-      .select({
-        n: sql<number>`count(distinct ${characters.id})`,
-      })
-      .from(characters)
-      .where(
-        or(
-          eq(characters.idleBaseActionId, actionId),
-          sql`exists (select 1 from ${characterActions} where ${characterActions.characterId} = ${characters.id} and ${characterActions.actionId} = ${actionId})`,
-        ),
-      )
-      .get();
-    return row?.n ?? 0;
-  };
+  const countActionReferences = (tx: DbExecutor, actionId: string): number =>
+    tx.select({ n: count() }).from(sharedActions)
+      .where(eq(sharedActions.actionId, actionId)).get()?.n ?? 0;
 
   const fetchModelRow = (tx: DbExecutor, id: string): StoredAvatarModel => {
     const row = tx.select().from(avatarModels).where(eq(avatarModels.id, id)).get();
     if (!row) throw new Error("角色模型不存在。");
-    const referenceCount =
-      tx
-        .select({ n: count() })
-        .from(characters)
-        .where(eq(characters.modelId, id))
-        .get()?.n ?? 0;
     return {
       ...avatarModelSchema.parse({
         id: row.id,
@@ -289,7 +187,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         license: row.license,
         portraitAssetId: row.portraitAssetId,
         thumbnailAssetId: row.thumbnailAssetId,
-        referenceCount,
       }),
       modelAssetId: row.modelAssetId,
       builtinPath: row.builtinPath,
@@ -304,14 +201,15 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
       .select({
         path: avatarActionResources.path,
         assetId: avatarActionResources.assetId,
+        sha256: assets.sha256,
       })
       .from(avatarActionResources)
+      .innerJoin(assets, eq(avatarActionResources.assetId, assets.id))
       .where(eq(avatarActionResources.actionId, id))
       .all();
     return {
       ...avatarActionSchema.parse({
         id: row.id,
-        builtin: row.builtin,
         key: row.key,
         name: row.name,
         description: row.description,
@@ -319,7 +217,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         sourceLabel: row.sourceLabel,
         referenceCount: countActionReferences(tx, id),
       }),
-      defaultRole: row.defaultRole,
       resources,
     };
   };
@@ -365,7 +262,7 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
 
   const registerActionInTx = (
     tx: DbExecutor,
-    input: Omit<RegisterActionInput, "newAssets">,
+    input: ImportActionPackDbInput["actions"][number] & { sourceLabel: string | null },
     now: Date,
   ): StoredAvatarAction => {
     const inputMap = new Map(input.resources.map((resource) => [resource.path, resource.assetId]));
@@ -373,7 +270,7 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
     const candidates = tx
       .select()
       .from(avatarActions)
-      .where(and(eq(avatarActions.builtin, false), eq(avatarActions.key, input.key)))
+      .where(eq(avatarActions.key, input.key))
       .all();
     for (const candidate of candidates) {
       const candidateResources = tx
@@ -391,19 +288,15 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         return fetchActionRow(tx, candidate.id);
       }
     }
-    const id = input.preferredId && !tx.select({ id: avatarActions.id }).from(avatarActions).where(eq(avatarActions.id, input.preferredId)).get()
-      ? input.preferredId
-      : randomUUID();
+    const id = randomUUID();
     tx.insert(avatarActions)
       .values({
         id,
-        builtin: false,
         key: input.key,
         name: input.name,
         description: input.description,
         playback: input.playback,
         sourceLabel: input.sourceLabel,
-        defaultRole: null,
         createdAt: now,
         updatedAt: now,
       })
@@ -420,59 +313,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
     return fetchActionRow(tx, id);
   };
 
-  const getCharacterStateInTx = (tx: DbExecutor, characterId: string): CharacterAssetState => {
-    const character = tx
-      .select()
-      .from(characters)
-      .where(eq(characters.id, characterId))
-      .get();
-    if (!character) throw new Error(`Character "${characterId}" was not found.`);
-    const mounts = tx
-      .select({
-        actionId: characterActions.actionId,
-        role: characterActions.role,
-      })
-      .from(characterActions)
-      .where(eq(characterActions.characterId, characterId))
-      .all();
-    return characterAssetStateSchema.parse({
-      characterId: character.id,
-      modelId: character.modelId,
-      customPortraitAssetId: character.customPortraitAssetId,
-      customThumbnailAssetId: character.customThumbnailAssetId,
-      idleBaseActionId: character.idleBaseActionId,
-      mounts,
-    });
-  };
-
-  const mountBuiltinDefaultsOnCharacter = (tx: DbExecutor, characterId: string): void => {
-    const builtins = tx
-      .select()
-      .from(avatarActions)
-      .where(eq(avatarActions.builtin, true))
-      .all();
-    const idleBase = builtins.find((action) => action.defaultRole === "idleBase");
-    tx.update(characters)
-      .set({
-        modelId: DEFAULT_MODEL_ID,
-        idleBaseActionId: idleBase?.id ?? null,
-        actionsInitialized: true,
-      })
-      .where(eq(characters.id, characterId))
-      .run();
-    for (const action of builtins) {
-      if (action.defaultRole === "idleBase") continue;
-      tx.insert(characterActions)
-        .values({
-          characterId,
-          actionId: action.id,
-          role: action.defaultRole === "idleVariation" ? "idleVariation" : "active",
-        })
-        .onConflictDoNothing()
-        .run();
-    }
-  };
-
   return {
     listAvatarModels: (): AvatarModel[] => {
       const rows = db
@@ -481,15 +321,10 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         .orderBy(asc(avatarModels.createdAt), asc(avatarModels.id))
         .all();
       return avatarModelListSchema.parse(
-        rows
-          .filter((row) => row.builtin ? row.name.length > 0 : true)
-          .map((row) => {
-            const { modelAssetId: _m, builtinPath: _b, sourceHash: _s, ...model } = fetchModelRow(
-              db,
-              row.id,
-            );
-            return model;
-          }),
+        rows.map(row => {
+          const { modelAssetId: _m, builtinPath: _b, sourceHash: _s, ...model } = fetchModelRow(db, row.id);
+          return model;
+        }),
       );
     },
 
@@ -508,11 +343,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
       db.transaction((tx) => {
         const now = new Date();
         insertReadyAssets(tx, input.newAssets, now);
-        const existing = tx
-          .select({ createdAt: avatarModels.createdAt })
-          .from(avatarModels)
-          .where(eq(avatarModels.id, DEFAULT_MODEL_ID))
-          .get();
         const row = {
           id: DEFAULT_MODEL_ID,
           builtin: true,
@@ -525,7 +355,7 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
           portraitAssetId: input.portraitAssetId,
           thumbnailAssetId: input.thumbnailAssetId,
           sourceHash: null,
-          createdAt: existing && existing.createdAt.getTime() > 0 ? existing.createdAt : now,
+          createdAt: now,
           updatedAt: now,
         };
         tx.insert(avatarModels)
@@ -540,7 +370,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
               builtinPath: row.builtinPath,
               portraitAssetId: row.portraitAssetId,
               thumbnailAssetId: row.thumbnailAssetId,
-              createdAt: row.createdAt,
               updatedAt: row.updatedAt,
             },
           })
@@ -565,9 +394,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         if (id === DEFAULT_MODEL_ID || model.builtin) {
           throw new Error("默认内置模型不可删除。");
         }
-        if (model.referenceCount > 0) {
-          throw new Error("模型正在被角色使用，请先更换模型。");
-        }
         const candidates = [
           model.modelAssetId,
           model.portraitAssetId,
@@ -577,103 +403,82 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         return deleteUnreferencedAssets(tx, candidates);
       }),
 
-    listAvatarActions: (): AvatarAction[] => {
-      const rows = db
-        .select({ id: avatarActions.id })
-        .from(avatarActions)
-        .orderBy(asc(avatarActions.createdAt), asc(avatarActions.id))
-        .all();
-      return avatarActionListSchema.parse(
-        rows.map((row) => {
-          const { defaultRole: _d, resources: _r, ...action } = fetchActionRow(db, row.id);
-          return action;
-        }),
-      );
+    enabledSharedActionIds: (characterId: string): string[] =>
+      db.select({ id: sharedActions.actionId }).from(sharedActions)
+        .where(eq(sharedActions.characterId, characterId))
+        .orderBy(asc(sharedActions.actionId)).all().map(row => row.id),
+
+    disabledActionKeys: (characterId: string, packageId: string, bodyType?: string) => ({
+      body: new Set(bodyType ? db.select({ id: disabledBodyActions.actionId }).from(disabledBodyActions)
+        .where(and(eq(disabledBodyActions.characterId, characterId), eq(disabledBodyActions.bodyType, bodyType)))
+        .all().map(row => row.id) : []),
+      pack: new Set(db.select({ key: disabledPackageActions.actionKey }).from(disabledPackageActions)
+        .where(and(eq(disabledPackageActions.characterId, characterId), eq(disabledPackageActions.packageId, packageId)))
+        .all().map(row => row.key)),
+    }),
+
+    setBuiltinAction: (characterId: string, packageId: string,
+      target: { bodyType: string; actionId: string } | { actionKey: string }, enabled: boolean) =>
+      db.transaction(tx => {
+        if (!tx.select({ id: characters.id }).from(characters).where(and(
+          eq(characters.id, characterId), eq(characters.packageId, packageId),
+        )).get()) throw new Error("当前形象已改变。");
+        if ("bodyType" in target) {
+          const t = disabledBodyActions;
+          if (!enabled) tx.insert(t).values({ characterId, ...target }).onConflictDoNothing().run();
+          else tx.delete(t).where(and(eq(t.characterId, characterId), eq(t.bodyType, target.bodyType),
+            eq(t.actionId, target.actionId))).run();
+        } else {
+          const t = disabledPackageActions;
+          if (!enabled) tx.insert(t).values({ characterId, packageId, ...target }).onConflictDoNothing().run();
+          else tx.delete(t).where(and(eq(t.characterId, characterId), eq(t.packageId, packageId),
+            eq(t.actionKey, target.actionKey))).run();
+        }
+      }),
+
+    setSharedAction: (characterId: string, packageId: string, actionId: string, enabled: boolean) =>
+      db.transaction(tx => {
+        const current = tx.select({ id: characters.id }).from(characters).where(and(
+          eq(characters.id, characterId), eq(characters.packageId, packageId),
+        )).get();
+        if (!current) throw new Error("人物包或动作不可用。");
+        fetchActionRow(tx, actionId);
+        if (enabled) tx.insert(sharedActions).values({ characterId, actionId }).onConflictDoNothing().run();
+        else tx.delete(sharedActions).where(and(eq(sharedActions.characterId, characterId),
+          eq(sharedActions.actionId, actionId))).run();
+      }),
+
+    listStoredAvatarActions: (ids?: string[]): StoredAvatarAction[] => {
+      if (ids?.length === 0) return [];
+      const rows = db.select().from(avatarActions)
+        .where(ids && inArray(avatarActions.id, ids))
+        .orderBy(asc(avatarActions.createdAt), asc(avatarActions.id)).all();
+      const files = new Map<string, StoredAvatarAction["resources"]>();
+      for (const { actionId, path, assetId, sha256 } of db.select({
+        actionId: avatarActionResources.actionId, path: avatarActionResources.path,
+        assetId: avatarActionResources.assetId, sha256: assets.sha256,
+      }).from(avatarActionResources).innerJoin(assets, eq(avatarActionResources.assetId, assets.id))
+        .where(ids && inArray(avatarActionResources.actionId, ids)).all()) {
+        const resources = files.get(actionId) ?? [];
+        resources.push({ path, assetId, sha256 });
+        files.set(actionId, resources);
+      }
+      const counts = new Map(db.select({ id: sharedActions.actionId, n: count() }).from(sharedActions)
+        .where(ids && inArray(sharedActions.actionId, ids)).groupBy(sharedActions.actionId).all()
+        .map(({ id, n }) => [id, n]));
+      return rows.map(({ createdAt: _created, updatedAt: _updated, ...row }) => ({
+        ...avatarActionSchema.parse({ ...row, referenceCount: counts.get(row.id) ?? 0 }),
+        resources: files.get(row.id) ?? [],
+      }));
     },
 
     fetchAvatarAction: (id: string): StoredAvatarAction => fetchActionRow(db, id),
-
-    syncBuiltinAvatarActions: (
-      actions: readonly BuiltinActionSeed[],
-      sourceLabel: string,
-    ): void => {
-      db.transaction((tx) => {
-        const now = new Date();
-        const activeIds = new Set(actions.map((action) => action.id));
-        const existingBuiltins = tx
-          .select({ id: avatarActions.id })
-          .from(avatarActions)
-          .where(eq(avatarActions.builtin, true))
-          .all();
-        const retiredIds = existingBuiltins
-          .map((row) => row.id)
-          .filter((id) => !activeIds.has(id));
-        if (retiredIds.length > 0) {
-          tx.update(characters)
-            .set({ idleBaseActionId: null })
-            .where(inArray(characters.idleBaseActionId, retiredIds))
-            .run();
-          tx.delete(characterActions)
-            .where(inArray(characterActions.actionId, retiredIds))
-            .run();
-          tx.delete(avatarActions)
-            .where(inArray(avatarActions.id, retiredIds))
-            .run();
-        }
-        for (const seed of actions) {
-          const existing = tx
-            .select({ id: avatarActions.id })
-            .from(avatarActions)
-            .where(eq(avatarActions.id, seed.id))
-            .get();
-          if (existing) {
-            tx.update(avatarActions)
-              .set({
-                key: seed.key,
-                playback: seed.playback,
-                sourceLabel,
-                defaultRole: seed.defaultRole,
-                updatedAt: now,
-              })
-              .where(eq(avatarActions.id, seed.id))
-              .run();
-          } else {
-            tx.insert(avatarActions)
-              .values({
-                id: seed.id,
-                builtin: true,
-                key: seed.key,
-                name: seed.name,
-                description: seed.description,
-                playback: seed.playback,
-                sourceLabel,
-                defaultRole: seed.defaultRole,
-                createdAt: now,
-                updatedAt: now,
-              })
-              .run();
-          }
-        }
-      });
-    },
-
-    registerAvatarAction: (input: RegisterActionInput): StoredAvatarAction =>
-      db.transaction((tx) => {
-        const now = new Date();
-        if (input.newAssets?.length) {
-          insertReadyAssets(tx, input.newAssets, now);
-        }
-        return registerActionInTx(tx, input, now);
-      }),
 
     registerImportedActionPack: (input: ImportActionPackDbInput): AvatarAction[] =>
       db.transaction((tx) => {
         const now = new Date();
         if (input.newAssets.length > 0) {
           insertReadyAssets(tx, input.newAssets, now);
-        }
-        if (input.mountToCharacterId) {
-          getCharacterStateInTx(tx, input.mountToCharacterId);
         }
         const registeredIds: string[] = [];
         for (const actionInput of input.actions) {
@@ -690,150 +495,33 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
             now,
           );
           registeredIds.push(action.id);
-          if (input.mountToCharacterId) {
-            tx.insert(characterActions)
-              .values({
-                characterId: input.mountToCharacterId,
-                actionId: action.id,
-                role: "active",
-              })
-              .onConflictDoNothing()
-              .run();
-          }
         }
         return registeredIds.map((actionId) => {
-          const { defaultRole: _d, resources: _r, ...action } = fetchActionRow(tx, actionId);
+          const { resources: _r, ...action } = fetchActionRow(tx, actionId);
           return action;
         });
       }),
 
     updateAvatarAction: (request: UpdateAvatarActionRequest): AvatarAction =>
       db.transaction((tx) => {
-        const existing = fetchActionRow(tx, request.id);
-        const nextPlayback: ActionPlayback =
-          request.blendSeconds !== undefined
-            ? { ...existing.playback, blendSeconds: request.blendSeconds }
-            : existing.playback;
         tx.update(avatarActions)
           .set({
             ...(request.name !== undefined ? { name: request.name } : {}),
             ...(request.description !== undefined ? { description: request.description } : {}),
-            playback: nextPlayback,
             updatedAt: new Date(),
           })
           .where(eq(avatarActions.id, request.id))
           .run();
-        const { defaultRole: _d, resources: _r, ...updated } = fetchActionRow(tx, request.id);
+        const { resources: _r, ...updated } = fetchActionRow(tx, request.id);
         return updated;
       }),
 
     deleteAvatarAction: (id: string): string[] =>
       db.transaction((tx) => {
         const action = fetchActionRow(tx, id);
-        if (action.builtin) {
-          throw new Error("内置动作不可删除。");
-        }
-        if (action.referenceCount > 0) {
-          throw new Error("动作正在被角色挂载，请先取消挂载。");
-        }
         const candidates = action.resources.map((resource) => resource.assetId);
         tx.delete(avatarActions).where(eq(avatarActions.id, id)).run();
         return deleteUnreferencedAssets(tx, candidates);
-      }),
-
-    getCharacterAssetState: (characterId: string): CharacterAssetState =>
-      getCharacterStateInTx(db, characterId),
-
-    fetchCharacterRuntimeInput: (characterId: string): CharacterRuntimeInput => {
-      const character = db
-        .select()
-        .from(characters)
-        .where(eq(characters.id, characterId))
-        .get();
-      if (!character) throw new Error(`Character "${characterId}" was not found.`);
-      const model = fetchModelRow(db, character.modelId);
-      const idleBaseAction = character.idleBaseActionId
-        ? fetchActionRow(db, character.idleBaseActionId)
-        : null;
-      const mountRows = db
-        .select({
-          actionId: characterActions.actionId,
-          role: characterActions.role,
-        })
-        .from(characterActions)
-        .where(eq(characterActions.characterId, characterId))
-        .all();
-      const mounts = mountRows.map((row) => ({
-        action: fetchActionRow(db, row.actionId),
-        role: row.role,
-      }));
-      return {
-        characterId: character.id,
-        model,
-        idleBaseAction,
-        mounts,
-      };
-    },
-
-    setCharacterModel: (characterId: string, modelId: string): void => {
-      fetchModelRow(db, modelId);
-      const result = db
-        .update(characters)
-        .set({ modelId, updatedAt: new Date() })
-        .where(eq(characters.id, characterId))
-        .run();
-      if (result.changes !== 1) throw new Error(`Character "${characterId}" was not found.`);
-    },
-
-    setCharacterActionMount: (
-      characterId: string,
-      actionId: string,
-      mounted: boolean,
-      role: CharacterActionRole = "active",
-    ): CharacterAssetState =>
-      db.transaction((tx) => {
-        getCharacterStateInTx(tx, characterId);
-        const action = fetchActionRow(tx, actionId);
-        if (!mounted) {
-          tx.delete(characterActions)
-            .where(
-              and(
-                eq(characterActions.characterId, characterId),
-                eq(characterActions.actionId, actionId),
-              ),
-            )
-            .run();
-        } else {
-          if (role === "idleVariation") {
-            validateIdleVariationPlayback(action.playback);
-          }
-          tx.insert(characterActions)
-            .values({ characterId, actionId, role })
-            .onConflictDoUpdate({
-              target: [characterActions.characterId, characterActions.actionId],
-              set: { role },
-            })
-            .run();
-        }
-        tx.update(characters)
-          .set({ updatedAt: new Date() })
-          .where(eq(characters.id, characterId))
-          .run();
-        return getCharacterStateInTx(tx, characterId);
-      }),
-
-    setCharacterIdleBase: (characterId: string, actionId: string | null): CharacterAssetState =>
-      db.transaction((tx) => {
-        getCharacterStateInTx(tx, characterId);
-        if (actionId !== null) {
-          const action = fetchActionRow(tx, actionId);
-          validateIdleBasePlayback(action.playback);
-        }
-        tx.update(characters)
-          .set({ idleBaseActionId: actionId, updatedAt: new Date() })
-          .where(eq(characters.id, characterId))
-          .run();
-        return getCharacterStateInTx(tx, characterId);
       }),
 
     setCharacterCustomPortrait: (
@@ -892,264 +580,5 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
           .run();
         return deleteUnreferencedAssets(tx, [current.customThumbnailAssetId]);
       }),
-
-    registerImportedCharacterPackage: (input: ImportCharacterFromPackageDbInput): string =>
-      db.transaction((tx) => {
-        const now = new Date();
-        insertReadyAssets(tx, input.newAssets, now);
-        const model = registerModelInTx(tx, input.model, now);
-        const characterId = randomUUID();
-        let idleBaseActionId: string | null = null;
-        const mounts: { actionId: string; role: CharacterActionRole }[] = [];
-
-        for (const actionInput of input.actions) {
-          const action = registerActionInTx(
-            tx,
-            {
-              key: actionInput.key,
-              name: actionInput.name,
-              description: actionInput.description,
-              playback: actionInput.playback,
-              sourceLabel: input.name,
-              resources: actionInput.resources,
-            },
-            now,
-          );
-          if (actionInput.mountRole === "idleBase") {
-            idleBaseActionId = action.id;
-          } else if (actionInput.mountRole === "idleVariation" || actionInput.mountRole === "active") {
-            mounts.push({ actionId: action.id, role: actionInput.mountRole });
-          }
-        }
-
-        if (input.inheritDefaultIdleVariations) {
-          const builtinVariations = tx
-            .select({ id: avatarActions.id })
-            .from(avatarActions)
-            .where(
-              and(
-                eq(avatarActions.builtin, true),
-                eq(avatarActions.defaultRole, "idleVariation"),
-              ),
-            )
-            .all();
-          for (const variation of builtinVariations) {
-            if (!mounts.some((mount) => mount.actionId === variation.id)) {
-              mounts.push({ actionId: variation.id, role: "idleVariation" });
-            }
-          }
-        }
-
-        tx.insert(characters)
-          .values({
-            id: characterId,
-            name: input.name,
-            packageId: DEFAULT_PACKAGE_ID,
-            modelId: model.id,
-            customPortraitAssetId: input.packagePortraitAssetId,
-            customThumbnailAssetId: input.packageThumbnailAssetId,
-            idleBaseActionId,
-            actionsInitialized: true,
-            portraitAssetId: null,
-            modelConfigId: null,
-            speechModelConfigId: null,
-            speechVoice: null,
-            useDefaultSpeechModel: true,
-            useDefaultSpeechVoice: true,
-            systemPrompt: input.systemPrompt,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run();
-
-        for (const mount of mounts) {
-          tx.insert(characterActions)
-            .values({
-              characterId,
-              actionId: mount.actionId,
-              role: mount.role,
-            })
-            .onConflictDoNothing()
-            .run();
-        }
-        return characterId;
-      }),
-
-    listActionsMountedForCharacterIds: (actionId: string): string[] =>
-      db
-        .select({ id: characters.id })
-        .from(characters)
-        .where(
-          or(
-            eq(characters.idleBaseActionId, actionId),
-            sql`exists (select 1 from ${characterActions} where ${characterActions.characterId} = ${characters.id} and ${characterActions.actionId} = ${actionId})`,
-          ),
-        )
-        .all()
-        .map((row) => row.id),
-
-    backfillLegacyPackagesAndCharacters: (): void => {
-      db.transaction((tx) => {
-        const now = new Date();
-        const packageMapping = new Map<
-          string,
-          {
-            modelId: string;
-            portraitAssetId: string | null;
-            thumbnailAssetId: string | null;
-            idleBaseActionId: string | null;
-            actionMounts: { actionId: string; role: CharacterActionRole }[];
-            inheritDefaultIdleVariations: boolean;
-          }
-        >();
-
-        const legacyPackages = tx
-          .select()
-          .from(characterPackages)
-          .where(eq(characterPackages.builtin, false))
-          .all();
-
-        for (const pack of legacyPackages) {
-          if (pack.manifest?.formatVersion !== 3) continue;
-          const resources = tx
-            .select()
-            .from(packageResources)
-            .where(eq(packageResources.packageId, pack.id))
-            .all();
-          const resourceMap = new Map(resources.map((resource) => [resource.path, resource.assetId]));
-          const modelAssetId = resourceMap.get(pack.manifest.model);
-          if (!modelAssetId) continue;
-
-          const model = registerModelInTx(
-            tx,
-            {
-              name: pack.manifest.name,
-              version: pack.manifest.version,
-              author: pack.manifest.author ?? null,
-              license: pack.manifest.license ?? null,
-              modelAssetId,
-              portraitAssetId: pack.portraitAssetId ?? null,
-              thumbnailAssetId: pack.thumbnailAssetId ?? null,
-              sourceHash: pack.sourceHash ?? null,
-            },
-            now,
-          );
-
-          const actions = tx
-            .select()
-            .from(packageActions)
-            .where(eq(packageActions.packageId, pack.id))
-            .all();
-          const variationKeys = new Set(pack.manifest.idle?.variations ?? []);
-          const idleBaseKey = pack.manifest.idle?.base;
-          let idleBaseActionId: string | null = null;
-          const actionMounts: { actionId: string; role: CharacterActionRole }[] = [];
-
-          for (const action of actions) {
-            if (!action.key || !action.playback) continue;
-            const actionPaths = [
-              ...packageAnimationFiles({ actions: [{ playback: action.playback }] }),
-              ...packageAudioFiles({ actions: [{ playback: action.playback }] }),
-              ...packageSubtitleFiles({ actions: [{ playback: action.playback }] }),
-              ...packageCameraFiles({ actions: [{ playback: action.playback }] }),
-            ];
-            const actionResources = actionPaths
-              .map((path) => {
-                const assetId = resourceMap.get(path);
-                return assetId ? { path, assetId } : null;
-              })
-              .filter((item): item is { path: string; assetId: string } => item !== null);
-            const registeredAction = registerActionInTx(
-              tx,
-              {
-                preferredId: action.id,
-                key: action.key,
-                name: action.name,
-                description: action.description,
-                playback: action.playback,
-                sourceLabel: pack.manifest.name,
-                resources: actionResources,
-              },
-              now,
-            );
-            if (idleBaseKey && action.key === idleBaseKey) {
-              idleBaseActionId = registeredAction.id;
-            } else if (variationKeys.has(action.key)) {
-              actionMounts.push({ actionId: registeredAction.id, role: "idleVariation" });
-            } else {
-              actionMounts.push({ actionId: registeredAction.id, role: "active" });
-            }
-          }
-
-          packageMapping.set(pack.id, {
-            modelId: model.id,
-            portraitAssetId: pack.portraitAssetId ?? null,
-            thumbnailAssetId: pack.thumbnailAssetId ?? null,
-            idleBaseActionId,
-            actionMounts,
-            inheritDefaultIdleVariations: pack.manifest.idle?.variations === undefined,
-          });
-        }
-
-        const uninitializedCharacters = tx
-          .select()
-          .from(characters)
-          .where(eq(characters.actionsInitialized, false))
-          .all();
-
-        const builtinVariations = tx
-          .select({ id: avatarActions.id })
-          .from(avatarActions)
-          .where(
-            and(
-              eq(avatarActions.builtin, true),
-              eq(avatarActions.defaultRole, "idleVariation"),
-            ),
-          )
-          .all();
-
-        for (const character of uninitializedCharacters) {
-          const migrated = packageMapping.get(character.packageId);
-          if (!migrated) {
-            mountBuiltinDefaultsOnCharacter(tx, character.id);
-            continue;
-          }
-          tx.update(characters)
-            .set({
-              modelId: migrated.modelId,
-              customPortraitAssetId: character.customPortraitAssetId ?? migrated.portraitAssetId,
-              customThumbnailAssetId:
-                character.customThumbnailAssetId ??
-                (character.customPortraitAssetId ? null : migrated.thumbnailAssetId),
-              idleBaseActionId: migrated.idleBaseActionId,
-              actionsInitialized: true,
-            })
-            .where(eq(characters.id, character.id))
-            .run();
-          for (const mount of migrated.actionMounts) {
-            tx.insert(characterActions)
-              .values({
-                characterId: character.id,
-                actionId: mount.actionId,
-                role: mount.role,
-              })
-              .onConflictDoNothing()
-              .run();
-          }
-          if (migrated.inheritDefaultIdleVariations) {
-            for (const variation of builtinVariations) {
-              tx.insert(characterActions)
-                .values({
-                  characterId: character.id,
-                  actionId: variation.id,
-                  role: "idleVariation",
-                })
-                .onConflictDoNothing()
-                .run();
-            }
-          }
-        }
-      });
-    },
   };
 }

@@ -123,6 +123,12 @@ namespace Katarune.Avatar.Tests
         [Test]
         public void BackgroundResourcesAreIncludedAndShaderCompiles()
         {
+            foreach (var entry in AvatarBackgroundCatalog.Entries)
+            {
+                var content = Resources.Load<Object>(entry.Path);
+                Assert.That(content, Is.Not.Null, entry.key);
+                Assert.That(entry.SceneType == AvatarSceneType.World, Is.EqualTo(content is GameObject), entry.key);
+            }
             var film = Resources.Load<Material>(AvatarBackgroundCatalog.Find("film").Path);
             Assert.That(film, Is.Not.Null);
             Assert.That(ShaderUtil.ShaderHasError(film.shader), Is.False);
@@ -130,7 +136,7 @@ namespace Katarune.Avatar.Tests
         }
 
         [Test]
-        public void ApricotRoomLoadsWithoutAnotherCameraOrAvatar()
+        public void LakesideBedroomLoadsWithoutAnotherCameraOrAvatar()
         {
             var room = Resources.Load<GameObject>(AvatarBackgroundCatalog.Find("apricot-room").Path);
             Assert.That(room, Is.Not.Null);
@@ -141,8 +147,12 @@ namespace Katarune.Avatar.Tests
             foreach (var mesh in meshes)
             {
                 Assert.That(mesh.GetComponent<MeshFilter>().sharedMesh, Is.Not.Null, mesh.name);
-                Assert.That(mesh.sharedMaterial, Is.Not.Null, mesh.name);
-                Assert.That(ShaderUtil.ShaderHasError(mesh.sharedMaterial.shader), Is.False, mesh.name);
+                foreach (var material in mesh.sharedMaterials)
+                {
+                    Assert.That(material, Is.Not.Null, mesh.name);
+                    Assert.That(ShaderUtil.ShaderHasError(material.shader), Is.False, mesh.name);
+                    Assert.That(material.renderQueue, Is.LessThan(2501), mesh.name);
+                }
             }
         }
 

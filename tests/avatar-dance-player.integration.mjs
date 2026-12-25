@@ -7,9 +7,9 @@ import { mkdir, readFile, writeFile, unlink, readdir, stat } from "node:fs/promi
 import { dirname, join, resolve } from "node:path";
 import { writePackageVrmaFixture } from "./packageVrmaFixture.mjs";
 
-const output = resolve(".test-dist/dance-player", String(Date.now()));
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/dance-player", String(Date.now()));
 await mkdir(output, { recursive: true });
-const executable = resolve(process.argv[2] ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const executable = resolve(process.argv[2] ?? process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const model = resolve("resources/characters/default-package/avatar/model.vrm");
 const motion = join(output, "three-second.vrma");
 await writePackageVrmaFixture(model, motion, false, [{ bone: "rightUpperArm", axis: [0, 0, 1], amplitude: .5 }]);
@@ -30,7 +30,9 @@ await writeFile(subtitles, "1\n00:00:00,000 --> 00:00:00,650\n第一句歌词\n\
 const silentId = randomUUID(), mediaId = randomUUID(), ordinaryId = randomUUID(), missingId = randomUUID(), nearEndId = randomUUID();
 const trackId = randomUUID(), headId = randomUUID();
 const pack = {
-  formatVersion: 3, id: randomUUID(), version: "1.0.0", model, idle: { variations: [] }, bindings: [],
+  descriptorVersion: 1, id: randomUUID(), version: "1.0.0", model, idle: { variations: [] }, bindings: [],
+  expressions: [{ key: "happy", source: "happy", name: "开心", description: "测试" }],
+  grants: { actions: ["head", "normal", "silent", "media", "missing", "near-end", "track"], expressions: ["happy"] },
   actions: [
     { id: headId, key: "head", name: "头部单次动作", description: "独立通道验收", playback: { kind: "oneShot", motion, layer: "head" } },
     { id: ordinaryId, key: "normal", name: "普通手势", description: "隔离验收素材", playback: { kind: "oneShot", motion: motion } },
@@ -140,8 +142,9 @@ try {
   assert.equal((await wait(message => message.type === "result" && message.id === repeatStopId)).ok, true);
   dialogue(nextRun, "after-old-stop");
   assert.equal((await delivery(nextRun, "after-old-stop")).delivery, "chat-only", "Stopping an older dance must not release the current performance's subtitle ownership");
-  await endRun(nextRun);
-  await wait(message => terminal(message) && message.id === nextDanceId);
+  await operation("bind-thread", "41");
+  assert.equal((await wait(message => terminal(message) && message.id === nextDanceId)).status, "cancelled",
+    "A chat dance must end with its owning thread");
   console.log("[dance-player] ordered introduction, exclusive delivery, late text suppression and explicit stop recovery passed");
 
   const silent = await operation("dance", silentId);
@@ -157,6 +160,10 @@ try {
 
   const manualMedia = await operation("desktop-action", mediaId);
   await delay(400);
+  await operation("bind-thread", "42");
+  await delay(200);
+  assert.ok(!messages.some(message => terminal(message) && message.id === manualMedia.id),
+    "A manual dance must survive a chat thread change");
   await operation("desktop-action", "unavailable-action", false);
   assert.ok(!messages.some(message => terminal(message) && message.id === manualMedia.id), "An invalid selection must leave the current dance playing");
   const manualTrack = await operation("desktop-action", trackId);
@@ -190,7 +197,7 @@ try {
   console.log("[dance-player] configured WAV and timed preset camera completed");
   const continuous = await operation("dance", trackId);
   await completed(continuous, trackId);
-  const invalidTrack = { ...pack, id: randomUUID(), actions: [{ ...pack.actions.at(-1), playback: { kind: "performance", motion: motion, camera: { kind: "track", file: join(output, "absent-camera.glb") } } }] };
+  const invalidTrack = { ...pack, grants: { actions: ["track"], expressions: [] }, id: randomUUID(), actions: [{ ...pack.actions.at(-1), playback: { kind: "performance", motion: motion, camera: { kind: "track", file: join(output, "absent-camera.glb") } } }] };
   await operation("validate-package", JSON.stringify(invalidTrack), false);
   console.log("[dance-player] audio-clock camera track completed; missing track rejects before package publication");
   const nearEnd = await operation("dance", nearEndId);
@@ -203,7 +210,7 @@ try {
   assert.equal(missing.status, "failed");
   assert.match(missing.error, /伴奏.*不可用/);
   assert.ok(!missing.error.includes(output), "Player errors must not expose managed file paths");
-  const invalid = { ...pack, id: randomUUID(), actions: [{ ...pack.actions[2], playback: { kind: "performance", motion: motion, audio: join(output, "absent.wav") } }] };
+  const invalid = { ...pack, grants: { actions: ["silent"], expressions: [] }, id: randomUUID(), actions: [{ ...pack.actions[2], playback: { kind: "performance", motion: motion, audio: join(output, "absent.wav") } }] };
   await operation("validate-package", JSON.stringify(invalid), false);
   const restored = await operation("dance", silentId);
   await completed(restored, silentId);

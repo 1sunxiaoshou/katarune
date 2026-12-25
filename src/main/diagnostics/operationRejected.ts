@@ -1,5 +1,5 @@
 import type * as z from "zod/mini";
-import { rejectionCodeSchema, type RejectionCode } from "../../shared/diagnostics";
+import { rejectionCodeSchema, type RejectionCode } from "../../shared/diagnostics.ts";
 
 const messages: Record<RejectionCode, string> = {
   "invalid-input": "请求参数无效，请检查后重试。",

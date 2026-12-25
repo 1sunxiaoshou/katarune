@@ -1,4 +1,6 @@
-import { mkdtemp, rm, writeFile, readdir } from "node:fs/promises";
+import { loadBodyLibrary } from "../src/main/characters/bodyLibrary";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,14 +8,17 @@ import {
   extractPackage,
   parsePackageManifest,
   readImageHeader,
+  validateAudioFileHeader,
   validatePackageSrt,
   validateCameraGlb,
+  validateVrmaFile,
+  validateVrmaGlb,
 } from "../src/main/characters/packageArchive";
 import { actionPackManifestSchema, isPackagePath, packageAnimationFiles, packageAudioFiles, packageSubtitleFiles, packageCameraFiles, primaryPlaybackFile } from "../src/shared/characterPackages";
 import { packageZip } from "./packageZip";
 
 const manifest = {
-  formatVersion: 3,
+  formatVersion: 4,
   name: "测试包",
   version: "1.0.0",
   portrait: "portrait.png",
@@ -41,6 +46,65 @@ async function extract(
   return extractPackage(archive, target, signal, progress);
 }
 describe("character package import boundary", () => {
+  it("validates normalized air data independently of body type and rejects legacy cuts", async () => {
+    const base = JSON.parse(await readFile("unity/KataruneAvatar/Assets/Katarune/Resources/OriginalMotion.json", "utf8"));
+    const parse = (bodyType: string, motion: unknown) => parsePackageManifest(JSON.stringify({
+      ...manifest, model: "avatar/model.prefab.bundle", bodyType,
+      native: {
+        packageId: "7d3c2d60-759a-40a9-8cc5-d6c64eb29aa7", platform: "StandaloneWindows64",
+        modelSha256: "a".repeat(64), motion,
+      },
+    }));
+    for (const type of ["girl", "loli", "lady"]) expect(() => parse(type, base)).not.toThrow();
+    for (const key of ["girlCuts", "girlHandoffs", "sprintStartExitFrame", "blends", "marionetteFeet"])
+      expect(() => parse("girl", { ...base, [key]: {} })).toThrow();
+    expect(() => parse("girl", { ...base, air: { ...base.air, walkAfter: 1 } })).toThrow();
+    expect(() => parse("girl", { ...base, air: { ...base.air, landingPhase: { run: -1, sprint: 0 } } })).toThrow();
+    expect(() => parse("girl", { ...base, air: { ...base.air, leftJump: {
+      run: [{ first: .1, end: .5 }, { first: .4, end: .9 }], walk: [],
+    } } })).toThrow();
+  });
+  it("checks the documented v4 example against the same parser used for installation", async () => {
+    const doc = await readFile("docs/角色包规范.md", "utf8");
+    const example = doc.split("## 2. 清单格式")[1]?.split("```json")[1]?.split("```")[0];
+    expect(parsePackageManifest(example ?? "").aiExpressions).toEqual(["smile"]);
+  });
+  it("preflights a ZIP without a Player and reports missing files and unresolved expressions together", async () => {
+    const { packGlb } = await import("./cameraGlbFixture.mjs");
+    const model = packGlb({
+      asset: { version: "2.0" }, nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ targets: [{ POSITION: 0 }] }] }],
+      extensions: { VRMC_vrm: { specVersion: "1.0", expressions: { custom: {
+        Smile: { morphTargetBinds: [{ node: 0, index: 0, weight: 1 }] },
+      } } } },
+    });
+    const directory = await mkdtemp(join(tmpdir(), "character-preflight-"));
+    directories.push(directory);
+    const zip = join(directory, "test.katarune-character");
+    const check = async (broken: boolean) => {
+      const config = { ...manifest, actions: [action("wave"), action("show", "performance")],
+        aiExpressions: [], expressions: [{
+          key: "smile", source: broken ? "Missing" : "Smile", name: "微笑", description: "仅手动",
+        }] };
+      await writeFile(zip, packageZip([
+        { name: "manifest.json", data: JSON.stringify(config) },
+        { name: "avatar.vrm", data: model },
+        { name: "portrait.png", data: await readFile("resources/characters/default-package/avatar/thumbnail.png") },
+        ...(broken ? [] : ["wave.vrma", "show.vrma"].map(name => ({ name, data: packGlb({ asset: { version: "2.0" } }) }))),
+      ]));
+      const result = spawnSync(process.execPath, ["scripts/dev-movement.mjs", "--check", zip, "--validate-only"],
+        { encoding: "utf8", env: { ...process.env, KATARUNE_AVATAR_PLAYER: join(directory, "absent.exe") } });
+      expect(result.status, result.stderr).toBe(broken ? 1 : 0);
+      return JSON.parse(result.stdout);
+    };
+    const defaults = (await loadBodyLibrary("resources/characters/body-types")).profiles.get("girl")!;
+    const inherited = defaults.actions.filter(action => action.interactive).map(action => action.key);
+    expect(await check(false)).toMatchObject({ ok: true, bindings: [{ matched: true }],
+      ai: { actions: ["wave", ...inherited], performances: ["show"], expressions: [] } });
+    expect(await check(true)).toMatchObject({ ok: false, ai: null, errors: expect.arrayContaining([
+      expect.stringContaining("wave.vrma"), expect.stringContaining("show.vrma"), expect.stringContaining("Missing"),
+    ]) });
+    expect(await readdir(directory)).toEqual(["test.katarune-character"]);
+  });
   const action = (key: string, kind = "oneShot", extra = {}) => ({ key, name: key, description: "测试动作", playback: { kind, motion: `${key}.vrma`, ...extra } });
   it("uses one catalog for idle, bindings and actions, with stable keys independent of labels", () => {
     const pack = parsePackageManifest(JSON.stringify({ ...manifest,
@@ -50,6 +114,62 @@ describe("character package import boundary", () => {
     expect(pack.bindings?.greet).toBe("wave");
     expect(packageAnimationFiles(pack)).toEqual(["idle.vrma", "shift.vrma", "wave.vrma", "think.vrma", "enter.vrma", "exit.vrma"]);
     expect(() => parsePackageManifest(JSON.stringify({ ...pack, actions: pack.actions.map(a => ({ ...a, name: "同名显示名称" })) }))).not.toThrow();
+  });
+  it("only opts into room movement through a calibrated independent body loop", () => {
+    const walk = { action: "walk", metersPerSecond: 1.1 };
+    const calibration = { height: 1.4, radius: 0.21, standingRootY: 0.027 };
+    const body = { ...calibration, walk };
+    const parse = (value: unknown, movement = action("walk", "loop")) => parsePackageManifest(JSON.stringify({
+      ...manifest, body: value, idle: { base: "idle" },
+      actions: [action("idle", "loop"), movement],
+    }));
+    expect(parse(undefined).body).toBeUndefined();
+    expect(parse(calibration).body).toEqual(calibration);
+    expect(parse(body).body).toEqual(body);
+    for (const invalid of [
+      { ...body, radius: 0.25, height: 0.5 },
+      { ...body, standingRootY: 2.01 },
+      { ...body, radius: -0.1 },
+      { ...body, walk: { ...walk, action: "missing" } },
+      { ...body, walk: { ...walk, action: "idle" } },
+      { ...body, walk: { ...walk, metersPerSecond: 0 } },
+      { ...body, walk: { ...walk, metersPerSecond: 3.1 } },
+      { ...body, script: "unknown" },
+    ]) expect(() => parse(invalid)).toThrow();
+    for (const movement of [
+      action("walk"), action("walk", "performance"), action("walk", "loop", { layer: "upperBody" }),
+      action("walk", "loop", { enter: "start.vrma" }), action("walk", "loop", { exit: "stop.vrma" }),
+    ]) expect(() => parse(body, movement)).toThrow();
+  });
+  it("validates grounding, distinct movement loops and stride distances", () => {
+    const stride = { cycleMeters: 1.26 };
+    const walk = { action: "walk", metersPerSecond: 1.1, stride };
+    const run = { action: "run", metersPerSecond: 4, stride };
+    const pose = { action: "wave", left: 1, right: 0.2 };
+    const grounding = { ankleHeight: 0.1,
+      maxPelvisOffset: 0.09, poses: [pose] };
+    const body = { standingRootY: 0.027, height: 1.4, radius: 0.21, walk, gaits: [run], grounding };
+    const parse = (change: Record<string, unknown>) => parsePackageManifest(JSON.stringify({
+      ...manifest, body: { ...body, ...change }, idle: { base: "idle" },
+      actions: [action("idle", "loop"), action("walk", "loop"), action("run", "loop"),
+        action("wave"), action("nod", "oneShot", { layer: "head" }), action("show", "performance")],
+    }));
+    expect(parse({}).body).toEqual(body);
+    const minimal = {
+      walk: { ...walk, stride: { cycleMeters: 1.26 } },
+      grounding: { ankleHeight: 0.1, maxPelvisOffset: 0.09 },
+    };
+    expect(parse(minimal).body).toMatchObject(minimal);
+    for (const change of [
+      { left: [0.46, 0.94] }, { cycleMeters: 0 }, { cycleMeters: 10 },
+    ]) expect(() => parse({ walk: { ...walk, stride: { ...stride, ...change } } })).toThrow();
+    for (const change of [
+      { toeLift: 0.01 }, { halfWidth: 0.04 }, { maxPelvisOffset: 0.6 }, { poses: [pose, pose] },
+      { poses: [{ ...pose, left: -1 }] }, { poses: [{ ...pose, right: 1.1 }] },
+      ...["run", "walk", "nod", "idle", "show", "unknown"].map(action => ({ poses: [{ ...pose, action }] })),
+    ]) expect(() => parse({ grounding: { ...grounding, ...change } })).toThrow();
+    for (const gaits of [[walk], [run, run], [{ ...run, metersPerSecond: 9 }], [{ ...run, action: "wave" }]])
+      expect(() => parse({ gaits })).toThrow();
   });
   it("rejects dangling, duplicate and incompatible references", () => {
     const actions = [action("idle", "loop"), action("wave"), action("show", "performance")];
@@ -276,5 +396,50 @@ describe("character package import boundary", () => {
     expect(() => validatePackageSrt(new Uint8Array([255]))).toThrow(/UTF-8/);
     expect(() => validatePackageSrt(Buffer.alloc(1024 ** 2 + 1))).toThrow(/1 MiB/);
     expect(() => validatePackageSrt(Buffer.from(Array.from({ length: 4097 }, () => cue).join("\n\n")))).toThrow(/4096/);
+  });
+  it("validates basic VRMA 1.0 GLB headers and rejects malformed or external-uri files", async () => {
+    const { packGlb } = await import("./cameraGlbFixture.mjs");
+    const valid = packGlb({
+      asset: { version: "2.0" },
+      animations: [{ name: "Wave", channels: [], samplers: [] }],
+      extensions: { VRMC_vrm_animation: { specVersion: "1.0" } },
+    });
+    expect(() => validateVrmaGlb(valid)).not.toThrow();
+    const dir = await mkdtemp(join(tmpdir(), "katarune-vrma-test-"));
+    directories.push(dir);
+    const validPath = join(dir, "wave.vrma");
+    await writeFile(validPath, valid);
+    await expect(validateVrmaFile(validPath, valid.length)).resolves.toBeUndefined();
+
+    const invalidCases = [
+      Buffer.from("plain text not glb"),
+      packGlb({ asset: { version: "2.0" }, animations: [{}] }),
+      packGlb({ asset: { version: "2.0" }, animations: [], extensions: { VRMC_vrm_animation: { specVersion: "1.0" } } }),
+      packGlb({
+        asset: { version: "2.0" },
+        animations: [{}],
+        extensions: { VRMC_vrm_animation: { specVersion: "1.0" } },
+        buffers: [{ byteLength: 4, uri: "external.bin" }],
+      }),
+    ];
+    for (const [index, bytes] of invalidCases.entries()) {
+      expect(() => validateVrmaGlb(bytes)).toThrow(/VRMA/);
+      const badPath = join(dir, `bad-${index}.vrma`);
+      await writeFile(badPath, bytes);
+      await expect(validateVrmaFile(badPath, bytes.length)).rejects.toThrow(/VRMA/);
+    }
+  });
+  it("validates basic audio file headers by extension", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "katarune-audio-test-"));
+    directories.push(dir);
+    const wavPath = join(dir, "track.wav");
+    await writeFile(wavPath, Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt "));
+    await expect(validateAudioFileHeader(wavPath, ".wav")).resolves.toBeUndefined();
+    const mp3Path = join(dir, "track.mp3");
+    await writeFile(mp3Path, Buffer.from("ID3\x03\x00\x00\x00\x00\x00\x00"));
+    await expect(validateAudioFileHeader(mp3Path, ".mp3")).resolves.toBeUndefined();
+    const fakeMp3Path = join(dir, "fake.mp3");
+    await writeFile(fakeMp3Path, Buffer.from("not an audio file"));
+    await expect(validateAudioFileHeader(fakeMp3Path, ".mp3")).rejects.toThrow(/配乐/);
   });
 });

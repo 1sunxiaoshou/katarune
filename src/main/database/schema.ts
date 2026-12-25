@@ -46,7 +46,7 @@ export const assets = sqliteTable(
     check("assets_status_check", sql`${table.status} in ('ready', 'missing')`),
     check(
       "assets_kind_check",
-      sql`${table.kind} in ('character_portrait', 'character_vrm', 'character_animation', 'character_audio', 'character_subtitle', 'character_camera', 'chat_attachment')`,
+      sql`${table.kind} in ('character_portrait', 'character_vrm', 'character_prefab', 'character_animation', 'character_audio', 'character_subtitle', 'character_camera', 'chat_attachment')`,
     ),
     check(
       "assets_ready_metadata_check",
@@ -161,22 +161,14 @@ export const avatarActions = sqliteTable(
   "avatar_actions",
   {
     id: text("id").primaryKey(),
-    builtin: integer("builtin", { mode: "boolean" }).notNull().default(false),
     key: text("key").notNull(),
     name: text("name").notNull(),
     description: text("description").notNull(),
     playback: text("playback", { mode: "json" }).$type<import("../../shared/characterPackages").ActionPlayback>().notNull(),
     sourceLabel: text("source_label"),
-    defaultRole: text("default_role", { enum: ["active", "idleBase", "idleVariation"] }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
-  (table) => [
-    check(
-      "avatar_actions_default_role_check",
-      sql`${table.defaultRole} is null or ${table.defaultRole} in ('active', 'idleBase', 'idleVariation')`,
-    ),
-  ],
 );
 
 export const avatarActionResources = sqliteTable(
@@ -192,17 +184,24 @@ export const avatarActionResources = sqliteTable(
   ],
 );
 
+// Recovery always uses characters.packageId and the committed action tables.
+// A prepared revision is never read as the active binding on restart.
+export const pendingAvatarChanges = sqliteTable("pending_avatar_changes", {
+  id: text("id").primaryKey(),
+  characterId: text("character_id").notNull().unique().references(() => characters.id, { onDelete: "cascade" }),
+  packageId: text("package_id").notNull().references(() => characterPackages.id, { onDelete: "restrict" }),
+  version: text("version").notNull(),
+  actionId: text("action_id"),
+});
+
 export const characters = sqliteTable(
   "characters",
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     packageId: text("package_id").notNull().default("builtin:default").references(() => characterPackages.id, { onDelete: "restrict" }),
-    modelId: text("model_id").notNull().default("builtin:default").references(() => avatarModels.id, { onDelete: "restrict" }),
     customPortraitAssetId: text("custom_portrait_asset_id").references(() => assets.id, { onDelete: "restrict" }),
     customThumbnailAssetId: text("custom_thumbnail_asset_id").references(() => assets.id, { onDelete: "restrict" }),
-    idleBaseActionId: text("idle_base_action_id").references(() => avatarActions.id, { onDelete: "set null" }),
-    actionsInitialized: integer("actions_initialized", { mode: "boolean" }).notNull().default(false),
     portraitAssetId: text("portrait_asset_id").references(() => assets.id, {
       onDelete: "restrict",
     }),
@@ -235,19 +234,25 @@ export const characters = sqliteTable(
   ],
 );
 
-export const characterActions = sqliteTable(
-  "character_actions",
-  {
-    characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
-    actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "restrict" }),
-    role: text("role", { enum: ["active", "idleVariation"] }).notNull().default("active"),
-  },
-  (table) => [
-    primaryKey({ columns: [table.characterId, table.actionId] }),
-    index("character_actions_action_id_idx").on(table.actionId),
-    check("character_actions_role_check", sql`${table.role} in ('active', 'idleVariation')`),
-  ],
-);
+export const disabledBodyActions = sqliteTable("character_disabled_body_actions", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  bodyType: text("body_type").notNull(),
+  actionId: text("action_id").notNull(),
+}, table => [primaryKey({ columns: [table.characterId, table.bodyType, table.actionId] })]);
+
+export const disabledPackageActions = sqliteTable("character_disabled_package_actions", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  packageId: text("package_id").notNull().references(() => characterPackages.id, { onDelete: "cascade" }),
+  actionKey: text("action_key").notNull(),
+}, table => [primaryKey({ columns: [table.characterId, table.packageId, table.actionKey] }), index("disabled_package_actions_package_idx").on(table.packageId)]);
+
+export const sharedActions = sqliteTable("character_shared_actions", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  actionId: text("action_id").notNull().references(() => avatarActions.id, { onDelete: "cascade" }),
+}, table => [
+  primaryKey({ columns: [table.characterId, table.actionId] }),
+  index("shared_actions_action_idx").on(table.actionId),
+]);
 
 export const liveSettings = sqliteTable("live_settings", {
   id: integer("id").primaryKey(),

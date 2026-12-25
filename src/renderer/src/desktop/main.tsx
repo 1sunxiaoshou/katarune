@@ -27,6 +27,7 @@ import {
 import type {
   AvatarDesktopApi,
   DesktopCommand,
+  DesktopMoveInput,
   DesktopSnapshot,
 } from "../../../shared/avatarDesktop";
 import { Button } from "@/components/ui/button";
@@ -62,7 +63,7 @@ function Icon({
 }: {
   label: string;
   children: ReactNode;
-  onClick: () => void;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   active?: boolean;
   disabled?: boolean;
 }) {
@@ -179,19 +180,128 @@ function Desktop() {
   const panelRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const exit = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && state?.inputOpen && !event.isComposing) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      if (state?.inputOpen) {
         event.preventDefault();
         command("input", "close");
         return;
       }
-      if (event.key === "Escape" && state?.mode === "immersive") {
+      if (state?.panelPhase && state.panelPhase !== "closed") {
+        event.preventDefault();
+        command("close-panel");
+        return;
+      }
+      if (state?.adjusting) {
+        event.preventDefault();
+        command("adjust");
+        return;
+      }
+      if (state?.mode === "immersive") {
         event.preventDefault();
         command("mode", "desktop");
       }
     };
     window.addEventListener("keydown", exit, true);
     return () => window.removeEventListener("keydown", exit, true);
-  }, [state?.mode, state?.inputOpen]);
+  }, [state?.mode, state?.inputOpen, state?.panelPhase, state?.adjusting]);
+  useEffect(() => {
+    if (
+      surface !== "capsule" ||
+      state?.mode !== "immersive" ||
+      !state.adjusting ||
+      state.inputOpen
+    )
+      return;
+    const keys = new Set([
+      "KeyW",
+      "KeyA",
+      "KeyS",
+      "KeyD",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "ShiftLeft",
+      "ShiftRight",
+      "ControlLeft",
+      "ControlRight",
+      "Space",
+    ]);
+    const pressed = new Set<string>();
+    let walkToggleSeq = 0;
+    let jumpSeq = 0;
+    let ctrlDownAt = 0;
+    let lastPayload = "";
+    const send = () => {
+      const x =
+        (pressed.has("KeyD") || pressed.has("ArrowRight") ? 1 : 0) -
+        (pressed.has("KeyA") || pressed.has("ArrowLeft") ? 1 : 0);
+      const z =
+        (pressed.has("KeyW") || pressed.has("ArrowUp") ? 1 : 0) -
+        (pressed.has("KeyS") || pressed.has("ArrowDown") ? 1 : 0);
+      const moveInput: DesktopMoveInput = {
+        x,
+        z,
+        sprint: pressed.has("ShiftLeft") || pressed.has("ShiftRight"),
+        walkHeld: pressed.has("ControlLeft") || pressed.has("ControlRight"),
+        walkToggleSeq,
+        jumpSeq,
+      };
+      const serialized = JSON.stringify(moveInput);
+      if (serialized === lastPayload) return;
+      lastPayload = serialized;
+      void window.avatarDesktop.command({ operation: "move-input", moveInput });
+    };
+    const isTextTarget = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || isTextTarget(event.target) || !keys.has(event.code))
+        return;
+      event.preventDefault();
+      if (event.repeat) return;
+      const hadCtrl = pressed.has("ControlLeft") || pressed.has("ControlRight");
+      pressed.add(event.code);
+      if (
+        !hadCtrl &&
+        (event.code === "ControlLeft" || event.code === "ControlRight")
+      ) {
+        ctrlDownAt = performance.now();
+      }
+      if (event.code === "Space") jumpSeq = (jumpSeq + 1) % 1_000_000;
+      send();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!keys.has(event.code) || !pressed.has(event.code)) return;
+      event.preventDefault();
+      pressed.delete(event.code);
+      if (
+        (event.code === "ControlLeft" || event.code === "ControlRight") &&
+        !pressed.has("ControlLeft") &&
+        !pressed.has("ControlRight") &&
+        performance.now() - ctrlDownAt < 250
+      ) {
+        walkToggleSeq = (walkToggleSeq + 1) % 1_000_000;
+      }
+      send();
+    };
+    const releaseAll = () => {
+      if (!pressed.size) return;
+      pressed.clear();
+      send();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", releaseAll);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", releaseAll);
+      releaseAll();
+    };
+  }, [state?.mode, state?.adjusting, state?.inputOpen]);
   useEffect(() => {
     let receivedUpdate = false;
     const off = window.avatarDesktop.subscribe((snapshot) => {
@@ -201,13 +311,8 @@ function Desktop() {
     void window.avatarDesktop.getState().then((snapshot) => {
       if (!receivedUpdate) setState(snapshot);
     });
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) command("close-panel");
-    };
-    window.addEventListener("keydown", esc);
     return () => {
       off();
-      window.removeEventListener("keydown", esc);
     };
   }, []);
   useLayoutEffect(() => {
@@ -277,11 +382,11 @@ function Desktop() {
             <MessageCircle />
           </Icon>
         </span>
-        <CapsuleComposer key={state.textSessionId} open={state.inputOpen} sessionId={state.textSessionId} />
+        <CapsuleComposer open={state.inputOpen} sessionId={state.textSessionId} />
         <Icon
           label={state.status.voice?.desired ? "关闭麦克风" : "开启麦克风"}
-          disabled={!ready}
-          active={!!state.status.voice?.desired}
+          disabled={!ready || !state.textSessionId}
+          active={!!state.textSessionId && !!state.status.voice?.desired}
           onClick={() => command("voice")}
         >
           <span
@@ -307,7 +412,7 @@ function Desktop() {
           </span>
         </Icon>
         <span className="capsule-extra capsule-actions" inert={state.compact || state.inputOpen}>
-          {state.status.phase === "error" ? (
+          {state.status.phase === "error" || state.status.failedBinding ? (
             <Icon
               label={`重试：${error ?? "连接失败"}`}
               onClick={() => command("retry")}
@@ -318,14 +423,21 @@ function Desktop() {
             <Icon
               label={
                 ready
-                  ? state.adjusting
-                    ? "退出位置调整"
-                    : "调整位置"
+                  ? state.mode === "immersive"
+                    ? state.adjusting
+                      ? "退出角色控制"
+                      : "控制角色"
+                    : state.adjusting
+                      ? "退出位置调整"
+                      : "调整位置"
                   : "正在连接"
               }
-              disabled={!ready || state.mode === "immersive"}
+              disabled={!ready}
               active={state.adjusting}
-              onClick={() => command("adjust")}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                command("adjust");
+              }}
             >
               {ready ? <Move /> : <LoaderCircle className="animate-spin" />}
             </Icon>
@@ -406,8 +518,8 @@ function Desktop() {
                 onChange={(value) => command("camera-view", value)} />
             </div>
             <div className="control-row">
-              <span>背景</span>
-              <Choice label="背景" active={state.panelPhase === "open"}
+              <span>场景</span>
+              <Choice label="场景" active={state.panelPhase === "open"}
                 value={p?.backgroundId ?? state.backgroundId}
                 options={AVATAR_BACKGROUND_OPTIONS.map(option => ({ id: option.value, name: option.label }))}
                 onChange={(value) => command("background", value)} />
@@ -428,7 +540,8 @@ function Desktop() {
                     className={`expression-icon expression-icon-${Object.hasOwn(affects, affect) ? affect : "neutral"}`}
                     aria-hidden="true"
                   />
-                  {affects[affect] ?? affect}
+                  <span className="truncate">{state.capabilities?.expressionOptions?.find(item => item.key === affect)?.name ??
+                    (Object.hasOwn(affects, affect) ? affects[affect] : affect)}</span>
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -502,15 +615,29 @@ function Desktop() {
         </>
       ) : (
         <div className="shortcuts">
-          {([
-            ["显示／隐藏控制器", "F1"],
-            ["关闭面板／退出调整", "Esc"],
-            ["退出沉浸模式", "Esc"],
-            ["旋转角色", <><span className="mouse-icon mouse-left-click" aria-hidden="true" /><Move /></>, "鼠标左键拖动"],
-            ["移动角色", <><span className="mouse-icon mouse-middle-click" aria-hidden="true" /><Move /></>, "鼠标中键拖动"],
-            ["缩放角色", <span className="mouse-icon mouse-scroll" aria-hidden="true" />, "鼠标滚轮"],
-            ["移动控制器", <><span className="mouse-icon mouse-left-click" aria-hidden="true" /><Move /></>, "鼠标左键拖动"],
-          ] as [string, ReactNode, string?][]).map(([label, key, keyLabel]) => (
+          {((state.mode === "immersive"
+            ? [
+                ["显示／隐藏控制器", "F1"],
+                ["退出控制／沉浸模式", "Esc"],
+                ["移动角色", "W A S D"],
+                ["突进／持续冲刺", "点按／按住 Shift"],
+                ["慢走", "Ctrl"],
+                ["跳跃", "Space"],
+                ...(p?.sceneType === "world"
+                  ? [["开关自主漫步", "G"], ["前往画面中心地面", "鼠标右键"]]
+                  : []),
+                ["转动视角", "移动鼠标"],
+                ["缩放视角", <span className="mouse-icon mouse-scroll" aria-hidden="true" />, "鼠标滚轮"],
+              ]
+            : [
+                ["显示／隐藏控制器", "F1"],
+                ["关闭面板／退出调整", "Esc"],
+                ["退出沉浸模式", "Esc"],
+                ["旋转角色", <><span className="mouse-icon mouse-left-click" aria-hidden="true" /><Move /></>, "鼠标左键拖动"],
+                ["移动角色", <><span className="mouse-icon mouse-middle-click" aria-hidden="true" /><Move /></>, "鼠标中键拖动"],
+                ["缩放角色", <span className="mouse-icon mouse-scroll" aria-hidden="true" />, "鼠标滚轮"],
+                ["移动控制器", <><span className="mouse-icon mouse-left-click" aria-hidden="true" /><Move /></>, "鼠标左键拖动"],
+              ]) as [string, ReactNode, string?][]).map(([label, key, keyLabel]) => (
             <div key={label}>
               <span>{label}</span>
               <kbd aria-label={keyLabel}>{key}</kbd>
