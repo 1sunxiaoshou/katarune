@@ -23,7 +23,7 @@ function fixture() {
   writeFileSync(join(root, "live-media/manifest.json"), JSON.stringify({ ffmpeg: { sha256: "fixture" }, mediamtx: { sha256: "fixture" } }));
   mkdirSync(join(root, "avatar/MonoBleedingEdge"));
   mkdirSync(join(root, "avatar/KataruneAvatar_Data"));
-  const manifest = JSON.stringify({ formatVersion: 3, model: "avatar/model.vrm", portrait: "portrait.png", actions: [] });
+  const manifest = JSON.stringify({ formatVersion: 4, model: "avatar/model.vrm", portrait: "portrait.png", actions: [] });
   writeFileSync(join(root, "characters/default-package/manifest.json"), manifest);
   return root;
 }
@@ -76,7 +76,7 @@ describe("Windows packaged resources", () => {
     expect(verify(root).stderr).toContain("model.onnx");
     writeFileSync(join(root, "asr/silero-vad/model.onnx"), "fixture");
     writeFileSync(join(root, "characters/default-package/manifest.json"), JSON.stringify({
-      formatVersion: 3, model: "avatar/model.vrm", portrait: "portrait.png",
+      formatVersion: 4, model: "avatar/model.vrm", portrait: "portrait.png",
       actions: [{ key: "idle", playback: { kind: "loop", motion: "Motions/idle.vrma" } }] }));
     expect(verify(root).stderr).toContain("idle.vrma");
   });
@@ -86,7 +86,7 @@ describe("Windows packaged resources", () => {
     mkdirSync(join(runtime, "Dances"));
     for (const file of ["dance.vrma", "music.wav", "lyrics.srt", "camera.glb"]) writeFileSync(join(runtime, "Dances", file), "fixture");
     writeFileSync(join(root, "characters/default-package/manifest.json"), JSON.stringify({
-      formatVersion: 3, model: "avatar/model.vrm", portrait: "portrait.png",
+      formatVersion: 4, model: "avatar/model.vrm", portrait: "portrait.png",
       actions: [{ id: "dance", name: "舞蹈", playback: {
         kind: "performance", motion: "Dances/dance.vrma", audio: "Dances/music.wav", subtitles: "Dances/lyrics.srt", camera: { kind: "track", file: "Dances/camera.glb" } } }] }));
     expect(verify(root).status).toBe(0);
@@ -142,12 +142,13 @@ describe("Windows release versions", () => {
       mkdirSync(join(root, "app"), { recursive: true });
       copyFileSync(join(root, "package.json"), join(root, "app/package.json"));
       await createPackage(join(root, "app"), join(root, "app.asar"));
-      const feed = { provider: "github", ...github, updaterCacheDirName: "katarune-updater" };
+      const feed = { provider: "github", ...github, updaterCacheDirName: "katarune-runtime-v1-updater" };
       ${setup}
       writeFileSync(join(root, "app-update.yml"), JSON.stringify(feed));
       verifyWindowsPayloadVersion(root, readReleasePackage(root));
     `, root);
     expect(check().status).toBe(0);
+    expect(check('feed.updaterCacheDirName = "katarune-updater";').stderr).toContain("invalid update configuration");
     expect(check('feed.repo = "other";').stderr).toContain("invalid update configuration");
     writeFileSync(playerVersionPath, "1.2.2\n");
     expect(check().stderr).toContain("Unity Player version is stale");

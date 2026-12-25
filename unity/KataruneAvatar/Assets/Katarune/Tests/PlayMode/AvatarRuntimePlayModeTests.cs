@@ -148,7 +148,7 @@ namespace Katarune.Avatar.Tests
             var visuals = gameObject.AddComponent<AvatarVisualController>();
             visuals.Configure();
             var session = new AvatarRuntimeSession(
-                new UniVrmAvatarLoader(visuals, motions),
+                new AvatarModelLoader(visuals, motions),
                 sceneRig,
                 behavior,
                 visuals,

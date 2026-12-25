@@ -1,3 +1,4 @@
+import { applyCharacterChange } from "../characters/applyCharacterChange";
 import { OperationRejected, parseRequest } from "../diagnostics/operationRejected";
 import { diagnosticIpcMain } from "../diagnostics/ipc";
 import { openFiles } from "../fileDialogs";
@@ -24,21 +25,7 @@ export function registerCharacterPackageHandlers(
     characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage,
     commit: () => void, changedActionId?: string,
   ) {
-    const apply = (from: RuntimeCharacterPackage, to: RuntimeCharacterPackage) => changedActionId
-      ? avatar.updateAction(characterId, from, to, changedActionId)
-      : avatar.switchPackage(characterId, to);
-    await apply(previous, candidate);
-    try {
-      commit();
-    } catch (error) {
-      try {
-        await apply(candidate, previous);
-      } catch {
-        // Never leave unsaved grants active if the previous assets also failed to load.
-        if (avatar.status.binding?.characterId === characterId) avatar.stop();
-      }
-      throw error;
-    }
+    return applyCharacterChange(db, avatar, characterId, previous, candidate, commit, changedActionId);
   }
   diagnosticIpcMain.handle(CHARACTER_ASSET_CHANNELS.listActions, (_event, value: unknown) => {
     const { characterId, packageId } = parseRequest(actionScopeSchema, value);

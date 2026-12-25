@@ -5,6 +5,37 @@ namespace Katarune.Avatar.Tests
 {
     public sealed class AvatarSceneRigTests
     {
+        [Test]
+        public void LocalDirectionWinsAndRemoteEdgesAreConsumedOnce()
+        {
+            var input = new AvatarMovementInput();
+            var pressed = new AvatarMovementInput.Remote { x = 3, z = 4, sprint = true, walkToggleSeq = 1, jumpSeq = 1 };
+            input.Receive(pressed, true);
+            pressed.sprint = false;
+            input.Receive(pressed, true);
+            var first = input.Sample(Vector2.left, false, true, false, false);
+            Assert.That(first.direction, Is.EqualTo(Vector2.left));
+            Assert.That(first.sprint && !first.walk && first.jump);
+            input.Receive(pressed, true);
+            var next = input.Sample(Vector2.zero, false, false, false, false);
+            Assert.That(next.direction.magnitude, Is.EqualTo(1).Within(.0001f));
+            Assert.That(next.walk && !next.sprint && !next.jump);
+        }
+
+        [Test]
+        public void DanceAndLiveSuppressionConsumeEdgesWithoutReplayingOnRelease()
+        {
+            var input = new AvatarMovementInput();
+            input.Receive(new() { z = 1, sprint = true, jumpSeq = 1 }, true);
+            input.Suspend();
+            input.Receive(new() { sprint = true, jumpSeq = 2, walkToggleSeq = 1 }, false);
+            input.Receive(new() { jumpSeq = 2, walkToggleSeq = 1 }, true);
+            Assert.That(input.Sample(Vector2.zero, false, false, false, false),
+                Is.EqualTo((Vector2.zero, false, false, false)));
+            input.Receive(new() { jumpSeq = 3 }, true);
+            Assert.That(input.Sample(Vector2.zero, false, false, false, false).jump);
+        }
+
         [TestCase(1800f)]
         [TestCase(-1800f)]
         public void ContinuousOrbitNeverReversesAcrossHalfTurn(float rate)
@@ -145,6 +176,32 @@ namespace Katarune.Avatar.Tests
             }
             finally
             {
+                Object.DestroyImmediate(cameraObject);
+            }
+        }
+
+        [Test]
+        public void EndingRetiredDanceCannotReattachThePreviousModel()
+        {
+            var cameraObject = new GameObject("Handoff camera", typeof(Camera));
+            var rig = cameraObject.AddComponent<AvatarSceneRig>();
+            var first = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var next = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                rig.Configure(true);
+                rig.Frame(first);
+                var saved = rig.CaptureFraming();
+                rig.SetDanceCamera("center");
+                rig.Frame(next);
+                rig.RestoreDanceCamera(saved);
+                Assert.That(rig.CaptureFraming().ShowcaseAvatar, Is.SameAs(next.transform));
+                Assert.That(rig.DanceCameraRestoring, Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(next);
+                Object.DestroyImmediate(first);
                 Object.DestroyImmediate(cameraObject);
             }
         }

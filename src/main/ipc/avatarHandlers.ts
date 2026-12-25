@@ -37,7 +37,7 @@ export function registerAvatarHandlers(
   diagnosticIpcMain.handle(AVATAR_CHANNELS.start, async (_event, value: unknown) => {
     if (avatar.liveActive) return avatarStatusSchema.parse(avatar.status);
     const binding = parseRequest(avatarBindingSchema, value);
-    database.fetchCharacter(binding.characterId);
+    database.assertAvatarBinding(binding.threadId, binding.characterId);
     return avatarStatusSchema.parse(await avatar.start(binding));
   });
   diagnosticIpcMain.handle(AVATAR_CHANNELS.stop, () => {

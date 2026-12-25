@@ -31,7 +31,7 @@ export async function verifyWindowsResources(root, packaged = false) {
     if (checksums[name] !== createHash("sha256").update(await readFile(join(resources, "live-media", name))).digest("hex")) throw new Error(`Live media checksum mismatch: ${name}`);
   }
   const manifest = JSON.parse(await readFile(join(builtin, "manifest.json"), "utf8"));
-  if (manifest.formatVersion !== 3) throw new Error("Default character package must use formatVersion 3.");
+  if (manifest.formatVersion !== 4) throw new Error("Default character package must use formatVersion 4.");
   if (manifest.bodyType) {
     const library = await loadBodyLibrary(join(resources, "characters", "body-types"));
     if (!["girl", "loli", "lady"].every(type => library.profiles.has(type)))

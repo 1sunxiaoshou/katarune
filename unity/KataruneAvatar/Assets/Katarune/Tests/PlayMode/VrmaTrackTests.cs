@@ -80,6 +80,16 @@ namespace Katarune.Avatar.Tests
                     $"Native sample custom={tracks.Expressions[ExpressionKey.CreateCustom("absent-on-target")]} gaze={tracks.LookAt}");
                 Assert.That(tracks.Expressions[ExpressionKey.CreateCustom("absent-on-target")], Is.EqualTo(.5f).Within(.001f));
                 Assert.That(tracks.LookAt.Value.x, Is.EqualTo(-15f).Within(.1f), "native X reversal is applied once");
+                using (var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                using (var candidate = new PackageMotionSources(null, null))
+                {
+                    var reuse = candidate.ReadAsync(path, null, CancellationToken.None);
+                    Assert.That(reuse.IsCompletedSuccessfully, Is.True, "A shared VRMA must not reopen its file.");
+                    var other = new AvatarVrmAnimationTracks();
+                    reuse.GetAwaiter().GetResult().Sample(0f, null, other);
+                    Assert.That(other.Expressions[ExpressionKey.Happy], Is.Zero);
+                    Assert.That(tracks.Expressions[ExpressionKey.Happy], Is.EqualTo(.5f).Within(.001f));
+                }
                 source.Sample(1f, null, tracks);
                 Assert.That(tracks.Expressions[ExpressionKey.Happy], Is.EqualTo(1f));
                 Assert.That(tracks.LookAt.Value.x, Is.EqualTo(-30f).Within(.1f));
@@ -87,6 +97,7 @@ namespace Katarune.Avatar.Tests
                 Assert.That(tracks.LookAt.Value, Is.EqualTo(Vector2.zero), "backward seeks do not hold a prior gaze");
             }
             finally { source?.Dispose(); File.Delete(path); }
+            Assert.That(VrmaSource.IsResident(path), Is.False);
         }
 
         [UnityTest]

@@ -382,11 +382,11 @@ function Desktop() {
             <MessageCircle />
           </Icon>
         </span>
-        <CapsuleComposer key={state.textSessionId} open={state.inputOpen} sessionId={state.textSessionId} />
+        <CapsuleComposer open={state.inputOpen} sessionId={state.textSessionId} />
         <Icon
           label={state.status.voice?.desired ? "关闭麦克风" : "开启麦克风"}
-          disabled={!ready}
-          active={!!state.status.voice?.desired}
+          disabled={!ready || !state.textSessionId}
+          active={!!state.textSessionId && !!state.status.voice?.desired}
           onClick={() => command("voice")}
         >
           <span
@@ -412,7 +412,7 @@ function Desktop() {
           </span>
         </Icon>
         <span className="capsule-extra capsule-actions" inert={state.compact || state.inputOpen}>
-          {state.status.phase === "error" ? (
+          {state.status.phase === "error" || state.status.failedBinding ? (
             <Icon
               label={`重试：${error ?? "连接失败"}`}
               onClick={() => command("retry")}

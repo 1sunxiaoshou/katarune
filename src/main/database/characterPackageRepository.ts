@@ -13,12 +13,13 @@ import {
   characterPackages,
   packageResources,
   packageActions,
+  pendingAvatarChanges,
 } from "./schema";
 import type { KataruneDatabase, ReadyAssetRegistration } from "./types";
 
 export interface StoredCharacterPackage extends CharacterPackage {
   sourceHash: string | null;
-  resources: { path: string; assetId: string }[];
+  resources: { path: string; assetId: string; sha256?: string | null }[];
 }
 export interface PackageRegistration {
   id: string;
@@ -40,8 +41,8 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
       .get();
     if (!row || !row.portraitAssetId)
       throw new Error("角色包不存在或尚未准备完成。");
-    if (row.manifest?.formatVersion !== 3)
-      throw new Error("角色包格式已更新，请按 v3 清单重新导入。");
+    if (row.manifest?.formatVersion !== 4)
+      throw new Error("角色包格式已更新，请按 v4 清单重新导入。");
     const actions = db
       .select()
       .from(packageActions)
@@ -67,21 +68,34 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
         .select({
           path: packageResources.path,
           assetId: packageResources.assetId,
+          sha256: assets.sha256,
         })
         .from(packageResources)
+        .innerJoin(assets, eq(packageResources.assetId, assets.id))
         .where(eq(packageResources.packageId, id))
         .all(),
     };
   };
   return {
     fetchCharacterPackage,
+    stageAvatarChange(change: typeof pendingAvatarChanges.$inferInsert, previousId: string) {
+      db.transaction(tx => {
+        const owner = tx.select({ packageId: characters.packageId }).from(characters)
+          .where(eq(characters.id, change.characterId)).get();
+        if (owner?.packageId !== previousId) throw new Error("角色绑定已改变，请刷新后重试。");
+        tx.insert(pendingAvatarChanges).values(change).run();
+      });
+    },
+    discardAvatarChange(id: string) {
+      db.delete(pendingAvatarChanges).where(eq(pendingAvatarChanges.id, id)).run();
+    },
     listCharacterPackages: (): CharacterPackage[] =>
       db
         .select({ id: characterPackages.id, manifest: characterPackages.manifest })
         .from(characterPackages)
         .all()
         .filter(
-          (row) => row.manifest?.formatVersion === 3 &&
+          (row) => row.manifest?.formatVersion === 4 &&
             db
               .select({ portrait: characterPackages.portraitAssetId })
               .from(characterPackages)
@@ -104,7 +118,7 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
         .from(characterPackages)
         .where(eq(characterPackages.sourceHash, hash))
         .get();
-      return row?.manifest?.formatVersion === 3 ? fetchCharacterPackage(row.id) : null;
+      return row?.manifest?.formatVersion === 4 ? fetchCharacterPackage(row.id) : null;
     },
     registerCharacterPackage: (
       registration: PackageRegistration,

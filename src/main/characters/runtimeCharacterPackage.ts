@@ -5,6 +5,7 @@ import type {
   ActionPlayback,
   CharacterPackage,
   RuntimeCharacterPackage,
+  RuntimeBundleHashes,
 } from "../../shared/characterPackages";
 
 type PackageContents = Pick<CharacterPackage, "id" | "manifest" | "actions">;
@@ -17,6 +18,7 @@ export interface RuntimeAssemblyAction {
   description: string;
   playback: ActionPlayback;
   resolvePath: ResolvePath;
+  bundleHashes?: ReadonlyMap<string, string>;
 }
 
 export function disambiguateActionKey(
@@ -52,9 +54,23 @@ export function disambiguateActionKey(
 
 export const ACTION_BLEND_SECONDS = 0.2;
 
-export function resolvePlayback(playback: ActionPlayback, resolvePath: ResolvePath, control = false): ActionPlayback {
+export function resolvePlayback(
+  playback: ActionPlayback, resolvePath: ResolvePath, control = false,
+  bundleHashes?: ReadonlyMap<string, string>,
+): ActionPlayback & RuntimeBundleHashes {
+  const hashes: RuntimeBundleHashes = {};
+  if (bundleHashes) {
+    const phases = ["motion", "enter", "exit", "reference"] as const;
+    const files: Partial<Record<typeof phases[number], string | undefined>> = playback;
+    for (const phase of phases) {
+      const file = files[phase];
+      const hash = file && bundleHashes.get(file);
+      if (hash) hashes[`${phase}Sha256`] = hash;
+    }
+  }
   const layer = playback.layer ?? "body";
   const common = {
+    ...hashes,
     motion: resolvePath(playback.motion),
     layer,
     blending: playback.blending ?? (layer === "head" ? "additive" : "override"),
@@ -91,24 +107,25 @@ export function withSharedActions(
   const actions = [...base.actions];
   const keys = new Set(actions.map(a => a.key));
   const ids = new Set(actions.map(a => a.id));
-  const grants = [...base.aiWhitelist.actions];
+  const grants = [...base.grants.actions];
   for (const action of shared) {
     if (ids.has(action.id)) throw new OperationRejected("invalid-input", "共享动作标识重复。");
     ids.add(action.id);
     const key = disambiguateActionKey("shared-" + action.id, action.id, keys);
     actions.push({ id: action.id, key, name: action.name, description: action.description,
-      playback: resolvePlayback(action.playback, action.resolvePath) });
+      playback: resolvePlayback(action.playback, action.resolvePath, false, action.bundleHashes) });
     grants.push(key);
   }
   if (actions.length > 288 || grants.length > 256)
     throw new OperationRejected("operation-not-allowed", "动作数量或 AI 可调用动作已达上限，请先停用其他共享动作。");
-  return { ...base, actions, aiWhitelist: { actions: grants, expressions: base.aiWhitelist.expressions } };
+  return { ...base, actions, grants: { actions: grants, expressions: base.grants.expressions } };
 }
 
 export function createRuntimeCharacterPackage(
   pack: PackageContents,
   resolvePath: ResolvePath,
   library?: BodyLibrary,
+  bundleHashes?: ReadonlyMap<string, string>,
 ): RuntimeCharacterPackage {
   // Untyped VRMs use the default rig without modifying the package manifest.
   const bodyType = pack.manifest.bodyType ?? (library && pack.manifest.model.toLowerCase().endsWith(".vrm") ? "girl" : undefined);
@@ -121,12 +138,12 @@ export function createRuntimeCharacterPackage(
   for (const action of pack.actions) if (controlKeys.has(action.key)) controlIds.add(action.id);
   const actions = pack.actions.map(action => ({
     ...action,
-    playback: resolvePlayback(action.playback, resolvePath, controlIds.has(action.id)),
+    playback: resolvePlayback(action.playback, resolvePath, controlIds.has(action.id), bundleHashes),
   }));
 
   if (library) {
     for (const action of inherited)
-      actions.push({ ...action, playback: resolvePlayback(action.playback, path => join(library.root, path), controlIds.has(action.id)) });
+      actions.push({ ...action, playback: resolvePlayback(action.playback, path => join(library.root, path), controlIds.has(action.id), library.bundleHashes) });
   }
 
   const actionId = (key: string) => {
@@ -143,7 +160,7 @@ export function createRuntimeCharacterPackage(
     if (key !== undefined) bindings.push({ role, actionId: actionId(key) });
   }
   return {
-    formatVersion: 3,
+    descriptorVersion: 1,
     id: pack.id,
     version: manifest.version,
     model,
@@ -155,9 +172,9 @@ export function createRuntimeCharacterPackage(
     ...(manifest.entrance ? { entrance: actionId(manifest.entrance) } : {}),
     programActionIds: [...controlIds],
     expressions: manifest.expressions,
-    aiWhitelist: {
+    grants: {
       actions: actions.filter(a => !controlIds.has(a.id)).map(a => a.key),
-      expressions: manifest.aiWhitelist.expressions,
+      expressions: manifest.aiExpressions,
     },
     ...(manifest.body ? { body: manifest.body } : {}),
     actions,

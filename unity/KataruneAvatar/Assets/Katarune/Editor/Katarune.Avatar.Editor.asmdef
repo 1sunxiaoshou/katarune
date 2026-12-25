@@ -4,6 +4,7 @@
   "references": [
     "uLipSync.Runtime",
     "Katarune.Avatar.Core",
+    "Katarune.Avatar.Movement",
     "Katarune.Avatar.Motion",
     "Katarune.Avatar.Runtime",
     "Katarune.Avatar.UniVrm",

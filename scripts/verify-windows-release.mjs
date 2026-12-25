@@ -31,7 +31,7 @@ export function verifyWindowsPayloadVersion(resources, pkg) {
   if (avatarVersion !== pkg.version) throw new Error("The packaged Unity Player version is stale. Rebuild win-unpacked first.");
   const feed = readJson(join(resources, "app-update.yml"));
   if (feed.provider !== "github" || feed.owner !== githubRelease.owner || feed.repo !== githubRelease.repo ||
-      feed.updaterCacheDirName !== `${pkg.name}-updater`) {
+      feed.updaterCacheDirName !== "katarune-runtime-v1-updater") {
     throw new Error("The Windows payload has an invalid update configuration. Rebuild win-unpacked first.");
   }
 }

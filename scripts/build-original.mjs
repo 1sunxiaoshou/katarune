@@ -34,7 +34,7 @@ export async function originalPackage(root, catalogRoot = bodyRoot, specOverride
   }
 
   const manifest = parsePackageManifest(JSON.stringify({
-    formatVersion: 3, name: spec.name, version: spec.version ?? "1.0.0",
+    formatVersion: 4, name: spec.name, version: spec.version ?? "1.0.0",
     native: {
       packageId: spec.packageId,
       platform: "StandaloneWindows64",
@@ -49,7 +49,7 @@ export async function originalPackage(root, catalogRoot = bodyRoot, specOverride
     entrance: spec.entrance,
     idle: { variations: spec.idleVariations ?? [] },
     expressions,
-    aiWhitelist: spec.aiWhitelist ?? { actions: [], expressions: expressions.map(item => item.key) },
+    aiExpressions: spec.aiExpressions ?? expressions.map(item => item.key),
     actions: (spec.actions ?? []).map(({ key, name, description }) => ({
       key, name, description,
       playback: { kind: "oneShot", motion: `actions/${key}.bundle`, blendSeconds: 0.2 },

@@ -13,7 +13,7 @@ import { createTtsCache } from "../src/main/speech/ttsCache";
 import { createSpeechArtifactCache } from "../src/main/speech/speechArtifactCache";
 import { characterSchema, modelConfigSchema, providerConfigSchema } from "../src/shared/ipc";
 
-app.setPath("userData", join(app.getPath("appData"), "katarune-development"));
+app.setPath("userData", join(app.getPath("appData"), "katarune-runtime-v1-development"));
 let avatar: AvatarService | undefined;
 void app.whenReady().then(async () => {
   const directory = app.getPath("userData");
@@ -59,7 +59,7 @@ void app.whenReady().then(async () => {
   const speech = createSpeechService({ database, aiRuntime, cache: createTtsCache({ directory: join(output, "cache") }),
     artifactCache: createSpeechArtifactCache(join(output, "cache")), profileDirectory: join(directory, "speech-profiles") });
   let syntheses = 0, failures = 0, lastInput = "";
-  avatar = new AvatarService(resolve("unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe"), output);
+  avatar = new AvatarService(resolve("unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe"), output);
   avatar.configureSpeech({ generate: async (...args) => {
     syntheses++; lastInput = args[1]; try { return await speech.generate(...args); } catch (error) { failures++; throw error; }
   } }, output);

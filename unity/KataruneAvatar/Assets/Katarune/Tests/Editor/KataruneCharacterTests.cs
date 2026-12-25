@@ -144,7 +144,7 @@ namespace Katarune.Avatar.Tests
         {
             var package = JsonUtility.FromJson<AvatarCharacterPackage>(
                 "{\"expressions\":[{\"key\":\"wave\",\"name\":\"微笑\",\"description\":\"问候\",\"source\":\"Smile\"}]," +
-                "\"aiWhitelist\":{\"actions\":[\"wave\"],\"expressions\":[]}}");
+                "\"grants\":{\"actions\":[\"wave\"],\"expressions\":[]}}");
             var wave = new AvatarActionInfo("id", "挥手", key: "wave");
             package.Validate();
             package.ValidateActions(new[] { wave });
@@ -153,10 +153,10 @@ namespace Katarune.Avatar.Tests
             Assert.That(caps.SupportsExpression("wave", true), Is.False);
             Assert.That(caps.SupportsExpression("neutral", true), Is.False);
             Assert.That(caps.SupportsExpression("wave", false), Is.True);
-            package.aiWhitelist.expressions = new[] { "wave" };
+            package.grants.expressions = new[] { "wave" };
             Assert.That(caps.SupportsExpression("wave", true), Is.True);
             Assert.That(caps.SupportsExpression("neutral", true), Is.True);
-            package.aiWhitelist.expressions = new[] { "missing" };
+            package.grants.expressions = new[] { "missing" };
             Assert.Throws<InvalidDataException>(() => package.Validate());
             Assert.Throws<InvalidDataException>(() => package.ValidateActions(Array.Empty<AvatarActionInfo>()));
         }

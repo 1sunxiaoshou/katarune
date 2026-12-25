@@ -7,9 +7,10 @@ import { dirname, resolve, join } from "node:path";
 import { createAvatarSpeechStream } from "../src/main/avatar/avatarSpeechStream";
 import { alignOriginalSubtitles } from "../src/main/speech/subtitleAlignment";
 
-const output = resolve(".test-dist/avatar-streaming", `${Date.now()}`);
+const fixtureRoot = resolve(process.env.KATARUNE_STREAM_FIXTURES ?? ".test-dist/fish-streaming-live");
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/avatar-streaming", `${Date.now()}`);
 await mkdir(output, { recursive: true });
-const executable = resolve("unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const executable = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const pipe = `katarune-stream-test-${randomUUID()}`;
 let socket: Socket | undefined, child: ChildProcess | undefined;
 type Message = { type?: string; id?: string; status?: string; ok?: boolean; receivedAt: number };
@@ -38,14 +39,14 @@ const server = createServer(connection => {
 const timeout = setTimeout(() => { child?.kill(); socket?.destroy(); lifetime.abort(); console.error("Streaming Player timed out"); process.exit(1); }, 90000);
 try {
   await new Promise<void>(resolve => server.listen(`\\\\.\\pipe\\${pipe}`, resolve));
-  child = spawn(executable, ["--opaque-window", "-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "720",
+  child = spawn(executable, ["--vrm", resolve("resources/characters/default-package/avatar/model.vrm"), "--opaque-window", "-screen-fullscreen", "0", "-screen-width", "960", "-screen-height", "720",
     "-logFile", join(output, "player.log")], { cwd: dirname(executable), windowsHide: !process.argv.includes("--visible"), stdio: "ignore",
     env: { ...process.env, KATARUNE_AVATAR_PIPE: pipe, KATARUNE_SPEECH_CAPTURE: output } });
   await wait(m => m.type === "ready");
-  const wav = await readFile(resolve(".test-dist/fish-streaming-live/speech.wav"));
+  const wav = await readFile(join(fixtureRoot, "speech.wav"));
   assert.equal(wav.toString("ascii", 36, 40), "data");
   const pcm = wav.subarray(44), sampleRate = wav.readUInt32LE(24);
-  const fixture = JSON.parse(await readFile(resolve(".test-dist/fish-streaming-live/events.json"), "utf8"));
+  const fixture = JSON.parse(await readFile(join(fixtureRoot, "events.json"), "utf8"));
   const stream = await createAvatarSpeechStream(lifetime.signal); transfers.push(stream);
   const runId = randomUUID();
   for (const event of [{ type: "text-start", id: "stream" }, { type: "text-delta", id: "stream", delta: fixture.text },

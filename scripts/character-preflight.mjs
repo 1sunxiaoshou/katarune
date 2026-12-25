@@ -51,8 +51,8 @@ async function inspectModel(file, errors, infoFile) {
 }
 
 export async function preflight(runtime, errors, infoFile) {
-  const { aiWhitelist, expressions } = runtime;
-  const allowed = runtime.actions.filter(a => aiWhitelist.actions.includes(a.key));
+  const { grants, expressions } = runtime;
+  const allowed = runtime.actions.filter(a => grants.actions.includes(a.key));
   let sources = [], channels = [];
   try { if (runtime.model) ({ sources, channels } = await inspectModel(runtime.model, errors, infoFile)); }
   catch (error) { errors.push("模型检查失败 " + error.message); }
@@ -68,7 +68,7 @@ export async function preflight(runtime, errors, infoFile) {
     ai: errors.length ? null : {
       actions: allowed.filter(a => a.playback.kind !== "performance").map(a => a.key),
       performances: allowed.filter(a => a.playback.kind === "performance").map(a => a.key),
-      expressions: aiWhitelist.expressions,
+      expressions: grants.expressions,
     },
   };
 }

@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 19aa4c4c138034140b8d75e7cbefac2d, type: 3}
   m_Name: GirlReplacement
-  m_EditorClassIdentifier: Katarune.Avatar.Runtime::Katarune.Avatar.GroundPhysicsProfile
+  m_EditorClassIdentifier: Katarune.Avatar.Movement::Katarune.Avatar.GroundPhysicsProfile
   brakes:
   - action: walk
     response:

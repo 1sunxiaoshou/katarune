@@ -344,6 +344,7 @@ export function createChatService({
 }: CreateChatServiceOptions): ChatService & { createStream(request: ChatStreamRequest, abortSignal: AbortSignal): Promise<ReadableStream<UIMessageChunk>> } {
   const createStream = async (request: ChatStreamRequest, abortSignal: AbortSignal): Promise<ReadableStream<UIMessageChunk>> => {
       const avatarEpoch = avatar?.captureBinding(request);
+      const priorDance = avatarEpoch == null ? avatar?.getDanceFeedback?.(request) : null;
       const thread = database.fetchThread(request.threadId, request.characterId);
       const character = database.fetchCharacter(request.characterId);
       const modelConfigId = resolveLanguageModelConfigId(database, character);
@@ -488,7 +489,7 @@ export function createChatService({
         responseAttachmentDownload,
         coreMemory,
         Object.keys(avatarTools).length > 0,
-        () => avatar?.getDanceFeedback?.(request, avatarEpoch ?? undefined) ?? null,
+        () => (avatarEpoch == null ? priorDance : avatar?.getDanceFeedback?.(request, avatarEpoch)) ?? null,
         thread.kind === "live" ? liveInstructions?.() ?? "" : null,
         agentRun,
       );

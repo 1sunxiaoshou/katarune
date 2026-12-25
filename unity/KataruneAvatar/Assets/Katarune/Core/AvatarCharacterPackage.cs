@@ -7,7 +7,7 @@ namespace Katarune.Avatar
 {
     [Serializable] public sealed class AvatarCharacterPackage : AvatarCapabilityDeclaration
     {
-        public int formatVersion = 3;
+        public int descriptorVersion;
         public string id;
         public string version;
         public string model;
@@ -73,6 +73,11 @@ namespace Katarune.Avatar
         public string layer;
         public string blending;
         public string reference;
+        public string motionSha256, enterSha256, exitSha256, referenceSha256;
+
+        public string BundleHash(string path) => path == motion ? motionSha256 :
+            path == enter ? enterSha256 : path == exit ? exitSha256 : path == reference ? referenceSha256 : null;
+
         public string audio;
         public string subtitles;
         public AvatarPackageCamera camera;

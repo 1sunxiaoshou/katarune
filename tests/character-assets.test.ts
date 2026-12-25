@@ -54,20 +54,20 @@ afterEach(async () => {
 describe("character asset runtime assembly and zip export", () => {
   it("keeps movement and author keys isolated and rejects an incomplete grant list", () => {
     const runtime = {
-      formatVersion: 3 as const, id: "model", version: "1", model: "model.vrm",
+      descriptorVersion: 1 as const, id: "model", version: "1", model: "model.vrm",
       actions: [], expressions: [], bindings: [], idle: { variations: [] },
-      aiWhitelist: { actions: [], expressions: [] },
+      grants: { actions: [], expressions: [] },
     };
     const actions = Array.from({ length: 257 }, (_, index) => ({
       id: "item-" + index, key: "jump", name: "跳跃", description: "",
       playback: { kind: "oneShot" as const, motion: "jump.vrma" }, resolvePath: (file: string) => file,
     }));
     const full = withSharedActions(runtime, actions.slice(0, 256));
-    expect(full.aiWhitelist.actions).toHaveLength(256);
-    expect(full.aiWhitelist.actions).not.toContain("jump");
+    expect(full.grants.actions).toHaveLength(256);
+    expect(full.grants.actions).not.toContain("jump");
     expect(() => withSharedActions(full, actions.slice(256))).toThrow(/上限/);
     expect(() => withSharedActions(full, [actions[0]!])).toThrow(/重复/);
-    expect(withSharedActions({ ...full, aiWhitelist: runtime.aiWhitelist }, actions.slice(256)).actions).toHaveLength(257);
+    expect(withSharedActions({ ...full, grants: runtime.grants }, actions.slice(256)).actions).toHaveLength(257);
     expect(runtime.actions).toEqual([]);
   });
 
@@ -260,7 +260,7 @@ describe("character asset runtime assembly and zip export", () => {
     expect(() =>
       parseActionPackManifest(
         JSON.stringify({
-          formatVersion: 3,
+          formatVersion: 4,
           name: "完整角色",
           version: "1.0.0",
           portrait: "portrait.png",

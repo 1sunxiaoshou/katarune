@@ -15,7 +15,7 @@ export async function loadInteractionFixture(root) {
   for (const action of data.actions) {
     const id = actionIds[action.key] = randomUUID();
     runtime.actions.push({ ...action, id, playback: resolvePlayback(action.playback, path => join(pack, path)) });
-    runtime.aiWhitelist.actions.push(action.key);
+    runtime.grants.actions.push(action.key);
   }
   return { runtime, actionIds };
 }

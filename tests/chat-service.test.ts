@@ -371,6 +371,24 @@ describe("chat service", () => {
     expect(JSON.stringify(prompts[0])).not.toContain('"state":"preparing"'.replaceAll('"', '\\"'));
     expect(JSON.stringify(prompts[1])).toContain('"state":"preparing"'.replaceAll('"', '\\"'));
   });
+  it("keeps a turn text-only if the avatar becomes available partway through generation", async () => {
+    let ready = false;
+    const createTools = vi.fn(() => ({}));
+    const relay = vi.fn((_binding, stream) => stream);
+    const model = createModel(() => { ready = true; });
+    const service = createChatService({
+      database: createDatabase(), aiRuntime: { resolveLanguageModel: () => model },
+      avatar: { captureBinding: () => ready ? 4 : null, createTools, relay },
+    });
+    const output = await (await service.createResponse(request, new AbortController().signal)).text();
+    expect(output).toContain("text-delta");
+    expect(ready).toBe(true);
+    expect(createTools).not.toHaveBeenCalled();
+    expect(relay).not.toHaveBeenCalled();
+    await (await service.createResponse(request, new AbortController().signal)).text();
+    expect(createTools).toHaveBeenCalledOnce();
+    expect(relay).toHaveBeenCalledOnce();
+  });
   it("feeds the latest real dance result into subsequent model calls without scheduling another Agent", async () => {
     const prompts: unknown[] = [];
     const model = createModel(prompt => prompts.push(prompt));

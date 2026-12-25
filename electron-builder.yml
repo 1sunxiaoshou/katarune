@@ -1,6 +1,8 @@
 extends: ./scripts/windows-publish.mjs
 appId: app.katarune.desktop
 productName: Katarune
+extraMetadata:
+  name: katarune-runtime-v1
 icon: katarune-logo.png
 asar:
   smartUnpack: false

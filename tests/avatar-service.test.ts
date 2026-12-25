@@ -5,24 +5,28 @@ import { connect, type Socket } from "node:net";
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { desktopCommandSchema } from "../src/shared/avatarDesktop";
+import { applyCharacterChange } from "../src/main/characters/applyCharacterChange";
+import type { DatabaseRuntime } from "../src/main/database/database";
 import { AvatarService } from "../src/main/avatar/avatarService";
 import { SpeechServiceError } from "../src/main/speech/ttsService";
-import { avatarReplySchema, type AvatarCapabilities } from "../src/shared/avatar";
+import { AVATAR_PROTOCOL, avatarReplySchema, type AvatarCapabilities } from "../src/shared/avatar";
 import { avatarStepSchema } from "../src/shared/avatarPerformance";
 import { z } from "zod";
 
 const fixture = vi.hoisted(() => ({
-  pipe: "",
+  pipe: "", connectionId: "",
   child: undefined as
     (EventEmitter & { kill: ReturnType<typeof vi.fn> }) | undefined,
 }));
 vi.mock("node:child_process", () => ({
   spawn: vi.fn((_exe, _args, options) => {
     fixture.pipe = options.env.KATARUNE_AVATAR_PIPE;
+    fixture.connectionId = options.env.KATARUNE_AVATAR_CONNECTION;
     fixture.child = Object.assign(new EventEmitter(), { kill: vi.fn() });
     return fixture.child;
   }),
 }));
+const initialInstance = "00000000-0000-4000-8000-000000000003";
 const binding = {
   characterId: "00000000-0000-4000-8000-000000000001",
   threadId: "00000000-0000-4000-8000-000000000002",
@@ -32,6 +36,165 @@ const sockets: Socket[] = [];
 afterEach(() => {
   instances.splice(0).forEach((service) => service.stop());
   sockets.splice(0).forEach((socket) => socket.destroy());
+});
+
+async function confirmSwitch(socket: Socket, requests: { id: string; operation: string; value: string; selectionId?: string }[], capabilities: AvatarCapabilities, start = 0) {
+  const response = { type: "selection", capabilities, instanceId: crypto.randomUUID() };
+  await vi.waitFor(() => expect(requests.slice(start).some(r => r.operation === "prepare-package")).toBe(true));
+  const prepare = requests.slice(start).find(r => r.operation === "prepare-package")!;
+  const pack = JSON.parse(prepare.value);
+  const selection = { ...response, packageId: pack.id, version: pack.version, selectionId: prepare.selectionId };
+  socket.write(JSON.stringify({ ...selection, id: prepare.id, state: "prepared" }) + "\n");
+  await vi.waitFor(() => expect(requests.slice(start).some(r => r.operation === "commit-package")).toBe(true));
+  const commit = requests.slice(start).find(r => r.operation === "commit-package")!;
+  expect(commit.selectionId).toBe(prepare.selectionId);
+  socket.write(JSON.stringify({ ...selection, id: commit.id, state: "committed" }) + "\n");
+}
+
+it.each(["stale", "incompatible", "missing"])("refuses %s Player identity before exposing any capabilities", async mode => {
+  fixture.pipe = "";
+  const service = new AvatarService(process.execPath, ".test-dist/avatar-service");
+  instances.push(service);
+  const rejected = expect(service.start(binding)).rejects.toThrow("协议");
+  await vi.waitFor(() => expect(fixture.pipe).not.toBe(""));
+  const socket = connect("\\\\.\\pipe\\" + fixture.pipe);
+  sockets.push(socket);
+  await once(socket, "connect");
+  socket.write(JSON.stringify(mode === "missing"
+    ? { type: "ready", instanceId: initialInstance, capabilities: { actions: [], expressions: [] } }
+    : { type: "hello", protocol: mode === "incompatible" ? AVATAR_PROTOCOL + 1 : AVATAR_PROTOCOL,
+      connectionId: mode === "stale" ? crypto.randomUUID() : fixture.connectionId }) + "\n");
+  await rejected;
+  expect(service.status.phase).toBe("error");
+  expect(fixture.child?.kill).toHaveBeenCalledOnce();
+});
+
+it("does not relaunch a crashed live Player when the media session releases it", async () => {
+  const { service, requests, socket } = await launch();
+  const child = fixture.child!;
+  const start = service.acquireLive({ ...binding, threadId: "live" });
+  await vi.waitFor(() => expect(requests[0]?.operation).toBe("session-reset"));
+  socket.write(JSON.stringify({ type: "result", ok: true, id: requests[0]!.id }) + "\n");
+  await start;
+  child.emit("exit", 1);
+  await service.releaseLive(true);
+  expect(fixture.child).toBe(child);
+  expect(service.status).toMatchObject({ phase: "error", binding, live: false });
+});
+
+it("keeps the visible binding during preparation, drops the superseded candidate and preserves A on failure", async () => {
+  const { service, requests, socket } = await launch();
+  const b = { characterId: crypto.randomUUID(), threadId: "b" };
+  const c = { characterId: crypto.randomUUID(), threadId: "c" };
+  const epoch = service.captureBinding(binding);
+  const second = service.start(b);
+  const duplicate = service.start(b);
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  const prepare = requests[0]!;
+  expect(prepare.operation).toBe("prepare-package");
+  expect(service.status).toMatchObject({ phase: "ready", binding, busy: false, pendingBinding: b });
+  expect(service.captureBinding(binding)).toBe(epoch);
+  expect(service.captureBinding(b)).toBeNull();
+  const third = service.start(c);
+  const rejected = expect(third).rejects.toThrow("missing rig");
+  await vi.waitFor(() => expect(requests.map(r => r.operation)).toEqual(["prepare-package", "cancel-prepare", "prepare-package"]));
+  expect(requests[1]!.selectionId).toBe(prepare.selectionId);
+  socket.write(JSON.stringify({ type: "selection", state: "prepared", id: prepare.id, selectionId: prepare.selectionId,
+    packageId: "fixture", version: "1.0.0", instanceId: crypto.randomUUID(), capabilities: { actions: [], expressions: [] } }) + "\n");
+  socket.write(JSON.stringify({ type: "result", id: requests[2]!.id, ok: false, error: "missing rig" }) + "\n");
+  await Promise.all([second, duplicate, rejected]);
+  expect(service.captureBinding(binding)).toBe(epoch);
+  expect(service.status).toMatchObject({ phase: "ready", binding, failedBinding: c });
+  expect(service.desktopCapabilities?.actions[0]?.key).toBe("wave");
+  expect(requests.some(r => r.operation === "commit-package")).toBe(false);
+  await service.start(binding);
+  expect(service.status.failedBinding).toBeUndefined();
+});
+
+it.each(["lost", "incomplete", "different"])("reconciles the %s commit reply against the actual Player instance", async mode => {
+  const { service, requests, socket } = await launch();
+  const target = { characterId: crypto.randomUUID(), threadId: "selected" };
+  const change = service.start(target);
+  const checked = mode === "different" ? expect(change).rejects.toThrow("实例") : change;
+  await vi.waitFor(() => expect(requests[0]?.operation).toBe("prepare-package"));
+  const prepare = requests[0]!;
+  const response = {
+    type: "selection", instanceId: crypto.randomUUID(), selectionId: prepare.selectionId, packageId: "fixture",
+    version: "1.0.0", capabilities: { actions: [], expressions: ["neutral"] },
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    socket.write(JSON.stringify({ ...response, id: prepare.id, state: "prepared" }) + "\n");
+    await vi.waitFor(() => expect(requests[1]?.operation).toBe("commit-package"));
+    if (mode === "incomplete")
+      socket.write(JSON.stringify({ type: "result", id: requests[1]!.id, ok: true }) + "\n");
+    else await vi.advanceTimersByTimeAsync(5001);
+    await vi.waitFor(() => expect(requests[2]?.operation).toBe("query-selection"));
+    expect(requests[2]?.selectionId).toBe(prepare.selectionId);
+    expect(service.captureBinding(target)).toBeNull();
+    socket.write(JSON.stringify({ ...response, id: requests[1]!.id, state: "committed" }) + "\n");
+    socket.write(JSON.stringify({ ...response, id: requests[2]!.id, state: "committed",
+      instanceId: mode === "different" ? crypto.randomUUID() : response.instanceId }) + "\n");
+    await checked;
+    if (mode === "different") {
+      expect(service.status.phase).toBe("error");
+      expect(fixture.child?.kill).toHaveBeenCalledOnce();
+    } else {
+      expect(service.status).toMatchObject({ phase: "ready", binding: target });
+      expect(service["instanceId"]).toBe(response.instanceId);
+      expect(requests.filter(r => r.operation === "commit-package")).toHaveLength(1);
+    }
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(["stage", "persist"])("keeps the persisted avatar after a failed %s transaction", async failure => {
+  const { service, socket, requests } = await launch();
+  const previous = service.activeActionsFor(binding.characterId)!;
+  const candidate = { ...previous, version: "2.0.0", model: "new.vrm" };
+  const stageAvatarChange = vi.fn(() => { if (failure === "stage") throw new Error("stage"); });
+  const discardAvatarChange = vi.fn();
+  const save = vi.fn(() => { throw new Error("persist"); });
+  const change = applyCharacterChange({ stageAvatarChange, discardAvatarChange } as unknown as DatabaseRuntime,
+    service, binding.characterId, previous, candidate, save);
+  const rejected = expect(change).rejects.toThrow(failure);
+  const capabilities = { actions: [], expressions: ["neutral"] };
+  if (failure === "stage") {
+    await vi.waitFor(() => expect(requests[0]?.operation).toBe("prepare-package"));
+    const first = requests[0]!;
+    socket.write(JSON.stringify({ id: first.id, type: "selection", state: "prepared", selectionId: first.selectionId,
+      instanceId: crypto.randomUUID(), packageId: candidate.id, version: candidate.version, capabilities }) + "\n");
+    await vi.waitFor(() => expect(requests[1]?.operation).toBe("cancel-prepare"));
+    expect(save).not.toHaveBeenCalled();
+    expect(discardAvatarChange).not.toHaveBeenCalled();
+  } else {
+    await confirmSwitch(socket, requests, capabilities);
+    await vi.waitFor(() => expect(requests.filter(r => r.operation === "prepare-package")).toHaveLength(2));
+    const restoreIndex = requests.findIndex((r, index) => index > 0 && r.operation === "prepare-package");
+    expect(JSON.parse(requests[restoreIndex]!.value).version).toBe(previous.version);
+    await confirmSwitch(socket, requests, capabilities, restoreIndex);
+  }
+  await rejected;
+  expect(stageAvatarChange).toHaveBeenCalledOnce();
+  expect(service.activeActionsFor(binding.characterId)).toEqual(previous);
+  expect(service.status.phase).toBe("ready");
+  if (failure === "persist") expect(discardAvatarChange).toHaveBeenCalledWith(requests[0]!.selectionId);
+});
+
+it("retains a manually started dance across a thread change and ignores repeated results", async () => {
+  const { service, socket, requests } = await launch({ actions: [{ id: "dance", label: "舞蹈", key: "dance", kind: "performance" }], expressions: [] });
+  const play = service.desktopCommand("desktop-action", "dance");
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  const id = requests[0]!.id;
+  const ack = JSON.stringify({ type: "result", id, ok: true }) + "\n";
+  socket.write(ack + ack + JSON.stringify({ type: "dance", id, actionId: "dance", status: "started" }) + "\n");
+  await play;
+  const next = { ...binding, threadId: "second" };
+  const change = service.start(next);
+  await vi.waitFor(() => expect(requests[1]?.operation).toBe("bind-thread"));
+  socket.write(JSON.stringify({ type: "result", id: requests[1]!.id, ok: true }) + "\n");
+  await change;
+  expect(service.getDanceFeedback(next)).toMatchObject({ state: "started", performanceId: id });
+  expect(requests).toHaveLength(2);
 });
 
 it("owns the avatar during a livestream and restores the prior conversation and voice preference", async () => {
@@ -47,7 +210,7 @@ it("owns the avatar during a livestream and restores the prior conversation and 
   expect(service.status.live).toBe(true); expect(service.status.voice?.desired).toBe(false);
   expect(service.captureBinding(binding)).toBeNull(); expect(service.captureBinding(liveBinding)).not.toBeNull();
   await expect(service.start(binding)).rejects.toThrow("直播");
-  await expect(service.switchPackage(binding.characterId, { formatVersion: 3, id: "builtin:default", version: "1.0.0", model: "model.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] } })).rejects.toThrow("直播");
+  await expect(service.switchPackage(binding.characterId, { descriptorVersion: 1, id: "builtin:default", version: "1.0.0", model: "model.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], grants: { actions: [], expressions: [] } })).rejects.toThrow("直播");
   const count = requests.length, stopping = service.releaseLive(true);
   await acknowledge("live-stop", count); await acknowledge("session-reset", count); await stopping;
   expect(service.status.live).toBe(false); expect(service.status.binding).toEqual(binding); expect(service.status.voice?.desired).toBe(true);
@@ -61,7 +224,7 @@ async function launch(capabilities: AvatarCapabilities = {
   const expressionOptions = capabilities.expressionOptions ?? expressions.filter(key => key !== "neutral")
     .map(key => ({ key, name: key, description: key }));
   capabilities = { ...capabilities, expressionOptions };
-  const aiWhitelist = whitelist ?? {
+  const grants = whitelist ?? {
     actions: actions.flatMap(a => a.key ? [a.key] : []),
     expressions: expressionOptions.map(e => e.key),
   };
@@ -73,8 +236,10 @@ async function launch(capabilities: AvatarCapabilities = {
   );
   instances.push(service);
   service.configurePackages(() => ({
-    formatVersion: 3, id: "fixture", version: "1.0.0", model: "model.vrm",
-    idle: { variations: [] }, actions: [], bindings: [], aiWhitelist, ...(programActionIds && { programActionIds }),
+    descriptorVersion: 1, id: "fixture", version: "1.0.0", model: "model.vrm",
+    idle: { variations: [] }, actions: actions.flatMap(action => action.key ? [{
+      id: action.id, key: action.key, name: action.label, description: "", playback: { kind: "oneShot" as const, motion: "gesture.vrma" },
+    }] : []), bindings: [], grants, ...(programActionIds && { programActionIds }),
     expressions: expressionOptions.map(e => ({ ...e, source: e.key })),
   }));
   const startup = service.start(binding);
@@ -82,10 +247,12 @@ async function launch(capabilities: AvatarCapabilities = {
   const socket = connect(`\\\\.\\pipe\\${fixture.pipe}`);
   sockets.push(socket);
   await once(socket, "connect");
+  socket.write(JSON.stringify({ type: "hello", protocol: AVATAR_PROTOCOL, connectionId: fixture.connectionId }) + "\n");
   socket.setEncoding("utf8");
   const requests: {
     id: string;
     operation: string;
+    selectionId?: string;
     value: string;
     type?: string;
     event?: UIMessageChunk;
@@ -105,7 +272,7 @@ async function launch(capabilities: AvatarCapabilities = {
   });
   socket.write(
     JSON.stringify({
-      type: "ready",
+      type: "ready", instanceId: initialInstance,
       capabilities,
     }) + "\n",
   );
@@ -180,7 +347,7 @@ describe("Unity local control bridge", () => {
     expect(JSON.parse(requests[0]!.value).steps[0]).toMatchObject({ action: "1", expression: "shy" });
     socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
     await expect(run).resolves.toMatchObject({ status: "accepted" });
-    socket.write(JSON.stringify({ type: "ready", capabilities: {
+    socket.write(JSON.stringify({ type: "ready", instanceId: initialInstance, capabilities: {
       actions: [], expressions: ["neutral"], expressionOptions: [],
     } }) + "\n");
     await vi.waitFor(() => expect(service.createTools(binding, new AbortController().signal)).toEqual({}));
@@ -290,8 +457,8 @@ describe("Unity local control bridge", () => {
     await run;
     const next = { ...binding, threadId: "next-thread" };
     const switched = service.start(next);
-    await vi.waitFor(() => expect(requests.some(request => request.operation === "session-reset")).toBe(true));
-    const reset = requests.find(request => request.operation === "session-reset")!;
+    await vi.waitFor(() => expect(requests.some(request => request.operation === "bind-thread")).toBe(true));
+    const reset = requests.find(request => request.operation === "bind-thread")!;
     socket.write(JSON.stringify({ type: "result", id: reset.id, ok: true }) + "\n");
     await switched;
     socket.write(JSON.stringify({ type: "dance", id, actionId: "dance-one", status: "completed" }) + "\n");
@@ -378,13 +545,13 @@ describe("Unity local control bridge", () => {
   it("still rejects malformed required identifiers and non-string optional identifiers", () => {
     const action = { id: "system.nod", label: "点头", kind: "oneShot", layer: "head", key: "nod", semantic: "nod" };
     for (const invalid of [{ id: "" }, { label: "" }, { key: 123 }, { semantic: "x".repeat(257) }, { layer: "unknown" }])
-      expect(avatarReplySchema.safeParse({ type: "ready", capabilities: { actions: [{ ...action, ...invalid }], expressions: [] } }).success).toBe(false);
+      expect(avatarReplySchema.safeParse({ type: "ready", instanceId: initialInstance, capabilities: { actions: [{ ...action, ...invalid }], expressions: [] } }).success).toBe(false);
   });
   it("cancels import preparation in a worker while the active Player stays ready", async () => {
     const { service, requests } = await launch();
     const active = fixture.child!;
     const controller = new AbortController();
-    const preparing = service.validatePackage({ formatVersion: 3, id: "import", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] } }, controller.signal);
+    const preparing = service.validatePackage({ descriptorVersion: 1, id: "import", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], grants: { actions: [], expressions: [] } }, controller.signal);
     const rejected = expect(preparing).rejects.toThrow("cancelled import");
     await vi.waitFor(() => expect(fixture.child).not.toBe(active));
     const worker = fixture.child!;
@@ -399,15 +566,9 @@ describe("Unity local control bridge", () => {
   });
   it("replaces the action catalog on package switch and rejects tools captured from the old package", async () => {
     const { service, socket, requests, invoke } = await launch();
-    const pack = { formatVersion: 3 as const, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: ["greet"], expressions: [] } };
+    const pack = { descriptorVersion: 1 as const, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "candidate.vrm", idle: { variations: [] }, actions: [{ id: "22222222-2222-4222-8222-222222222222", key: "greet", name: "招手", description: "", playback: { kind: "oneShot" as const, motion: "greet.vrma" } }], bindings: [], expressions: [], grants: { actions: ["greet"], expressions: [] } };
     const switching = service.switchPackage(binding.characterId, pack);
-    await vi.waitFor(() => expect(requests.some(r => r.operation === "session-reset")).toBe(true));
-    const reset = requests.find(r => r.operation === "session-reset")!;
-    socket.write(JSON.stringify({ type: "result", id: reset.id, ok: true }) + "\n");
-    await vi.waitFor(() => expect(requests.some(r => r.operation === "load-package")).toBe(true));
-    const load = requests.find(r => r.operation === "load-package")!;
-    socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [{ id: "22222222-2222-4222-8222-222222222222", key: "greet", label: "招手", description: "问候与告别", durationSeconds: 2 }], expressions: ["neutral"] } }) + "\n");
-    socket.write(JSON.stringify({ type: "result", id: load.id, ok: true }) + "\n");
+    await confirmSwitch(socket, requests, { actions: [{ id: "22222222-2222-4222-8222-222222222222", key: "greet", label: "招手", description: "问候与告别", durationSeconds: 2 }], expressions: ["neutral"] });
     await switching;
     await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave" }] })).rejects.toThrow("连接已改变");
     const tools = service.createTools(binding, new AbortController().signal);
@@ -417,18 +578,18 @@ describe("Unity local control bridge", () => {
   it("updates the active partner's grants without resetting the session or reloading the model", async () => {
     const { service, socket, requests } = await launch({ actions: [], expressions: [] });
     const base: import("../src/shared/characterPackages").RuntimeCharacterPackage = {
-      formatVersion: 3, id: "fixture", version: "1.0.0", model: "model.vrm",
-      idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] },
+      descriptorVersion: 1, id: "fixture", version: "1.0.0", model: "model.vrm",
+      idle: { variations: [] }, actions: [], bindings: [], expressions: [], grants: { actions: [], expressions: [] },
     };
     const id = "22222222-2222-4222-8222-222222222222";
     const key = "shared-" + id;
     const action = { id, key, name: "挥手", description: "", playback: { kind: "oneShot" as const, motion: "wave.vrma" } };
-    const candidate = { ...base, actions: [action], aiWhitelist: { actions: [key], expressions: [] } };
+    const candidate = { ...base, actions: [action], grants: { actions: [key], expressions: [] } };
     const update = service.updateAction(binding.characterId, base, candidate, id);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0]!.operation).toBe("update-action");
     expect(JSON.parse(requests[0]!.value)).toEqual({ packageId: base.id, actionId: id, enabled: true, shared: true, action });
-    socket.write(JSON.stringify({ type: "ready", capabilities: {
+    socket.write(JSON.stringify({ type: "ready", instanceId: initialInstance, capabilities: {
       actions: [{ id, key, label: action.name }], expressions: [],
     } }) + "\n");
     socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
@@ -447,7 +608,7 @@ describe("Unity local control bridge", () => {
       actions: [wave, { id, key, label: "Clap" }], expressions: [],
     }, undefined, { actions: ["wave", key], expressions: [] });
     const previous = service.activeActionsFor(binding.characterId)!;
-    const candidate = { ...previous, aiWhitelist: { actions: ["wave"], expressions: [] } };
+    const candidate = { ...previous, grants: { actions: ["wave"], expressions: [] } };
     const update = service.updateAction(binding.characterId, previous, candidate, id);
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
@@ -457,7 +618,7 @@ describe("Unity local control bridge", () => {
     expect(cleanup).not.toHaveBeenCalled();
     await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:" + key }] })).rejects.toThrow("未启用");
     await expect(service.desktopCommand("desktop-action", id)).rejects.toThrow("未启用");
-    socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [wave], expressions: [] } }) + "\n");
+    socket.write(JSON.stringify({ type: "ready", instanceId: initialInstance, capabilities: { actions: [wave], expressions: [] } }) + "\n");
     await vi.waitFor(() => expect(cleanup).toHaveBeenCalledTimes(1));
     const other = invoke("avatar_perform", { steps: [{ at: "start", action: "action:wave" }] });
     await vi.waitFor(() => expect(requests).toHaveLength(2));
@@ -474,19 +635,13 @@ describe("Unity local control bridge", () => {
     expect(tools.avatar_play?.description).toContain("shared-dance");
     expect(tools.avatar_perform?.description).toContain("shared-wave");
     service.configurePackages(() => ({
-      formatVersion: 3, id: "fixture", version: "1.0.0", model: "model.vrm",
+      descriptorVersion: 1, id: "fixture", version: "1.0.0", model: "model.vrm",
       idle: { variations: [] }, actions: [], bindings: [], expressions: [],
-      aiWhitelist: { actions: [], expressions: [] },
+      grants: { actions: [], expressions: [] },
     }));
     const other = { ...binding, characterId: "33333333-3333-4333-8333-333333333333" };
     const switching = service.start(other);
-    for (const operation of ["session-reset", "load-package"]) {
-      await vi.waitFor(() => expect(requests.some(r => r.operation === operation)).toBe(true));
-      const request = requests.find(r => r.operation === operation)!;
-      if (operation === "load-package")
-        socket.write(JSON.stringify({ type: "ready", capabilities: { actions: [], expressions: [] } }) + "\n");
-      socket.write(JSON.stringify({ type: "result", id: request.id, ok: true }) + "\n");
-    }
+    await confirmSwitch(socket, requests, { actions: [], expressions: [] });
     await switching;
     expect(service.createTools(other, new AbortController().signal)).toEqual({});
     await expect(invoke("avatar_perform", { steps: [{ at: "start", action: "action:shared-wave" }] })).rejects.toThrow("连接已改变");
@@ -496,31 +651,25 @@ describe("Unity local control bridge", () => {
   it("intersects Player reports with the active package even when the Player overreports grants", async () => {
     const { service, socket, requests } = await launch();
     const switching = service.switchPackage(binding.characterId, {
-      formatVersion: 3, id: "restricted", version: "1.0.0", model: "restricted.vrm",
+      descriptorVersion: 1, id: "restricted", version: "1.0.0", model: "restricted.vrm",
       idle: { variations: [] }, actions: [], bindings: [],
-      expressions: [], aiWhitelist: { actions: [], expressions: [] },
+      expressions: [], grants: { actions: [], expressions: [] },
     });
-    for (const operation of ["session-reset", "load-package"]) {
-      await vi.waitFor(() => expect(requests.some(r => r.operation === operation)).toBe(true));
-      if (operation === "load-package") socket.write(JSON.stringify({ type: "ready", capabilities: {
-        actions: [{ id: "one", key: "wave", label: "挥手" }],
-        expressions: ["neutral", "shy"],
-        expressionOptions: [{ key: "shy", name: "害羞", description: "害羞" }],
-      } }) + "\n");
-      socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === operation)!.id, ok: true }) + "\n");
-    }
+    await confirmSwitch(socket, requests, {
+      actions: [{ id: "one", key: "wave", label: "挥手" }],
+      expressions: ["neutral", "shy"],
+      expressionOptions: [{ key: "shy", name: "害羞", description: "害羞" }],
+    });
     await switching;
     expect(service.createTools(binding, new AbortController().signal)).toEqual({});
     expect(service.desktopCapabilities?.actions).toHaveLength(0);
   });
   it("keeps the Player and old catalog ready when a package candidate fails", async () => {
     const { service, socket, requests } = await launch();
-    const switching = service.switchPackage(binding.characterId, { formatVersion: 3, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "bad.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], aiWhitelist: { actions: [], expressions: [] } });
+    const switching = service.switchPackage(binding.characterId, { descriptorVersion: 1, id: "11111111-1111-4111-8111-111111111111", version: "1.0.0", model: "bad.vrm", idle: { variations: [] }, actions: [], bindings: [], expressions: [], grants: { actions: [], expressions: [] } });
     const rejected = expect(switching).rejects.toThrow("broken candidate");
-    await vi.waitFor(() => expect(requests.some(r => r.operation === "session-reset")).toBe(true));
-    socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === "session-reset")!.id, ok: true }) + "\n");
-    await vi.waitFor(() => expect(requests.some(r => r.operation === "load-package")).toBe(true));
-    socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === "load-package")!.id, ok: false, error: "broken candidate" }) + "\n");
+    await vi.waitFor(() => expect(requests.some(r => r.operation === "prepare-package")).toBe(true));
+    socket.write(JSON.stringify({ type: "result", id: requests.find(r => r.operation === "prepare-package")!.id, ok: false, error: "broken candidate" }) + "\n");
     await rejected; expect(service.status.phase).toBe("ready"); expect(fixture.child!.kill).not.toHaveBeenCalled();
     expect(service.createTools(binding, new AbortController().signal).avatar_perform!.description).toContain("wave");
   });
@@ -534,6 +683,7 @@ describe("Unity local control bridge", () => {
     const socket = connect(`\\\\.\\pipe\\${fixture.pipe}`);
     sockets.push(socket);
     await once(socket, "connect");
+  socket.write(JSON.stringify({ type: "hello", protocol: AVATAR_PROTOCOL, connectionId: fixture.connectionId }) + "\n");
     socket.write(JSON.stringify({ type: "startup-error", error: "当前仅支持 VRM 1.0" }) + "\n");
     await rejected;
     expect(service.status).toMatchObject({ phase: "error", error: "当前仅支持 VRM 1.0" });
@@ -773,8 +923,11 @@ describe("Unity local control bridge", () => {
       source.enqueue(chunk);
       expect((await reader.read()).value).toEqual(chunk);
     }
-    await vi.waitFor(() => expect(requests.filter(r => r.type === "event")).toHaveLength(chunks.length));
-    expect(requests.filter(r => r.type === "event").map((r) => r.event)).toEqual(chunks);
+    const sent = [chunks[5], chunks[6], chunks[7],
+      { type: "tool-input-available", toolCallId: "action", toolName: "avatar_perform" },
+      { type: "finish-step" }, { type: "finish" }];
+    await vi.waitFor(() => expect(requests.filter(r => r.type === "event").map(r => r.event)).toEqual(sent));
+    expect(JSON.stringify(requests)).not.toContain("private reasoning");
     // Observing the tool request must never execute the action twice.
     expect(requests.every((r) => r.type === "run-start" || r.type === "event" || r.type === "dialogue-text")).toBe(true);
     expect(service.status.busy).toBe(true);
@@ -900,8 +1053,8 @@ it("notifies playback failures for Unity-owned dialogue without marking the avat
   } });
   const reader = service.relay(binding, input, new AbortController().signal).getReader();
   while (!(await reader.read()).done) { /* consume chat */ }
-  await vi.waitFor(() => expect(requests.some(r => r.type === "event")).toBe(true));
-  const runId = requests.find(r => r.type === "event")!.runId;
+  await vi.waitFor(() => expect(requests.some(r => r.type === "run-start")).toBe(true));
+  const runId = requests.find(r => r.type === "run-start")!.runId;
   const onSpeechError = vi.fn();
   service.onSpeechError = onSpeechError;
   socket.write(JSON.stringify({ type: "speech", runId, id: "00000000-0000-4000-8000-000000000099", status: "failed", error: "播放设备失败" }) + "\n");
@@ -916,7 +1069,7 @@ it("shows bound user subtitles immediately without occupying the playback queue"
   service.showUserSubtitle(binding, "   ");
   service.showUserSubtitle(binding, "  你好，桌宠。  ");
   await vi.waitFor(() => expect(requests).toHaveLength(1));
-  expect(requests[0]).toEqual({ type: "user-subtitle", text: "你好，桌宠。" });
+  expect(requests[0]).toEqual({ epoch: service.captureBinding(binding), type: "user-subtitle", text: "你好，桌宠。" });
   expect(service.status.busy).toBe(false);
 });
 
@@ -930,16 +1083,16 @@ it("keeps the microphone choice on the active connection and reports actual play
   } });
   const reader = service.relay(binding, input, new AbortController().signal).getReader();
   while (!(await reader.read()).done) { /* consume chat */ }
-  await vi.waitFor(() => expect(requests.some(r => r.type === "event")).toBe(true));
-  const runId = requests.find(r => r.type === "event")!.runId;
+  await vi.waitFor(() => expect(requests.some(r => r.type === "run-start")).toBe(true));
+  const runId = requests.find(r => r.type === "run-start")!.runId;
   socket.write(JSON.stringify({ type: "playback", runId, active: true, state: "playing" }) + "\n");
   await vi.waitFor(() => expect(service.status.playback?.state).toBe("playing"));
   service.controlPlayback(binding, "pause");
-  await vi.waitFor(() => expect(requests).toContainEqual({ operation: "voice-pause", value: runId }));
+  await vi.waitFor(() => expect(requests).toContainEqual({ epoch: service.captureBinding(binding), operation: "voice-pause", value: runId }));
   socket.write(JSON.stringify({ type: "playback", runId, active: true, state: "paused" }) + "\n");
   await vi.waitFor(() => expect(service.status.playback?.state).toBe("paused"));
   service.controlPlayback(binding, "resume");
-  await vi.waitFor(() => expect(requests).toContainEqual({ operation: "voice-resume", value: runId }));
+  await vi.waitFor(() => expect(requests).toContainEqual({ epoch: service.captureBinding(binding), operation: "voice-resume", value: runId }));
 });
 
 it("prepares the microphone at startup when the saved preference is enabled", async () => {
@@ -968,7 +1121,7 @@ it("validates capsule move-input commands and forwards window-move-input payload
   service.sendMoveInput(parsed.moveInput!);
   await vi.waitFor(() => expect(requests).toHaveLength(1));
   expect(requests[0]).toEqual({
-    type: "window-move-input",
+    epoch: service.captureBinding(binding), type: "window-move-input",
     value: JSON.stringify(parsed.moveInput),
   });
 });

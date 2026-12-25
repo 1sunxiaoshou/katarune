@@ -109,16 +109,16 @@ async function loadCheckPackage(input = "resources/characters/default-package", 
       errors.push("包中存在未引用文件 " + path);
   const actions = manifest.actions.map(action => ({ ...action, id: randomUUID() }));
   return createRuntimeCharacterPackage({ id: randomUUID(), manifest, actions }, file => files.get(file),
-    manifest.bodyType ? await loadBodyLibrary(resolve("resources/characters/body-types")) : undefined);
+    manifest.bodyType || manifest.model.toLowerCase().endsWith(".vrm") ? await loadBodyLibrary(resolve("resources/characters/body-types")) : undefined);
 }
 
 // Use the Player's manual controls, including for entries the creator kept private from AI.
-export function previewControls(caps, aiWhitelist, send, stop, stage) {
+export function previewControls(caps, grants, send, stop, stage) {
   const items = [
-    ...caps.actions.map(a => ({ type: a.kind, key: a.key, name: a.label, ai: aiWhitelist.actions.includes(a.key), value: a.id })),
+    ...caps.actions.map(a => ({ type: a.kind, key: a.key, name: a.label, ai: grants.actions.includes(a.key), value: a.id })),
     ...caps.expressions.filter(key => key !== "neutral").map(key => {
       const item = caps.expressionOptions?.find(e => e.key === key);
-      return { type: "expression", key, name: item?.name ?? key, ai: aiWhitelist.expressions.includes(key), value: key };
+      return { type: "expression", key, name: item?.name ?? key, ai: grants.expressions.includes(key), value: key };
     }),
   ];
   function list() {

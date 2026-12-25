@@ -3,6 +3,8 @@
   "rootNamespace": "Katarune.Avatar",
   "references": [
     "Katarune.Avatar.Core",
+    "Katarune.Avatar.Movement",
+    "Katarune.Avatar.Audio",
     "Katarune.Avatar.Motion",
     "SpringBoneJobs",
     "Unity.Mathematics",

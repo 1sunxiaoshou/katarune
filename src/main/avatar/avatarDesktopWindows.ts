@@ -164,6 +164,7 @@ export class AvatarDesktopWindows {
       const request = desktopTextSchema.parse(value);
       const status = this.avatar.status;
       if (!request.text.trim()) return { error: "请输入消息。" };
+      if (status.pendingBinding || status.failedBinding) return { error: "角色尚未切换，请稍后提交。" };
       if (status.phase !== "ready" || !status.binding || request.sessionId !== this.textSessionId)
         return { error: "会话已切换，请重新输入。" };
       const chat = this.chatWindow();
@@ -435,7 +436,7 @@ export class AvatarDesktopWindows {
     if (this.avatar.liveActive) { this.closeWindows(); return; }
     const phase = this.avatar.status.phase;
     const binding = this.avatar.status.binding;
-    const key = phase === "ready" && binding ? JSON.stringify(binding) : "";
+    const key = phase === "ready" && !this.avatar.status.pendingBinding && !this.avatar.status.failedBinding && binding ? JSON.stringify(binding) : "";
     if (key !== this.textBindingKey) {
       this.textBindingKey = key;
       this.textSessionId = key ? randomUUID() : null;
@@ -769,7 +770,8 @@ export class AvatarDesktopWindows {
       }
       case "voice": {
         const status = this.avatar.status;
-        if (status.phase !== "ready") throw new Error("请等待桌宠启动后再开启麦克风。");
+        if (status.phase !== "ready" || status.pendingBinding || status.failedBinding)
+          throw new Error("请等待当前角色就绪后再开启麦克风。");
         const enabled = !status.voice?.desired;
         this.prefs.microphoneEnabled = enabled;
         this.saveSoon();
@@ -777,7 +779,7 @@ export class AvatarDesktopWindows {
         break;
       }
       case "retry": {
-        const binding = this.avatar.status.binding;
+        const binding = this.avatar.status.failedBinding ?? this.avatar.status.binding;
         if (binding) await this.avatar.start(binding);
         break;
       }

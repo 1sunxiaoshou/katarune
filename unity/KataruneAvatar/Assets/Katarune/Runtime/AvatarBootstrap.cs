@@ -45,6 +45,11 @@ namespace Katarune.Avatar
                 var validateIndex = Array.IndexOf(args, "--validate-package");
                 if (validateIndex >= 0) { await ValidatePackage(args, validateIndex); return; }
                 _options = AvatarCommandLine.Parse(args);
+#if !UNITY_EDITOR
+                // Keep the displayed avatar responsive while a candidate is loading.
+                Application.backgroundLoadingPriority = UnityEngine.ThreadPriority.Low;
+                AsyncInstantiateOperation.SetIntegrationTimeMS(2f);
+#endif
                 _sceneRig = FindFirstObjectByType<AvatarSceneRig>();
                 if (_sceneRig == null)
                 {
@@ -83,7 +88,7 @@ namespace Katarune.Avatar
                 _visuals.Configure(
                     softOutlineEnabled: _options.SoftOutlineEnabled);
                 var presentation = new AvatarPresentationSettings(_options.SoftOutlineEnabled);
-                var loader = new UniVrmAvatarLoader(_visuals, _motions);
+                var loader = new AvatarModelLoader(_visuals, _motions);
                 _session = new AvatarRuntimeSession(
                     loader,
                     _sceneRig,
@@ -156,7 +161,7 @@ namespace Katarune.Avatar
                 _motions = gameObject.AddComponent<AvatarMotionController>();
                 _visuals = gameObject.AddComponent<AvatarVisualController>();
                 _visuals.Configure(softOutlineEnabled: false);
-                var loader = new UniVrmAvatarLoader(_visuals, _motions);
+                var loader = new AvatarModelLoader(_visuals, _motions);
                 candidate = await loader.LoadPackageAsync(package, new AvatarPresentationSettings(false), destroyCancellationToken);
                 candidate.Model.Motion.Tick(1f / 30f);
                 report.ok = true;

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -19,6 +20,8 @@ namespace Katarune.Avatar.Editor
         {
             public string version = "";
         }
+
+        private static bool Distribution => Environment.GetEnvironmentVariable("KATARUNE_AVATAR_DISTRIBUTION") == "1";
 
         public static void BuildWindows()
         {
@@ -65,7 +68,7 @@ namespace Katarune.Avatar.Editor
                 Application.dataPath,
                 "..",
                 "Builds",
-                "Windows",
+                "Windows-v1",
                 "KataruneAvatar.exe")) : Path.GetFullPath(outputOverride);
             var outputDirectory = Path.GetDirectoryName(outputPath);
             if (string.IsNullOrEmpty(outputDirectory)) throw new InvalidOperationException("The build output directory could not be resolved.");
@@ -80,6 +83,12 @@ namespace Katarune.Avatar.Editor
             var scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
             if (scenes.Length == 0) throw new InvalidOperationException("At least one enabled scene is required for the avatar build.");
 
+            // Resolve the actual startup scene on a clean import before stripping.
+            var scene = EditorSceneManager.OpenScene(scenes[0]);
+            var components = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MonoBehaviour>(true)).ToArray();
+            if (components.Any(component => !component) || !components.OfType<AvatarSceneRig>().Any() || !components.OfType<AvatarWindow>().Any())
+                throw new InvalidOperationException("Avatar startup scene has missing scripts or required components.");
+
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = scenes,
@@ -91,7 +100,7 @@ namespace Katarune.Avatar.Editor
             {
                 throw new InvalidOperationException($"Avatar build failed with result {report.summary.result} and {report.summary.totalErrors} errors.");
             }
-            CopyLocalMotionPacks(outputDirectory);
+            if (!Distribution) CopyLocalMotionPacks(outputDirectory);
             var motionConfig = MotionDefaults.ConfigPath(outputDirectory);
             Directory.CreateDirectory(Path.GetDirectoryName(motionConfig));
             if (!File.Exists(motionConfig))
@@ -150,8 +159,7 @@ namespace Katarune.Avatar.Editor
         private static void ConfigurePlayer()
         {
             PlayerSettings.companyName = "Katarune";
-            PlayerSettings.productName = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KATARUNE_AVATAR_BUILD_OUTPUT"))
-                ? "Katarune Avatar" : "Katarune Avatar Desktop";
+            PlayerSettings.productName = Distribution ? "Katarune Avatar Desktop V1" : "Katarune Avatar V1";
             PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
             PlayerSettings.defaultIsNativeResolution = true;
             PlayerSettings.resizableWindow = false;

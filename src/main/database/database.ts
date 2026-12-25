@@ -12,6 +12,8 @@ import {
   type DatabaseStatus,
 } from "../../shared/ipc";
 import { loadDefaultCharacterConfig } from "../characters/defaultCharacter";
+import { readFileSync } from "node:fs";
+import { DEFAULT_PACKAGE_ID, characterPackageManifestSchema } from "../../shared/characterPackages";
 import { createAppSettingsRepository } from "./appSettingsRepository";
 import { createAppStateRepository } from "./appStateRepository";
 import { createAssetRepository } from "./assetRepository";
@@ -19,7 +21,7 @@ import { createCharacterRepository } from "./characterRepository";
 import { VALIDATION_THREAD_ID } from "./constants";
 import { createModelRepository } from "./modelRepository";
 import { createProviderRepository } from "./providerRepository";
-import { appSettings, appState, assets, characters, threads } from "./schema";
+import { appSettings, appState, assets, characterPackages, characters, pendingAvatarChanges, threads } from "./schema";
 import { createThreadRepository } from "./threadRepository";
 import { createLiveRepository } from "./liveRepository";
 import { createAgentToolRepository } from "./agentToolRepository";
@@ -65,12 +67,10 @@ export function openDatabase({
   sqlite.pragma("busy_timeout = 5000");
 
   const database = drizzle(sqlite);
-  // Table rebuilds temporarily drop referenced tables.
-  // SQLite requires enforcement to be disabled before Drizzle opens its migration transaction.
-  sqlite.pragma("foreign_keys = OFF");
+  sqlite.pragma("foreign_keys = ON");
   try {
     migrate(database, { migrationsFolder: join(appPath, "drizzle") });
-    sqlite.pragma("foreign_keys = ON");
+    database.delete(pendingAvatarChanges).run();
     const foreignKeyViolations = sqlite.pragma("foreign_key_check");
     if (
       !Array.isArray(foreignKeyViolations) ||
@@ -97,6 +97,13 @@ export function openDatabase({
     throw new Error("Database validation could not count characters.");
   }
   if (existingCharacterCount === 0) {
+    // The character references the package before the asset service registers
+    // its managed resources. Seed a valid descriptor on a fresh installation.
+    const manifest = characterPackageManifestSchema.parse(JSON.parse(
+      readFileSync(join(characterResourcesPath, "default-package", "manifest.json"), "utf8"),
+    ));
+    database.insert(characterPackages).values({ id: DEFAULT_PACKAGE_ID, manifest, builtin: true })
+      .onConflictDoNothing({ target: characterPackages.id }).run();
     const now = new Date();
     const portraitAssetId =
       defaultCharacterConfig.character.portrait?.assetId ?? null;

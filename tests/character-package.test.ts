@@ -1,3 +1,4 @@
+import { loadBodyLibrary } from "../src/main/characters/bodyLibrary";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ import { actionPackManifestSchema, isPackagePath, packageAnimationFiles, package
 import { packageZip } from "./packageZip";
 
 const manifest = {
-  formatVersion: 3,
+  formatVersion: 4,
   name: "测试包",
   version: "1.0.0",
   portrait: "portrait.png",
@@ -63,10 +64,10 @@ describe("character package import boundary", () => {
       run: [{ first: .1, end: .5 }, { first: .4, end: .9 }], walk: [],
     } } })).toThrow();
   });
-  it("checks the documented v3 example against the same parser used for installation", async () => {
+  it("checks the documented v4 example against the same parser used for installation", async () => {
     const doc = await readFile("docs/角色包规范.md", "utf8");
     const example = doc.split("## 2. 清单格式")[1]?.split("```json")[1]?.split("```")[0];
-    expect(parsePackageManifest(example ?? "").aiWhitelist).toEqual({ actions: ["wave", "dance"], expressions: ["smile"] });
+    expect(parsePackageManifest(example ?? "").aiExpressions).toEqual(["smile"]);
   });
   it("preflights a ZIP without a Player and reports missing files and unresolved expressions together", async () => {
     const { packGlb } = await import("./cameraGlbFixture.mjs");
@@ -81,7 +82,7 @@ describe("character package import boundary", () => {
     const zip = join(directory, "test.katarune-character");
     const check = async (broken: boolean) => {
       const config = { ...manifest, actions: [action("wave"), action("show", "performance")],
-        aiWhitelist: { actions: ["show"] }, expressions: [{
+        aiExpressions: [], expressions: [{
           key: "smile", source: broken ? "Missing" : "Smile", name: "微笑", description: "仅手动",
         }] };
       await writeFile(zip, packageZip([
@@ -95,8 +96,10 @@ describe("character package import boundary", () => {
       expect(result.status, result.stderr).toBe(broken ? 1 : 0);
       return JSON.parse(result.stdout);
     };
+    const defaults = (await loadBodyLibrary("resources/characters/body-types")).profiles.get("girl")!;
+    const inherited = defaults.actions.filter(action => action.interactive).map(action => action.key);
     expect(await check(false)).toMatchObject({ ok: true, bindings: [{ matched: true }],
-      ai: { actions: ["wave"], performances: ["show"], expressions: [] } });
+      ai: { actions: ["wave", ...inherited], performances: ["show"], expressions: [] } });
     expect(await check(true)).toMatchObject({ ok: false, ai: null, errors: expect.arrayContaining([
       expect.stringContaining("wave.vrma"), expect.stringContaining("show.vrma"), expect.stringContaining("Missing"),
     ]) });

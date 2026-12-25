@@ -28,11 +28,11 @@ const clip = z.object({
   }),
 });
 const manifest = z.strictObject({
-  formatVersion: z.literal(3), id: prefabId, bodyType: z.enum(["girl", "lady", "loli"]), version: z.string(),
+  descriptorVersion: z.literal(1), id: prefabId, bodyType: z.enum(["girl", "lady", "loli"]), version: z.string(),
   model: z.string(), body: bodyProfileSchema, prefab: z.boolean().optional(),
   entrance: z.union([z.uuid(), z.literal("")]).optional(),
   actions: z.array(clip).min(1).max(256),
-  ...characterDeclarationFields,
+  expressions: characterDeclarationFields.expressions, grants: characterDeclarationFields.aiWhitelist,
   bindings: z.array(z.never()).optional(),
   idle: z.object({ base: z.string().uuid(), variations: z.array(z.uuid()).max(32).default([]) }),
 }).superRefine((data, context) => {
@@ -42,7 +42,7 @@ const manifest = z.strictObject({
       context.addIssue({ code: "custom", path: ["entrance"], message: "入场动作无效。" });
     idle.add(data.entrance);
   }
-  validateWhitelist(data, new Set(data.actions.filter(a => !idle.has(a.id)).map(a => a.key)), context);
+  validateWhitelist({ expressions: data.expressions, aiWhitelist: data.grants }, new Set(data.actions.filter(a => !idle.has(a.id)).map(a => a.key)), context);
 });
 
 export async function loadNativeCharacter(id, folder = resolve(".test-dist/native-characters")) {

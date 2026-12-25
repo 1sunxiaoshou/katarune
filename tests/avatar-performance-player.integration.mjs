@@ -6,8 +6,8 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-const executable = resolve(process.argv[2] ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
-const output = resolve(".test-dist/avatar-performance", String(Date.now()));
+const executable = resolve(process.argv[2] ?? process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/avatar-performance", String(Date.now()));
 await mkdir(output, { recursive: true });
 const root = resolve("resources/characters/default-package");
 const { runtime: pack, actionIds: ids } = await loadInteractionFixture(root);

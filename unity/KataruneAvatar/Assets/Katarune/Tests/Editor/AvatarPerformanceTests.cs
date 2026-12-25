@@ -136,7 +136,7 @@ namespace Katarune.Avatar.Tests
             }
             private readonly AvatarCapabilityDeclaration _declaration = new()
             {
-                aiWhitelist = new() { actions = new[] { "wave", "clap", "nod", "talk" }, expressions = new[] { "happy", "surprised" } },
+                grants = new() { actions = new[] { "wave", "clap", "nod", "talk" }, expressions = new[] { "happy", "surprised" } },
                 expressions = new[] { new AvatarExpressionDeclaration { key = "happy" }, new AvatarExpressionDeclaration { key = "surprised" } }
             };
             public AvatarRuntimeSnapshot Snapshot => new(0, AvatarRuntimeState.Ready, null, null, Behavior, default,

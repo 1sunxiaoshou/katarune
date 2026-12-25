@@ -43,7 +43,7 @@ namespace Katarune.Avatar.Tests
                 var custom = model.Vrm.Expression.CreateKey(customClip);
                 facePath = WriteFaceFixture(custom.Name);
                 var faceId = Guid.NewGuid().ToString(); var bodyId = Guid.NewGuid().ToString();
-                var package = new AvatarCharacterPackage {
+                var package = new AvatarCharacterPackage { descriptorVersion = 1,
                     id = "test-dance-tracks", actions = new[] {
                         new AvatarPackageAction { id = faceId, key = "face", name = "Face dance", playback = new AvatarPackagePlayback { kind = "performance", motion = facePath } },
                         new AvatarPackageAction { id = bodyId, key = "body", name = "Body dance", playback = new AvatarPackagePlayback { kind = "performance", motion = bodyPath } },

@@ -10,7 +10,7 @@ import { writePackageVrmaFixture } from "./packageVrmaFixture.mjs";
 const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/avatar-packages", String(Date.now()));
 await mkdir(output, { recursive: true });
 const executable = resolve(
-  process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe",
+  process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe",
 );
 const withAudio = process.argv.includes("--audio");
 const builtinRoot = resolve("resources/characters/default-package");
@@ -23,10 +23,10 @@ await writePackageVrmaFixture(model, unsupported, true);
 const actionId = randomUUID(),
   nextActionId = randomUUID();
 const base = {
-  formatVersion: 3, id: "builtin:default", version: "1.0.0", model,
+  descriptorVersion: 1, id: "builtin:default", version: "1.0.0", model,
   idle: { variations: [] }, actions: [], bindings: [],
   expressions: [{ key: "happy", name: "开心", description: "问候", source: "happy" }],
-  aiWhitelist: { actions: [], expressions: ["happy"] },
+  grants: { actions: [], expressions: ["happy"] },
 };
 const { runtime: builtin, actionIds: builtinIds } = await loadInteractionFixture(builtinRoot);
 const resources = resolve(builtinRoot, "../..");
@@ -41,7 +41,7 @@ async function nativeMotion(path) {
 }
 const nativeFixtures = process.env.KATARUNE_NATIVE_MOTION_FIXTURES;
 const nativeIdleId=randomUUID(), nativeWalkId=randomUUID(), nativeNodId=randomUUID();
-const nativePack = nativeFixtures ? { ...base, aiWhitelist: { actions: ["native-walk", "nod"], expressions: [] }, id: randomUUID(), idle: {base:nativeIdleId,variations:[]}, actions:[
+const nativePack = nativeFixtures ? { ...base, grants: { actions: ["native-walk", "nod"], expressions: [] }, id: randomUUID(), idle: {base:nativeIdleId,variations:[]}, actions:[
   {id:nativeIdleId,key:"native-idle",name:"原生站立",playback:{kind:"loop",motion:join(nativeFixtures,"standby.bundle")}},
   {id:nativeWalkId,key:"native-walk",name:"原生行走",playback:{kind:"loop",motion:join(nativeFixtures,"walk.bundle")}},
   {id:nativeNodId,key:"nod",name:"VRMA 点头",playback:{kind:"oneShot",layer:"head",motion:fixture}},
@@ -50,7 +50,7 @@ const bodyFixture = join(output, "body-loop.vrma"), upperFixture = join(output, 
 await writePackageVrmaFixture(model, bodyFixture, false, [{ bone: "head", axis: [0, 0, 1], amplitude: .15 }, { bone: "leftUpperLeg", axis: [1, 0, 0], amplitude: .3 }, { bone: "rightUpperArm", axis: [0, 0, 1], amplitude: .1 }]);
 await writePackageVrmaFixture(model, upperFixture, false, [{ bone: "rightUpperArm", axis: [0, 0, 1], amplitude: .7 }, { bone: "leftUpperLeg", axis: [1, 0, 0], amplitude: 1 }]);
 const layered = { ...base, id: randomUUID(),
-  aiWhitelist: { actions: ["think", "nod", "greet", "hold-arms"], expressions: [] }, actions: [
+  grants: { actions: ["think", "nod", "greet", "hold-arms"], expressions: [] }, actions: [
   { id: builtinIds.think, key: "think", name: "思考", playback: { kind: "loop", motion: bodyFixture, layer: "body", blending: "override", blendSeconds: .2 } },
   { id: builtinIds.nod, key: "nod", name: "点头", playback: { kind: "oneShot", motion: fixture, layer: "head", blending: "additive", blendSeconds: .2 } },
   { id: builtinIds.greet, key: "greet", name: "问候", playback: { kind: "oneShot", motion: upperFixture, layer: "upperBody", blending: "override", blendSeconds: .2 } },
@@ -58,11 +58,11 @@ const layered = { ...base, id: randomUUID(),
 ] };
 const idleId = randomUUID();
 const idleAction = { id: idleId, key: "idle", name: "基础待机", playback: { kind: "loop", motion: fixture } };
-const pack = { ...base, aiWhitelist: { actions: ["test-tilt"], expressions: ["happy"] }, id: randomUUID(), idle: { base: idleId, variations: [] }, actions: [
+const pack = { ...base, grants: { actions: ["test-tilt"], expressions: ["happy"] }, id: randomUUID(), idle: { base: idleId, variations: [] }, actions: [
   { id: actionId, name: "测试倾头", description: "仅验收测试使用", key: "test-tilt", playback: { kind: "oneShot", motion: fixture } }, idleAction,
 ] };
 const numberedId = randomUUID(), heldId = randomUUID();
-const phasePack = { ...base, aiWhitelist: { actions: ["001", "hold", "think", "talk"], expressions: [] }, id: randomUUID(), bindings: [{ role: "think", actionId: builtinIds.think }, { role: "talk", actionId: builtinIds.talk }], actions: [
+const phasePack = { ...base, grants: { actions: ["001", "hold", "think", "talk"], expressions: [] }, id: randomUUID(), bindings: [{ role: "think", actionId: builtinIds.think }, { role: "talk", actionId: builtinIds.talk }], actions: [
   { id: numberedId, key: "001", name: "问候", playback: { kind: "oneShot", motion: fixture } },
   { id: heldId, key: "hold", name: "抱臂", playback: { kind: "loop", motion: fixture } },
   { id: builtinIds.think, key: "think", name: "思考", playback: { kind: "loop", enter: fixture, motion: fixture, exit: fixture } },
@@ -110,7 +110,8 @@ await validate(base, "default-empty-actions", true);
 await validate(builtin, "default-idle-and-variations", true);
 await validate(pack, "runtime-vrma", true);
 if (nativePack) await validate(nativePack, "native-humanoid-and-vrma", true);
-await validate({ ...pack, formatVersion: 1 }, "obsolete-package-format", false);
+await validate({ ...pack, descriptorVersion: undefined }, "missing-descriptor-version", false);
+await validate({ ...pack, descriptorVersion: 0 }, "obsolete-package-format", false);
 await validate(phasePack, "phased-loop-and-oneshot", true);
 await validate(layered, "independent-layers", true);
 await validate({ ...layered, actions: [{ ...layered.actions[0], playback: { kind: "loop", motion: bodyFixture, layer: "body", blending: "additive" } }] }, "body-additive-rejected", false);
@@ -480,7 +481,7 @@ try {
   await toggle(builtinIds.think, true);
   await operation("action", builtinIds.walk, false);
   // Exercise the actual stage selection without granting access to control clips.
-  const testActions = builtin.actions.filter(a => builtin.aiWhitelist.actions.includes(a.key));
+  const testActions = builtin.actions.filter(a => builtin.grants.actions.includes(a.key));
   const observedLoops = [];
   for (const { id, playback } of testActions.filter(a => a.playback.kind !== "performance")) {
     const request = await operation("action", id);
@@ -492,7 +493,9 @@ try {
       const duration = enter?.duration ?? 0, loopDuration = loop.duration;
       if (enter) assert.ok(enter.boundaryError <= 0.00001, `${id}: native enter and loop curves must meet`);
       observedLoops.push({ id, instanceId: started.instanceId, layer: playback.layer, duration: loopDuration });
-      await delay((duration + loopDuration * 3 + .25) * 1000);
+      // Wall time can advance while Unity clamps a long frame. Allow one extra
+      // cycle, then verify three actual wraps from the captured animation clock.
+      await delay((duration + loopDuration * 4 + .25) * 1000);
       const finish = await operation("action-finish", id);
       await wait(m => m.type === "action" && m.id === finish && m.status === "completed");
     }

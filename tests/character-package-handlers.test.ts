@@ -46,11 +46,12 @@ function setup() {
     };
   const db = {
     fetchCharacter: vi.fn(() => ({ packageId: "builtin:default" })),
+    stageAvatarChange: vi.fn(), discardAvatarChange: vi.fn(),
     bindCharacterPackage: vi.fn(),
     setSharedAction: vi.fn(),
     enabledSharedActionIds: vi.fn(() => [requestId]),
   };
-  const avatar = { activeActionsFor: vi.fn(), updateAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}), status: { binding: { characterId } }, stop: vi.fn() };
+  const avatar = { beginPackageChange: vi.fn(() => vi.fn()), failDesktop: vi.fn(), activeActionsFor: vi.fn(), updateAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}), status: { binding: { characterId } }, stop: vi.fn() };
   registerActionLibraryHandlers(
     service as unknown as CharacterPackageService,
     new Map(),
@@ -139,7 +140,7 @@ describe("character package IPC transactions", () => {
     await expect(invoke(CHARACTER_ASSET_CHANNELS.toggleAction, {
       characterId, packageId, actionId: requestId, enabled: true,
     })).rejects.toThrow();
-    expect(avatar.stop).toHaveBeenCalledOnce();
+    expect(avatar.failDesktop).toHaveBeenCalledOnce();
   });
 
   it("saves only after Unity accepts and releases both resource leases", async () => {

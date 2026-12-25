@@ -7,8 +7,8 @@ import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // Requires a built Windows Player; captures both speakers for visual review.
-const executable = resolve('unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe');
-const output = resolve('.test-dist/user-subtitles-player');
+const executable = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? 'unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe');
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? '.test-dist/user-subtitles-player');
 assert.ok(existsSync(executable), 'Build the Unity Windows Player first');
 mkdirSync(output, { recursive: true });
 for (const speaker of ['user', 'role']) {
@@ -41,6 +41,7 @@ for (const speaker of ['user', 'role']) {
       server.listen(`\\\\.\\pipe\\${pipe}`, resolve);
     });
     child = spawn(executable, [
+      '--vrm', resolve('resources/characters/default-package/avatar/model.vrm'),
       '-screen-fullscreen', '1', '-window-mode', 'borderless',
       '-logFile', resolve(output, `${speaker}.log`),
       '--screenshot', capture, '--capture-delay', '3', '--exit-on-error',

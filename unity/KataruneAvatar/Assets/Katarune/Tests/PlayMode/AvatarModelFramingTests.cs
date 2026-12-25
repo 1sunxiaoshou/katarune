@@ -141,12 +141,12 @@ namespace Katarune.Avatar.Tests
             var native=JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(folder,"native.json")));
             var vrma=JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(folder,"vrma.json")));
             var reversed=JsonUtility.FromJson<AvatarCharacterPackage>(File.ReadAllText(Path.Combine(folder,"native.json")));Array.Reverse(reversed.actions);
-            var empty=new AvatarCharacterPackage {id="framing-baseline",model=native.model,actions=Array.Empty<AvatarPackageAction>()};
+            var empty=new AvatarCharacterPackage { descriptorVersion = 1,id="framing-baseline",model=native.model,actions=Array.Empty<AvatarPackageAction>()};
             var host=new GameObject("Framing regression");var camera=host.AddComponent<Camera>();
             var rig=host.AddComponent<AvatarSceneRig>();rig.Configure(false);rig.enabled=false;
             var visuals=host.AddComponent<AvatarVisualController>();visuals.Configure();
             var motions=host.AddComponent<AvatarMotionController>();motions.Configure();
-            var loader=new UniVrmAvatarLoader(visuals,motions);var report=new Report();
+            var loader=new AvatarModelLoader(visuals,motions);var report=new Report();
             var dance=native.actions.First(a=>a.playback.kind=="performance").playback;
             var track=AvatarDanceCameraTrack.Read(dance.camera.file,dance.camera);
             try

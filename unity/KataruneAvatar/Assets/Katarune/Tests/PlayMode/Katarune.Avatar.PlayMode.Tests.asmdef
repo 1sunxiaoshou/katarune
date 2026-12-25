@@ -3,6 +3,8 @@
   "rootNamespace": "Katarune.Avatar.Tests",
   "references": [
     "Katarune.Avatar.Core",
+    "Katarune.Avatar.Movement",
+    "Katarune.Avatar.Audio",
     "Katarune.Avatar.Motion",
     "Katarune.Avatar.Runtime",
     "Katarune.Avatar.UniVrm",

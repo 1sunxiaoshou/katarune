@@ -20,10 +20,10 @@ namespace Katarune.Avatar.Tests
             var path = Path.GetFullPath(Path.Combine(Application.dataPath,
                 "../../../.test-dist/character-prefabs/default.prefab.bundle"));
             if (!File.Exists(path)) Assert.Ignore("Run npm run build:characters -- --prefabs default first.");
-            var package = new AvatarCharacterPackage {
+            var package = new AvatarCharacterPackage { descriptorVersion = 1,
                 id = "compiled-default", model = path, body = new AvatarPackageBody { height = 1.4f, radius = .21f },
                 expressions = new[] { new AvatarExpressionDeclaration { key = "happy", name = "开心", description = "微笑", source = "happy" } },
-                aiWhitelist = new() { expressions = new[] { "happy" } },
+                grants = new() { expressions = new[] { "happy" } },
                 actions = Array.Empty<AvatarPackageAction>()
             };
             var host = new GameObject("Prefab test");
@@ -33,7 +33,7 @@ namespace Katarune.Avatar.Tests
                 visuals.Configure();
                 var motions = host.AddComponent<AvatarMotionController>();
                 motions.Configure();
-                var loader = new UniVrmAvatarLoader(visuals, motions);
+                var loader = new AvatarModelLoader(visuals, motions);
                 var loading = loader.LoadPackageAsync(package, new AvatarPresentationSettings(false), CancellationToken.None);
                 while (!loading.IsCompleted) yield return null;
                 using var candidate = loading.GetAwaiter().GetResult();

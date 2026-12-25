@@ -34,7 +34,7 @@ export interface StoredAvatarModel extends AvatarModel {
 }
 
 export interface StoredAvatarAction extends AvatarAction {
-  resources: { path: string; assetId: string }[];
+  resources: { path: string; assetId: string; sha256?: string | null }[];
 }
 
 export interface RegisterModelInput {
@@ -201,8 +201,10 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
       .select({
         path: avatarActionResources.path,
         assetId: avatarActionResources.assetId,
+        sha256: assets.sha256,
       })
       .from(avatarActionResources)
+      .innerJoin(assets, eq(avatarActionResources.assetId, assets.id))
       .where(eq(avatarActionResources.actionId, id))
       .all();
     return {
@@ -452,10 +454,13 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         .where(ids && inArray(avatarActions.id, ids))
         .orderBy(asc(avatarActions.createdAt), asc(avatarActions.id)).all();
       const files = new Map<string, StoredAvatarAction["resources"]>();
-      for (const { actionId, path, assetId } of db.select().from(avatarActionResources)
+      for (const { actionId, path, assetId, sha256 } of db.select({
+        actionId: avatarActionResources.actionId, path: avatarActionResources.path,
+        assetId: avatarActionResources.assetId, sha256: assets.sha256,
+      }).from(avatarActionResources).innerJoin(assets, eq(avatarActionResources.assetId, assets.id))
         .where(ids && inArray(avatarActionResources.actionId, ids)).all()) {
         const resources = files.get(actionId) ?? [];
-        resources.push({ path, assetId });
+        resources.push({ path, assetId, sha256 });
         files.set(actionId, resources);
       }
       const counts = new Map(db.select({ id: sharedActions.actionId, n: count() }).from(sharedActions)

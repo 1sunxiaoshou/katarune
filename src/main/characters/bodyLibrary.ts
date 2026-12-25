@@ -42,7 +42,11 @@ const profileSchema = z.strictObject({
   validateBodyProfile(profile.body, new Map(profile.actions.filter(a => !a.interactive).map(a => [a.key, a])), "idle", false, context);
 });
 type Profile = z.infer<typeof profileSchema>;
-export type BodyLibrary = { root: string; profiles: ReadonlyMap<BodyType, Profile> };
+export type BodyLibrary = {
+  root: string;
+  profiles: ReadonlyMap<BodyType, Profile>;
+  bundleHashes: ReadonlyMap<string, string>;
+};
 
 export const bodyCatalogSchema = z.strictObject({
   formatVersion: z.literal(1),
@@ -64,6 +68,10 @@ export const bodyCatalogSchema = z.strictObject({
 // Read a single immutable snapshot per app session. The updater publishes its
 // index last and never overwrites an in-use clip with different content.
 export async function readBodyCatalog(directory: string) {
+  return (await readVerifiedCatalog(directory)).catalog;
+}
+
+async function readVerifiedCatalog(directory: string) {
   const root = await realpath(directory);
   async function read(file: string, limit: number) {
     const path = join(root, file);
@@ -86,12 +94,12 @@ export async function readBodyCatalog(directory: string) {
       checked.set(file, sha256);
     }
   }
-  return catalog;
+  return { catalog, bundleHashes: checked };
 }
 
 export async function loadBodyLibrary(root: string): Promise<BodyLibrary> {
-  const catalog = await readBodyCatalog(root);
-  return { root, profiles: new Map(catalog.profiles.map(p => [p.bodyType, p])) };
+  const { catalog, bundleHashes } = await readVerifiedCatalog(root);
+  return { root, bundleHashes, profiles: new Map(catalog.profiles.map(p => [p.bodyType, p])) };
 }
 
 // Keys consumed by the world locomotion graph and movement transitions.
@@ -131,7 +139,7 @@ export function resolveBody(
       const p = replacement.playback;
       if (p.kind === "performance" || p.kind !== action.playback.kind || (p.layer ?? "body") !== "body" ||
           (p.kind === "loop" && (p.enter || p.exit)) || p.blending === "additive" || !!p.reference ||
-          manifest.aiWhitelist.actions.includes(action.key) || Object.values(manifest.bindings ?? {}).includes(action.key) ||
+          Object.values(manifest.bindings ?? {}).includes(action.key) ||
           manifest.entrance === action.key || manifest.idle?.variations?.includes(action.key))
         throw new Error("人物专属替换须匹配原动作类型，且仅供程序调度：" + action.key);
       continue;

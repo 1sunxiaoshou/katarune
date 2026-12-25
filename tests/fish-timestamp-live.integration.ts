@@ -25,7 +25,7 @@ if (process.argv.includes("--saved-config")) {
   stage = "electron";
   const { app, safeStorage } = await import("electron");
   const profileArgument = process.argv.indexOf("--user-data");
-  const directory = profileArgument >= 0 ? process.argv[profileArgument + 1] : join(app.getPath("appData"), "katarune-development");
+  const directory = profileArgument >= 0 ? process.argv[profileArgument + 1] : join(app.getPath("appData"), "katarune-runtime-v1-development");
   if (!directory) throw new Error("Missing user data path.");
   app.setPath("userData", directory);
   await app.whenReady();

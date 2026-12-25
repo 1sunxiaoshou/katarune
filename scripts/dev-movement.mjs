@@ -11,7 +11,7 @@ import { loadNativeCharacter, loadPrefabCharacter } from "./native-character.mjs
 import { loadDefaultRuntimePackage } from "./load-default-package.mjs";
 import { checkInput, previewControls } from "./check-character.mjs";
 
-const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const checking = process.argv[2] === "--check";
 const archive = /\.katarune-character$/i.test(process.argv[2] ?? "");
 const output = resolve(checking ? ".test-dist/check-character" : ".test-dist/dev-movement");
@@ -39,7 +39,7 @@ if (key === "list") {
 }
 const preview = key && runtime.actions.find(action => action.key === key);
 if (key && !preview) throw new Error("人物包缺少 " + key + "，用 list 查看已打包动作。");
-if (!existsSync(player)) throw new Error("找不到 Unity Player，请先运行 npm run build:avatar");
+if (!existsSync(player)) throw new Error("找不到 Unity Player，请先运行 npm run build:avatar:dev");
 await writeFile(file, JSON.stringify(runtime));
 
 const pipe = "katarune-movement-" + randomUUID();
@@ -81,7 +81,7 @@ try {
       if (message.type === "ready" && !active) {
         clearTimeout(timeout);
         active = true;
-        controls = previewControls(message.capabilities, runtime.aiWhitelist, send, stop, stage);
+        controls = previewControls(message.capabilities, runtime.grants, send, stop, stage);
       }
       controls?.receive(message);
     } else if (message.type === "ready" && preview) {

@@ -1,9 +1,10 @@
+import { prepareDataDirectory } from "../src/main/dataDirectory";
 import { OperationRejected } from "../src/main/diagnostics/operationRejected";
 import { emptyAppSettings } from "./defaultSettings";
 import { runMemoryIntegration } from "./memory.integration";
-import { runAgentPermissionMigrationIntegration, runAgentToolIntegration, runImageReferenceIntegration } from "./agent-tools.integration";
+import { runAgentToolIntegration, runImageReferenceIntegration } from "./agent-tools.integration";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import BetterSqlite3 from "better-sqlite3";
@@ -48,191 +49,18 @@ const modelConfigRequest = {
   enabled: true,
 } as const;
 
-const userDataPath = mkdtempSync(join(tmpdir(), "katarune-database-test-"));
-const legacyUserDataPath = mkdtempSync(join(tmpdir(), "katarune-legacy-database-test-"));
-const jumpUserDataPath = mkdtempSync(join(tmpdir(), "katarune-jump-database-test-"));
-const speechMigrationUserDataPath = mkdtempSync(
-  join(tmpdir(), "katarune-speech-migration-test-"),
-);
+const root = mkdtempSync(join(tmpdir(), "katarune-database-test-"));
+const oldProfile = join(root, "katarune");
+mkdirSync(join(oldProfile, "assets"), { recursive: true });
+writeFileSync(join(oldProfile, "katarune.sqlite"), "old database");
+writeFileSync(join(oldProfile, "assets", "portrait"), "old portrait");
+const userDataPath = prepareDataDirectory(root, true);
+assert.notEqual(userDataPath, prepareDataDirectory(root, false));
 const deletionUserDataPath = mkdtempSync(join(tmpdir(), "katarune-character-delete-test-"));
 let runtime: DatabaseRuntime | undefined;
-let legacyRuntime: DatabaseRuntime | undefined;
-let jumpRuntime: DatabaseRuntime | undefined;
-let speechMigrationRuntime: DatabaseRuntime | undefined;
 let deletionRuntime: DatabaseRuntime | undefined;
 
-function createLegacyProviderIdentityDatabase(): void {
-  const sqlite = new BetterSqlite3(join(legacyUserDataPath, "katarune.sqlite"));
-  try {
-    for (const migration of [
-      "0000_dapper_mother_askani.sql",
-      "0001_pink_ma_gnuci.sql",
-      "0002_material_callisto.sql",
-      "0003_harsh_ultimatum.sql",
-    ]) {
-      sqlite.exec(readFileSync(join(process.cwd(), "drizzle", migration), "utf8"));
-    }
-
-    sqlite.exec(`
-      CREATE TABLE "__drizzle_migrations" (
-        id SERIAL PRIMARY KEY,
-        hash text NOT NULL,
-        created_at numeric
-      );
-    `);
-    sqlite.prepare(
-      'INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (?, ?)',
-    ).run("legacy-local-0004", 1784651121363);
-
-    sqlite.prepare(`
-      INSERT INTO provider_configs (
-        id, registry_id, display_name, provider_type, base_url, credential_ref,
-        settings, enabled, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      "11111111-1111-4111-8111-111111111111",
-      "legacy-local",
-      "旧本地端点",
-      "openai-compatible",
-      "http://127.0.0.1:1234/v1",
-      null,
-      null,
-      1,
-      1784651121363,
-      1784651121363,
-    );
-    sqlite.prepare(`
-      INSERT INTO model_configs (
-        id, provider_config_id, model_id, display_name, settings, enabled, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      "22222222-2222-4222-8222-222222222222",
-      "11111111-1111-4111-8111-111111111111",
-      "legacy-chat",
-      "旧本地模型",
-      null,
-      1,
-      1784651121363,
-      1784651121363,
-    );
-
-    sqlite.exec(`
-      DROP INDEX provider_configs_registry_id_unique;
-      ALTER TABLE provider_configs DROP COLUMN registry_id;
-    `);
-  } finally {
-    sqlite.close();
-  }
-}
-
-function createCharacterlessThreadDatabaseAtMigrationSix(): void {
-  const sqlite = new BetterSqlite3(join(jumpUserDataPath, "katarune.sqlite"));
-  try {
-    for (const migration of [
-      "0000_dapper_mother_askani.sql",
-      "0001_pink_ma_gnuci.sql",
-      "0002_material_callisto.sql",
-      "0003_harsh_ultimatum.sql",
-      "0004_chilly_night_nurse.sql",
-      "0005_harsh_fallen_one.sql",
-      "0006_tired_lake.sql",
-    ]) {
-      sqlite.exec(readFileSync(join(process.cwd(), "drizzle", migration), "utf8"));
-    }
-    sqlite.exec(`
-      CREATE TABLE "__drizzle_migrations" (
-        id SERIAL PRIMARY KEY,
-        hash text NOT NULL,
-        created_at numeric
-      );
-    `);
-    sqlite
-      .prepare('INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (?, ?)')
-      .run("migration-six", 1784802064304);
-    sqlite
-      .prepare(
-        "INSERT INTO threads (id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-      )
-      .run("orphaned-legacy-thread", "跳跃升级线程", "regular", Date.now(), Date.now());
-  } finally {
-    sqlite.close();
-  }
-}
-
-function createSpeechModelDatabaseAtMigrationEleven(): void {
-  const sqlite = new BetterSqlite3(
-    join(speechMigrationUserDataPath, "katarune.sqlite"),
-  );
-  try {
-    for (const migration of [
-      "0000_dapper_mother_askani.sql",
-      "0001_pink_ma_gnuci.sql",
-      "0002_material_callisto.sql",
-      "0003_harsh_ultimatum.sql",
-      "0004_chilly_night_nurse.sql",
-      "0005_harsh_fallen_one.sql",
-      "0006_tired_lake.sql",
-      "0007_hesitant_amazoness.sql",
-      "0008_conscious_sauron.sql",
-      "0009_misty_doomsday.sql",
-      "0010_nosy_the_enforcers.sql",
-      "0011_many_lizard.sql",
-    ]) {
-      sqlite.exec(readFileSync(join(process.cwd(), "drizzle", migration), "utf8"));
-    }
-    sqlite.exec(`
-      CREATE TABLE "__drizzle_migrations" (
-        id SERIAL PRIMARY KEY,
-        hash text NOT NULL,
-        created_at numeric
-      );
-    `);
-    sqlite
-      .prepare('INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (?, ?)')
-      .run("migration-eleven", 1785487335537);
-    sqlite.prepare(`
-      INSERT INTO provider_configs (
-        id, display_name, provider_type, base_url, credential_ref,
-        settings, enabled, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      "44444444-4444-4444-8444-444444444444",
-      "OpenAI migration fixture",
-      "openai",
-      null,
-      null,
-      null,
-      1,
-      1785487335537,
-      1785487335537,
-    );
-    sqlite.prepare(`
-      INSERT INTO model_configs (
-        id, provider_config_id, model_type, model_id, display_name,
-        speech_metadata, settings, enabled, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      "55555555-5555-4555-8555-555555555555",
-      "44444444-4444-4444-8444-444444444444",
-      "speechModel",
-      "gpt-4o-mini-tts",
-      "Migrated speech model",
-      JSON.stringify({
-        voices: [{ id: "alloy", displayName: "Alloy" }],
-        defaultVoiceId: "manual-voice",
-      }),
-      null,
-      1,
-      1785487335537,
-      1785487335537,
-    );
-  } finally {
-    sqlite.close();
-  }
-}
-
 try {
-  await runAgentPermissionMigrationIntegration(configValidator);
   runtime = openDatabase({
     userDataPath,
     appPath: process.cwd(),
@@ -564,6 +392,10 @@ try {
     credentialRef: "safe-storage/00000000-0000-4000-8000-000000000082",
   };
   runtime.saveMcpConfig(mcpConfig);
+  // Simulate an interrupted package change between preparation and publication.
+  const marker = { id: "unconfirmed-change", characterId: defaultCharacter.id, packageId: "builtin:default", version: "1.1.0", actionId: null };
+  assert.throws(() => runtime!.stageAvatarChange(marker, "wrong-owner"));
+  runtime.stageAvatarChange(marker, "builtin:default");
   assert.deepEqual(runtime.getThreadToolAccess(isolatedPermissionThread, defaultCharacter.id), { mode: "request-approval", directories: [] });
   runtime.close();
   runtime = undefined;
@@ -571,6 +403,7 @@ try {
   const setupSqlite = new BetterSqlite3(join(userDataPath, "katarune.sqlite"));
   try {
     setupSqlite.pragma("foreign_keys = ON");
+    assert.equal(setupSqlite.prepare("SELECT id FROM pending_avatar_changes").pluck().get(), marker.id);
     setupSqlite
       .prepare(`
         INSERT INTO characters (
@@ -593,6 +426,12 @@ try {
     defaultLanguageModelConfigId: modelConfig.id,
   });
   const restoredCharacterId = runtime.getAppState().activeCharacter.id;
+  assert.equal(runtime.fetchCharacter(restoredCharacterId).packageId, "builtin:default");
+  const recovered = new BetterSqlite3(join(userDataPath, "katarune.sqlite"), { readonly: true });
+  try {
+    assert.equal(recovered.prepare("SELECT count(*) FROM pending_avatar_changes").pluck().get(), 0);
+    assert.deepEqual(recovered.pragma("foreign_key_check"), []);
+  } finally { recovered.close(); }
   assert.deepEqual(runtime.getAgentToolOverrides(), {
     chat: { "system:get_current_time": false }, desktop: { "provider:deepseek_search": true }, diary: { "system:memory": false },
   });
@@ -618,7 +457,7 @@ try {
   assert.equal(
     runtime.fetchAsset("00000000-0000-4000-8000-000000000002").kind,
     "character_portrait",
-    "历史资产迁移后应回填为立绘类别",
+    "默认立绘在重启后仍应属于立绘类别",
   );
   assert.equal(
     runtime.deleteUnreferencedChatAttachment(persistentAttachmentId),
@@ -701,6 +540,10 @@ try {
   );
   assert.equal(runtime.fetchThread(threadId, restoredCharacterId).kind, "chat");
   runtime.initializeThread("live-kind-test", restoredCharacterId, "live");
+  runtime.assertAvatarBinding(threadId, restoredCharacterId);
+  runtime.assertAvatarBinding("unpersisted-assistant-ui-thread", restoredCharacterId);
+  assert.throws(() => runtime!.assertAvatarBinding(secondThreadId, restoredCharacterId), OperationRejected);
+  assert.throws(() => runtime!.assertAvatarBinding("live-kind-test", restoredCharacterId), OperationRejected);
   runtime.renameThread("live-kind-test", restoredCharacterId, "自由修改的名称");
   runtime.setThreadStatus("live-kind-test", restoredCharacterId, "archived");
   assert.equal(runtime.fetchThread("live-kind-test", restoredCharacterId).kind, "live");
@@ -737,33 +580,19 @@ try {
   );
   runtime.setActiveCharacter(secondCharacterId);
   runtime.close();
-  const legacyLiveSqlite = new BetterSqlite3(join(userDataPath, "katarune.sqlite"));
-  try {
-    legacyLiveSqlite.exec("UPDATE live_settings SET config = json_set(config, '$.fps', 30, '$.videoBitrateKbps', 3000, '$.background', 'solid', '$.backgroundColor', '#123456')");
-    // Reconstruct the pre-0028 schema as well as its migration journal.
-    legacyLiveSqlite.exec("DROP TABLE thread_directory_grants; DROP TABLE thread_tool_access; DROP TABLE mcp_servers");
-    legacyLiveSqlite.exec("ALTER TABLE live_settings DROP COLUMN douyin_credential_ref");
-    legacyLiveSqlite.exec("ALTER TABLE assets DROP COLUMN source_path");
-    legacyLiveSqlite.exec("ALTER TABLE app_settings DROP COLUMN agent_tool_overrides");
-    legacyLiveSqlite.exec("PRAGMA foreign_keys = OFF");
-    legacyLiveSqlite.exec("DROP TABLE character_disabled_body_actions; DROP TABLE character_disabled_package_actions; DROP TABLE character_shared_actions; DROP TABLE avatar_action_resources;");
-    legacyLiveSqlite.exec("ALTER TABLE characters DROP COLUMN custom_portrait_asset_id; ALTER TABLE characters DROP COLUMN custom_thumbnail_asset_id;");
-    legacyLiveSqlite.exec("DROP TABLE avatar_actions; DROP TABLE avatar_models;");
-    legacyLiveSqlite.exec("DELETE FROM __drizzle_migrations WHERE created_at >= 1793258398234");
-  } finally { legacyLiveSqlite.close(); }
   runtime = openDatabase({
     userDataPath,
     appPath: process.cwd(),
     configValidator,
   });
-  const upgradedLiveConfig = runtime.getLiveConfig();
-  assert.deepEqual(upgradedLiveConfig.settings, { ...liveConfig.settings, characterId: restoredCharacterId, idleSeconds: 90, backgroundId: "cloud-observatory" }, "Removing obsolete live options must preserve all other settings");
-  assert.equal(upgradedLiveConfig.settings.idleSeconds, 90);
-  assert.equal(upgradedLiveConfig.settings.characterId, restoredCharacterId);
-  assert.equal(upgradedLiveConfig.credentialRef, "synthetic-official-reference");
-  assert.equal(upgradedLiveConfig.webCredentialRef, "synthetic-web-reference");
-  assert.equal(upgradedLiveConfig.douyinCredentialRef, null);
-  assert.equal(upgradedLiveConfig.settings.platform, "bilibili");
+  const restoredLiveConfig = runtime.getLiveConfig();
+  assert.deepEqual(restoredLiveConfig.settings, { ...liveConfig.settings, characterId: restoredCharacterId, idleSeconds: 90, backgroundId: "cloud-observatory" }, "Live settings must survive restart");
+  assert.equal(restoredLiveConfig.settings.idleSeconds, 90);
+  assert.equal(restoredLiveConfig.settings.characterId, restoredCharacterId);
+  assert.equal(restoredLiveConfig.credentialRef, "synthetic-official-reference");
+  assert.equal(restoredLiveConfig.webCredentialRef, "synthetic-web-reference");
+  assert.equal(restoredLiveConfig.douyinCredentialRef, null);
+  assert.equal(restoredLiveConfig.settings.platform, "bilibili");
   runtime.setLiveDouyinCredentialRef("synthetic-douyin-reference");
   runtime.saveLiveConfig({ ...runtime.getLiveConfig().settings, connectionMode: "web", webRoomId: "101" });
   assert.equal(runtime.getLiveConfig().credentialRef, "synthetic-official-reference");
@@ -777,7 +606,7 @@ try {
   runtime.setLiveDouyinCredentialRef(null);
   assert.equal(runtime.getLiveConfig().douyinCredentialRef, null);
   assert.equal(runtime.getLiveConfig().webCredentialRef, "synthetic-web-reference");
-  assert.ok(!("fps" in upgradedLiveConfig.settings) && !("videoBitrateKbps" in upgradedLiveConfig.settings));
+  assert.ok(!("fps" in restoredLiveConfig.settings) && !("videoBitrateKbps" in restoredLiveConfig.settings));
   assert.equal(runtime.getAppState().activeCharacter.id, secondCharacterId);
   runtime.setThreadStatus(threadId, restoredCharacterId, "archived");
   assert.equal(
@@ -902,83 +731,9 @@ try {
     constrainedSqlite.close();
   }
 
-  createLegacyProviderIdentityDatabase();
-  legacyRuntime = openDatabase({
-    userDataPath: legacyUserDataPath,
-    appPath: process.cwd(),
-    configValidator,
-  });
-  const migratedProvider = legacyRuntime.fetchProviderConfig(
-    "11111111-1111-4111-8111-111111111111",
-  );
-  const migratedModel = legacyRuntime.fetchModelConfig(
-    "22222222-2222-4222-8222-222222222222",
-  );
-  assert.equal(migratedProvider.displayName, "旧本地端点");
-  assert.equal(migratedModel.modelType, "languageModel");
-  assert.equal(migratedModel.providerConfigId, migratedProvider.id);
-  legacyRuntime.close();
-  legacyRuntime = undefined;
-
-  const migratedSqlite = new BetterSqlite3(join(legacyUserDataPath, "katarune.sqlite"), {
-    readonly: true,
-  });
-  try {
-    const providerColumns = migratedSqlite
-      .prepare<[], { name: string }>("PRAGMA table_info(provider_configs)")
-      .all()
-      .map((column) => column.name);
-    assert.equal(providerColumns.includes("registry_id"), false);
-    assert.deepEqual(migratedSqlite.prepare("PRAGMA foreign_key_check").all(), []);
-  } finally {
-    migratedSqlite.close();
-  }
-
-  createCharacterlessThreadDatabaseAtMigrationSix();
-  jumpRuntime = openDatabase({
-    userDataPath: jumpUserDataPath,
-    appPath: process.cwd(),
-    configValidator,
-  });
-  const bootstrappedCharacter = jumpRuntime.getAppState().activeCharacter;
-  assert.equal(bootstrappedCharacter.id, "00000000-0000-4000-8000-000000000001");
-  assert.equal(
-    jumpRuntime.fetchThread("orphaned-legacy-thread", bootstrappedCharacter.id).characterId,
-    bootstrappedCharacter.id,
-  );
-  assert.equal(
-    jumpRuntime.fetchAsset("00000000-0000-4000-8000-000000000002").status,
-    "missing",
-  );
-  jumpRuntime.close();
-  jumpRuntime = undefined;
-
-  const jumpSqlite = new BetterSqlite3(join(jumpUserDataPath, "katarune.sqlite"), {
-    readonly: true,
-  });
-  try {
-    assert.deepEqual(jumpSqlite.prepare("PRAGMA foreign_key_check").all(), []);
-  } finally {
-    jumpSqlite.close();
-  }
-
-  createSpeechModelDatabaseAtMigrationEleven();
-  speechMigrationRuntime = openDatabase({
-    userDataPath: speechMigrationUserDataPath,
-    appPath: process.cwd(),
-    configValidator,
-  });
-  const migratedSpeechModel = speechMigrationRuntime.fetchModelConfig(
-    "55555555-5555-4555-8555-555555555555",
-  );
-  assert.deepEqual(migratedSpeechModel.metadata, {
-    voices: [{ id: "alloy", displayName: "Alloy" }],
-  });
-  assert.deepEqual(migratedSpeechModel.settings, {
-    defaultVoiceId: "manual-voice",
-  });
-  speechMigrationRuntime.close();
-  speechMigrationRuntime = undefined;
+  assert.deepEqual(readdirSync(oldProfile).sort(), ["assets", "katarune.sqlite"]);
+  assert.equal(readFileSync(join(oldProfile, "katarune.sqlite"), "utf8"), "old database");
+  assert.equal(readFileSync(join(oldProfile, "assets", "portrait"), "utf8"), "old portrait");
 
   deletionRuntime = openDatabase({
     userDataPath: deletionUserDataPath,
@@ -1088,17 +843,11 @@ try {
 
   await runMemoryIntegration();
   console.log(
-    "SQLite thread, message, Provider/model/character config, and legacy migration recovery passed.",
+    "SQLite thread, message, Provider/model/character config, and isolated storage restart passed.",
   );
 } finally {
   runtime?.close();
-  legacyRuntime?.close();
-  jumpRuntime?.close();
-  speechMigrationRuntime?.close();
   deletionRuntime?.close();
-  rmSync(userDataPath, { recursive: true, force: true });
-  rmSync(legacyUserDataPath, { recursive: true, force: true });
-  rmSync(jumpUserDataPath, { recursive: true, force: true });
-  rmSync(speechMigrationUserDataPath, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
   rmSync(deletionUserDataPath, { recursive: true, force: true });
 }

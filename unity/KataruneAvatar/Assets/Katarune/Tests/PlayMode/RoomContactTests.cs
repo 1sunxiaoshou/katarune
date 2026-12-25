@@ -482,8 +482,9 @@ namespace Katarune.Avatar.Tests
             foreach (var action in inherited) action.playback.motion = Path.Combine(library, action.playback.motion);
             package.actions = package.actions.Concat(inherited).ToArray();
             package.idle.@base = "idle";
+            package.descriptorVersion = 1;
             package.id = "room-test";
-            package.aiWhitelist = new AvatarAiWhitelist();
+            package.grants = new AvatarGrants();
             package.model = model;
             if (!allGaits) package.body.gaits = Array.Empty<AvatarPackageWalk>();
             if (!allPoses) package.body.grounding.poses = Array.Empty<AvatarPackageStance>();
@@ -739,7 +740,7 @@ namespace Katarune.Avatar.Tests
                 Assert.That(world.Find("Runway").GetComponent<BoxCollider>().bounds.size.z, Is.EqualTo(80f));
                 Assert.That(world.Find("Steps"), Is.Not.Null);
                 Physics.SyncTransforms();
-                var capsuleMask = Physics.DefaultRaycastLayers & ~(1 << AvatarImmersiveBackdrop.FootSurfaceLayer);
+                var capsuleMask = Physics.DefaultRaycastLayers & ~(1 << MovementLayers.FootSurface);
                 foreach (var lane in new[] { 9f, 15f, 21f })
                 {
                     var previous = 0f;

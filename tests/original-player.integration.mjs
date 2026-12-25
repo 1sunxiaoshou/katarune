@@ -12,7 +12,7 @@ import { originalPackage } from "../scripts/build-original.mjs";
 import { writePackageVrmaFixture } from "./packageVrmaFixture.mjs";
 import { loadDefaultRuntimePackage } from "./runtimePackage.mjs";
 
-const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const started = Date.now();
 const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist", "original-player");
 const startup = join(output, "startup.json");

@@ -39,6 +39,7 @@
     "build:characters": "node scripts/build-native-characters.mjs",
     "build:packs": "node scripts/build-character-packs.mjs",
     "build:avatar": "node scripts/build-windows-avatar.mjs",
+    "build:avatar:dev": "node scripts/build-windows-avatar.mjs --development",
     "build:installer": "node scripts/build-nsis-installer.mjs",
     "preview:installer": "node scripts/preview-nsis-installer.mjs",
     "package:win:dir": "node scripts/verify-windows-resources.mjs && npm run build:avatar && npm run build && electron-builder --win --x64 --dir --publish never && node scripts/verify-windows-resources.mjs dist/win-unpacked/resources",

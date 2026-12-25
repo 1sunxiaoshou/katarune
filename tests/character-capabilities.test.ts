@@ -8,20 +8,19 @@ const base = characterPackageManifestSchema.parse(JSON.parse(
 const expression = { key: "shy", name: "害羞", description: "受到表扬", source: "Shy" };
 const empty = { actions: [], expressions: [] };
 
-describe("character AI whitelist", () => {
+describe("character permissions", () => {
   it("defaults to no AI access, including when only expression definitions exist", () => {
-    for (const aiWhitelist of [undefined, {}, empty]) {
-      const manifest = characterPackageManifestSchema.parse({ ...base, expressions: [expression], aiWhitelist });
-      expect(manifest.aiWhitelist).toEqual(empty);
+    for (const aiExpressions of [undefined, []]) {
+      const manifest = characterPackageManifestSchema.parse({ ...base, expressions: [expression], aiExpressions });
+      expect(manifest.aiExpressions).toEqual([]);
       expect(manifest.expressions).toEqual([expression]);
     }
   });
 
   it("derives playable actions from the catalog and retains expression grants", () => {
     const expressions = [expression, { ...expression, key: "greet", source: "Happy" }];
-    const aiWhitelist = { actions: ["greet", "sad-water"], expressions: ["shy"] };
     const manifest = characterPackageManifestSchema.parse({
-      ...base, body: undefined, bodyType: undefined, expressions, aiWhitelist,
+      ...base, body: undefined, bodyType: undefined, expressions, aiExpressions: ["shy"],
       actions: [...base.actions,
         { key: "greet", name: "问候", description: "问候", playback: { kind: "oneShot", motion: "greet.bundle" } },
         { key: "sad-water", name: "演出", description: "演出", playback: { kind: "performance", motion: "dance.vrma" } },
@@ -29,7 +28,7 @@ describe("character AI whitelist", () => {
     });
     const actions = manifest.actions.map((a, id) => ({ ...a, id: String(id) }));
     const runtime = createRuntimeCharacterPackage({ id: "builtin:default", manifest, actions }, file => file);
-    expect(runtime.aiWhitelist).toEqual({ actions: actions.map(a => a.key), expressions: ["shy"] });
+    expect(runtime.grants).toEqual({ actions: actions.map(a => a.key), expressions: ["shy"] });
     expect(runtime.expressions).toEqual(expressions);
     expect(runtime.actions).toHaveLength(manifest.actions.length);
   });
@@ -38,10 +37,10 @@ describe("character AI whitelist", () => {
     for (const invalid of [
       { capabilities: empty },
       ...[["greet", "greet"], ["missing"], ["idle"], ["idle-variation-01"]].map(actions => ({ aiWhitelist: { actions } })),
-      ...[["shy", "shy"], ["missing"], ["neutral"]].map(expressions => ({ aiWhitelist: { expressions } })),
+      ...[["shy", "shy"], ["missing"], ["neutral"]].map(expressions => ({ aiExpressions: expressions })),
       { expressions: [expression, expression] },
       ...[{ key: "neutral" }, { source: "" }, { allowAi: true }, { allowAi: false }, { weight: 75 }].map(fields =>
         ({ expressions: [{ ...expression, ...fields }] })),
-    ]) expect(characterPackageManifestSchema.safeParse({ ...base, expressions: [expression], aiWhitelist: {}, ...invalid }).success).toBe(false);
+    ]) expect(characterPackageManifestSchema.safeParse({ ...base, expressions: [expression], aiExpressions: [], ...invalid }).success).toBe(false);
   });
 });

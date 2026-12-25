@@ -91,6 +91,20 @@ describe('desktop voice turn coordination', () => {
     expect(interrupt).not.toHaveBeenCalled();
     expect(api.showAvatarUserSubtitle).not.toHaveBeenCalled();
   });
+  it('suspends submission while a different character prepares and never replays late recognition', async () => {
+    await listen();
+    let complete!: (value: unknown) => void;
+    api.pushAsrFrame.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    frame();
+    useAvatarState.getState().setStatus({ ...ready(), pendingBinding: { ...binding, threadId: 'next' } });
+    expect(track.stop).toHaveBeenCalledOnce();
+    complete({ status: 'success', complete: true, text: '迟到的语音' });
+    await flush();
+    expect(api.showAvatarUserSubtitle).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(api.prepareRealtimeAsr).toHaveBeenCalledOnce();
+  });
   it('ignores late ASR results after a text send or rebind', async () => {
     await listen(); let finish!: (value: unknown) => void;
     api.pushAsrFrame.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

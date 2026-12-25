@@ -35,19 +35,30 @@ export const characterDeclarationFields = {
     .prefault({}),
 };
 
+export const packageExpressionFields = {
+  expressions: characterDeclarationFields.expressions,
+  aiExpressions: keys(128),
+};
+
+export function validateExpressions(
+  expressions: { key: string }[], grants: string[], context: z.RefinementCtx, path: string[] = ["aiExpressions"],
+) {
+  const expressionKeys = new Set(expressions.map(e => e.key));
+  grants.forEach((key, index) => {
+    if (!expressionKeys.has(key)) context.addIssue({ code: "custom", path: [...path, index],
+      message: `未定义表情 ${key}。` });
+  });
+}
+
 const declaration = z.object(characterDeclarationFields);
 export function validateWhitelist(
   { expressions, aiWhitelist }: z.infer<typeof declaration>,
   eligibleActions: ReadonlySet<string>,
   context: z.RefinementCtx,
 ) {
-  const expressionKeys = new Set(expressions.map(e => e.key));
   aiWhitelist.actions.forEach((key, index) => {
     if (!eligibleActions.has(key)) context.addIssue({ code: "custom", path: ["aiWhitelist", "actions", index],
       message: `只能授权已定义的非待机动作或演出，无法授权 ${key}。` });
   });
-  aiWhitelist.expressions.forEach((key, index) => {
-    if (!expressionKeys.has(key)) context.addIssue({ code: "custom", path: ["aiWhitelist", "expressions", index],
-      message: `未定义表情 ${key}。` });
-  });
+  validateExpressions(expressions, aiWhitelist.expressions, context, ["aiWhitelist", "expressions"]);
 }

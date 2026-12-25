@@ -174,9 +174,25 @@ namespace Katarune.Avatar.Tests
             {
                 var loading=NativeMotionClipLease.LoadAsync(Path.Combine(directory,"standby.bundle"),CancellationToken.None);
                 while(!loading.IsCompleted)yield return null;first=loading.GetAwaiter().GetResult();
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    var digest = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(copy))).Replace("-", "").ToLowerInvariant();
+                    using var locked = File.Open(copy, FileMode.Open, FileAccess.Read, FileShare.None);
+                    var reuse = NativeMotionClipLease.LoadAsync(copy, CancellationToken.None, digest);
+                    Assert.That(reuse.IsCompletedSuccessfully, Is.True, "A known digest must bypass I/O even for a new path.");
+                    using var borrowed = reuse.GetAwaiter().GetResult();
+                    Assert.That(borrowed.Clip, Is.SameAs(first.Clip));
+                }
                 loading=NativeMotionClipLease.LoadAsync(copy,CancellationToken.None);
                 while(!loading.IsCompleted)yield return null;second=loading.GetAwaiter().GetResult();
                 Assert.That(second.Clip,Is.SameAs(first.Clip),"Identical bundles at different/opaque paths share a lease.");
+                using (var locked = File.Open(copy, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    var reuse = NativeMotionClipLease.LoadAsync(copy, CancellationToken.None);
+                    Assert.That(reuse.IsCompletedSuccessfully, Is.True, "A resident motion must not reopen its file.");
+                    using var borrowed = reuse.GetAwaiter().GetResult();
+                    Assert.That(borrowed.Clip, Is.SameAs(first.Clip));
+                }
                 using(var cancellation=new CancellationTokenSource())
                 {
                     cancellation.Cancel();loading=NativeMotionClipLease.LoadAsync(copy,cancellation.Token);
@@ -191,12 +207,13 @@ namespace Katarune.Avatar.Tests
                 source.Sample(1.5f,target.Runtime.ControlRig);source.Sample(.5f,target.Runtime.ControlRig);
                 Assert.That(Vector3.Distance(expected,head.position),Is.LessThan(.00001f));
                 var valid=Action("valid",copy,"loop");var invalid=Action("invalid",copy);invalid.key=valid.key;
-                var failed=PackageMotionInstance.PrepareAsync(target,new AvatarCharacterPackage{id="failed-candidate",actions=new[]{valid,invalid}},File.ReadAllBytes(VrmPath),CancellationToken.None);
+                var failed=PackageMotionInstance.PrepareAsync(target,new AvatarCharacterPackage{ descriptorVersion = 1,id="failed-candidate",actions=new[]{valid,invalid}},File.ReadAllBytes(VrmPath),CancellationToken.None);
                 while(!failed.IsCompleted)yield return null;Assert.That(failed.IsFaulted,Is.True);
                 source.Sample(.5f,target.Runtime.ControlRig);
                 Assert.That(Vector3.Distance(expected,head.position),Is.LessThan(.00001f),"Candidate cleanup must not unload the active clip.");
             }
             finally {source?.Dispose();sampler?.Dispose();first?.Dispose();second?.Dispose();if(target!=null)UnityEngine.Object.Destroy(target.gameObject);File.Delete(copy);}
+            Assert.That(NativeMotionClipLease.IsResident(copy), Is.False);
         }
 
         [UnityTest]
@@ -211,7 +228,7 @@ namespace Katarune.Avatar.Tests
                 var walk=Action("walk",Path.Combine(directory,"walk.bundle"),"loop");walk.playback.enter=idle.playback.motion;walk.playback.exit=VrmaPath;
                 var nod=Action("nod",VrmaPath,layer:"head");var nativeHead=Action("native-head",idle.playback.motion,layer:"head");nativeHead.playback.reference=VrmaPath;
                 var dance=Action("dance",walk.playback.motion,"performance");
-                var package=new AvatarCharacterPackage{id="mixed-native",actions=new[]{idle,walk,nod,nativeHead,dance},idle=new AvatarPackageIdle{@base=idle.id,variations=Array.Empty<string>()}};
+                var package=new AvatarCharacterPackage{ descriptorVersion = 1,id="mixed-native",actions=new[]{idle,walk,nod,nativeHead,dance},idle=new AvatarPackageIdle{@base=idle.id,variations=Array.Empty<string>()}};
                 var prepare=PackageMotionInstance.PrepareAsync(target,package,File.ReadAllBytes(VrmPath),CancellationToken.None);while(!prepare.IsCompleted)yield return null;motion=prepare.GetAwaiter().GetResult();
                 Assert.That(motion.RequestAction(walk.id).Outcome,Is.EqualTo(AvatarActionRequestOutcome.Started));
                 motion.Tick(2.1f);var leg=target.Runtime.ControlRig.GetBoneTransform(HumanBodyBones.LeftUpperLeg);var first=leg.localRotation;

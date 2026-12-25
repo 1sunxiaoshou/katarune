@@ -8,7 +8,7 @@ import { dirname, resolve, join } from "node:path";
 
 // Requires a built Windows Player and the local default VRM/motion pack.
 const executable = resolve(
-  "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe",
+  process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe",
 );
 assert.ok(existsSync(executable), "Build the Unity Windows Player first");
 const output = resolve(".test-dist/avatar-player");

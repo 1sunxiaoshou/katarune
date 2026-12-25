@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import BetterSqlite3 from "better-sqlite3";
 import type { UIMessage } from "ai";
 import { z } from "zod";
 import { AgentToolsService } from "../src/main/ai/agentTools";
@@ -119,61 +118,4 @@ export async function runAgentToolIntegration(database: DatabaseRuntime, userDat
   database.deleteThread(threadId, characterId);
   assets.releaseChatAttachment(asset.id, database);
   console.log("Agent tools: first attachment, persisted ownership, workspace and official Bash passed in Electron.");
-}
-
-export async function runAgentPermissionMigrationIntegration(configValidator: DatabaseConfigValidator) {
-  const directory = await mkdtemp(join(tmpdir(), "katarune-permission-migration-"));
-  let database: DatabaseRuntime | undefined;
-  try {
-    const options = { userDataPath: directory, appPath: process.cwd(), configValidator };
-    database = openDatabase(options);
-    const characterId = database.getAppState().activeCharacter.id;
-    const threadId = "permission-migration";
-    database.initializeThread(threadId, characterId);
-    database.appendThreadMessage({ threadId, characterId, assetIds: [], message: {
-      id: "preserved-message", parent_id: null, format: "ai-sdk/v6", content: { role: "user", parts: [{ type: "text", text: "preserve" }] },
-    } });
-    const service = new AgentToolsService(join(directory, "workspaces"), database, { resolveManagedPath: () => { throw new Error("unused"); }, readChatAttachment: () => { throw new Error("unused"); } });
-    const file = join(await service.workspace(characterId), "preserved.txt");
-    await writeFile(file, "preserved file");
-    database.close(); database = undefined;
-
-    // Reconstruct the exact 0030 permissions schema in this temporary database.
-    const sqlite = new BetterSqlite3(join(directory, "katarune.sqlite"));
-    try {
-      sqlite.exec("DROP TABLE thread_directory_grants; DROP TABLE thread_tool_access; DROP TABLE mcp_servers");
-      sqlite.exec(await readFile(join(process.cwd(), "drizzle", "0030_overjoyed_songbird.sql"), "utf8"));
-      sqlite.prepare("INSERT INTO character_tool_access (character_id, mode) VALUES (?, 'full-access')").run(characterId);
-      sqlite.prepare("INSERT INTO character_directory_grants (id, character_id, path, access) VALUES (?, ?, ?, 'read-write')")
-        .run("00000000-0000-4000-8000-000000000007", characterId, directory);
-      sqlite.exec("ALTER TABLE assets DROP COLUMN source_path");
-      sqlite.exec("ALTER TABLE app_settings DROP COLUMN agent_tool_overrides");
-      sqlite.exec("PRAGMA foreign_keys = OFF");
-      sqlite.exec("DROP TABLE character_disabled_body_actions; DROP TABLE character_disabled_package_actions; DROP TABLE character_shared_actions; DROP TABLE avatar_action_resources;");
-      sqlite.exec("ALTER TABLE characters DROP COLUMN custom_portrait_asset_id; ALTER TABLE characters DROP COLUMN custom_thumbnail_asset_id;");
-      sqlite.exec("DROP TABLE avatar_actions; DROP TABLE avatar_models;");
-      sqlite.prepare("DELETE FROM __drizzle_migrations WHERE created_at >= ?").run(1793441573888);
-    } finally { sqlite.close(); }
-
-    database = openDatabase(options);
-    assert.deepEqual(database.getThreadToolAccess(threadId, characterId), { mode: "request-approval", directories: [] });
-    assert.equal(database.loadThreadMessages(threadId, characterId).messages[0]?.id, "preserved-message");
-    assert.equal(await readFile(file, "utf8"), "preserved file");
-    database.setThreadToolMode(threadId, characterId, "full-access");
-    database.grantThreadDirectory(threadId, characterId, directory, "read");
-    database.deleteThread(threadId, characterId);
-    database.close(); database = undefined;
-    const checked = new BetterSqlite3(join(directory, "katarune.sqlite"), { readonly: true });
-    try {
-      for (const name of ["thread_tool_access", "thread_directory_grants"]) {
-        assert.deepEqual(checked.prepare(`SELECT count(*) AS count FROM ${name}`).get(), { count: 0 });
-      }
-      assert.deepEqual(checked.prepare("PRAGMA foreign_key_check").all(), []);
-    } finally { checked.close(); }
-    assert.equal(await readFile(file, "utf8"), "preserved file");
-    console.log("Permission migration: old broad grants are not inherited; messages, workspace files and thread deletion boundaries passed.");
-  } finally {
-    database?.close();
-    await rm(directory, { recursive: true, force: true });
-  }
 }

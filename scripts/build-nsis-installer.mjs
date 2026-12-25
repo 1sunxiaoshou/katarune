@@ -58,7 +58,7 @@ adapt("uninstaller.nsh", [
   ['  ${ifNot} ${isKeepShortcuts}', `  ${phase(90, 9, "正在移除快捷方式和安装信息…")}\n  \${ifNot} \${isKeepShortcuts}`],
 ]);
 // NSIS resolves includes in the current directory before include search paths.
-writeFileSync(wrapper, `\uFEFF!cd "${stage}"\n!define KATARUNE_HELPER_DIR "${stage}"\n!define KATARUNE_DATA_NAME "${options["data-name"] ?? "katarune"}"\n!define KATARUNE_UNITY_PRODUCT "${options["unity-product"] ?? "Katarune Avatar Desktop"}"\n!include "${join(stage, "katarune.nsh")}"\n`);
+writeFileSync(wrapper, `\uFEFF!cd "${stage}"\n!define KATARUNE_HELPER_DIR "${stage}"\n!define KATARUNE_DATA_NAME "${options["data-name"] ?? "katarune-runtime-v1"}"\n!define KATARUNE_UNITY_PRODUCT "${options["unity-product"] ?? "Katarune Avatar Desktop V1"}"\n!include "${join(stage, "katarune.nsh")}"\n`);
 await build({
   targets: Platform.WINDOWS.createTarget(["nsis"], Arch.x64),
   prepackaged: payload,

@@ -24,8 +24,8 @@ import { type AiRuntime } from "../src/main/ai/runtime";
 
 const directory = mkdtempSync(join(tmpdir(), "katarune-live-player-"));
 app.setPath("userData", directory);
-const output = resolve(".test-dist/live-player");
-const executable = resolve(process.env.KATARUNE_LIVE_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const output = resolve(process.env.KATARUNE_AVATAR_TEST_OUTPUT ?? ".test-dist/live-player");
+const executable = resolve(process.env.KATARUNE_LIVE_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const mediaRoot = resolve(process.env.KATARUNE_LIVE_TOOLS ?? "resources/live-media");
 class OfficialFixture extends BilibiliConnection {
   override async connect() { this.onState({ connection: "connected", broadcast: "unknown", roomId: "101", roomName: "合成官方连接", roomCover: "", roomDescription: "" }); }
@@ -158,9 +158,25 @@ void app.whenReady().then(async () => {
     let desktopSpeechStarted = false;
     assert.equal(await avatar.playSpeech(desktopBinding, { audio: pcmWav(Buffer.alloc(48000), 48000), format: "wav", mediaType: "audio/wav", cacheHit: false, spokenText: "桌宠播放恢复测试。" }, new AbortController().signal, () => { desktopSpeechStarted = true; }), true);
     assert.ok(desktopSpeechStarted, "Desktop speech did not resume after live output stopped");
+    await live.start();
+    assert.equal(live.status.phase, "running");
+    const testPlayer = avatar["connection"]?.["child"];
+    assert.ok(testPlayer?.pid && testPlayer.kill(), "Expected a running test-owned Player");
+    const deadline = Date.now() + 15000;
+    const isFailed = () => live!.status.phase === "error";
+    while (!isFailed() && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(live.status.phase, "error");
+    assert.equal(avatar.status.phase, "error");
+    assert.equal(avatar.liveActive, false);
+    assert.equal(avatar["connection"], undefined, "Cleanup must never launch a replacement Player");
+    assert.deepEqual(avatar.status.binding, desktopBinding);
+    await avatar.start(desktopBinding);
+    assert.equal(avatar.status.phase, "ready", "Explicit recovery should work");
+    assert.equal(avatar.livePlaybackBusy, false);
     console.log(`Full live chain passed: real ChatService/AI SDK, SQLite, Player dialogue/drain, hidden video, RTMP audio with monitor off, desktop binding and speech restored; peak=${peak.toFixed(3)}.`);
   } finally {
-    if (live?.status.error) console.error(diagnostics.memorySnapshot().filter(line => /failed|error/.test(line)).join("\n"));
+    if (live?.status.error && avatar.status.phase !== "ready") console.error(diagnostics.memorySnapshot().filter(line => /failed|error/.test(line)).join("\n"));
     await live?.stop(false); avatar.stop(); database.close(); await kataruneAiToolkit.close();
     await diagnostics.close(true);
     await rm(directory, { recursive: true, force: true }); app.quit();

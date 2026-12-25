@@ -15,7 +15,7 @@ import { loadNativeCharacter } from "./native-character.mjs";
 import { nativeRosterSchema } from "../src/main/characters/nativeRoster.ts";
 
 const staging = resolve(".test-dist/pack-staging");
-const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows/KataruneAvatar.exe");
+const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const nativeFolder = resolve(".test-dist/native-characters");
 const output = resolve("output/character-packs");
 
@@ -65,13 +65,13 @@ async function nativePackage(entry, library, source = nativeFolder) {
   const own = raw.actions.filter(a => a.playback.motion === join(source, id, a.key + ".bundle"));
   const entrance = own.find(a => a.id === raw.entrance)?.key;
   const manifest = parsePackageManifest(JSON.stringify({
-    formatVersion: 3, version: raw.version, name: entry.name,
+    formatVersion: 4, version: raw.version, name: entry.name,
     native: { packageId: entry.packageId, platform: "StandaloneWindows64",
       modelSha256: await hashFile(raw.model, new AbortController().signal) },
     portrait: "avatar/portrait.png", thumbnail: "avatar/thumbnail.png", model: "avatar/model.prefab.bundle",
     bodyType: entry.bodyType, body: raw.body, entrance,
     idle: { variations: raw.idle.variations.map(id => own.find(a => a.id === id)?.key) },
-    expressions: entry.expressions, aiWhitelist: entry.aiWhitelist,
+    expressions: entry.expressions, aiExpressions: entry.aiWhitelist.expressions,
     actions: own.map(({ key, playback }) => {
       const motion = "actions/" + key + "/motion.bundle";
       files.set(motion, playback.motion);

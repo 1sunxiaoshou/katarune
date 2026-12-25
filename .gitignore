@@ -40,7 +40,7 @@ Thumbs.db
 .playwright-cli/
 
 # Unity generated state and local build output
-unity/**/Library/
+unity/*/Library/
 unity/**/Temp/
 unity/**/Obj/
 unity/**/Logs/

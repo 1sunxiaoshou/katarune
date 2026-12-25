@@ -1,5 +1,5 @@
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "name": "春原心奈",
   "version": "3.0.0",
   "expressions": [
@@ -34,16 +34,7 @@
       "source": "surprised"
     }
   ],
-  "aiWhitelist": {
-    "actions": [],
-    "expressions": [
-      "happy",
-      "relaxed",
-      "sad",
-      "angry",
-      "surprised"
-    ]
-  },
+  "aiExpressions": ["happy", "relaxed", "sad", "angry", "surprised"],
   "body": {
     "standingRootY": 0.027,
     "height": 1.4,

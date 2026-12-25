@@ -5,16 +5,19 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { bodyActionUsage, loadBodyLibrary, readBodyCatalog, type BodyLibrary } from "../src/main/characters/bodyLibrary";
+import { bodyActionUsage, bodyClips, loadBodyLibrary, readBodyCatalog, type BodyLibrary } from "../src/main/characters/bodyLibrary";
 import { createRuntimeCharacterPackage, withSharedActions } from "../src/main/characters/runtimeCharacterPackage";
 import { bodyTypeSchema, characterPackageManifestSchema } from "../src/shared/characterPackages";
 
 const root = resolve("resources/characters/body-types");
 const catalog = await readBodyCatalog(root);
 const girl = catalog.profiles.find(p => p.bodyType === "girl")!;
-const library: BodyLibrary = { root, profiles: new Map([["girl", girl]]) };
+const library: BodyLibrary = {
+  root, profiles: new Map([["girl", girl]]),
+  bundleHashes: new Map(girl.actions.flatMap(bodyClips).map(clip => [clip.file, clip.sha256])),
+};
 const minimal = {
-  formatVersion: 3, name: "基础形象", version: "1.0.0", model: "avatar.vrm", portrait: "portrait.png",
+  formatVersion: 4, name: "基础形象", version: "1.0.0", model: "avatar.vrm", portrait: "portrait.png",
   bodyType: "girl", actions: [],
 };
 
@@ -59,15 +62,21 @@ describe("application body library", () => {
     expect(interactions).toHaveLength(21);
     expect(interactions.find(a => a.key === "nod")?.playback.layer).toBe("head");
     expect(interactions.find(a => a.key === "greet")?.playback.layer).toBe("upperBody");
+    const think = girl.actions.find(a => a.key === "think")!;
     expect(interactions.find(a => a.key === "think")?.playback).toMatchObject({
+      motionSha256: think.sha256, enterSha256: think.enterSha256, exitSha256: think.exitSha256,
       kind: "loop", layer: "body", enter: join(root, "girl/think-enter.bundle"),
       motion: join(root, "girl/think.bundle"), exit: join(root, "girl/think-exit.bundle"),
     });
-    expect(runtime.aiWhitelist.actions).toEqual(interactions.map(a => a.key));
+    expect(runtime.grants.actions).toEqual(interactions.map(a => a.key));
     const walk = runtime.actions.find(a => a.key === "walk")!;
-    const shared = withSharedActions(runtime, [{ ...walk, id: randomUUID(), resolvePath: path => path }]);
+    const shared = withSharedActions(runtime, [{
+      ...walk, id: randomUUID(), playback: { kind: "loop", motion: "shared.bundle" },
+      resolvePath: path => "managed/" + path, bundleHashes: new Map([["shared.bundle", "a".repeat(64)]]),
+    }]);
+    expect(shared.actions.at(-1)!.playback).toMatchObject({ motion: "managed/shared.bundle", motionSha256: "a".repeat(64) });
     expect(shared.actions.filter(a => a.key === "walk")).toEqual([walk]);
-    expect(shared.aiWhitelist.actions).toEqual([...runtime.aiWhitelist.actions, shared.actions.at(-1)!.key]);
+    expect(shared.grants.actions).toEqual([...runtime.grants.actions, shared.actions.at(-1)!.key]);
     expect(shared.programActionIds).toEqual(runtime.programActionIds);
     expect(() => assemble({ bodyType: "loli" })).toThrow(/缺少/);
     expect(() => assemble({ bodyType: "unknown" })).toThrow();

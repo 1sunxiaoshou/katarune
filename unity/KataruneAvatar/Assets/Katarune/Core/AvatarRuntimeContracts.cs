@@ -206,14 +206,14 @@ namespace Katarune.Avatar
         public AvatarCapabilityDeclaration Declaration { get; }
 
         public bool AllowsAction(AvatarActionInfo action) => !action.IsIdle && Declaration != null &&
-            Array.IndexOf(Declaration.aiWhitelist.actions, action.Key) >= 0;
+            Array.IndexOf(Declaration.grants.actions, action.Key) >= 0;
 
         public bool SupportsExpression(string key, bool ai)
         {
             if (Declaration == null)
                 return !ai && Enum.TryParse<AvatarAffectPreset>(key, true, out var preset) &&
                     Enum.IsDefined(typeof(AvatarAffectPreset), preset) && SupportsAffect(preset);
-            var allowed = Declaration.aiWhitelist.expressions;
+            var allowed = Declaration.grants.expressions;
             if (key == "neutral") return !ai || allowed.Length > 0;
             return (!ai || Array.IndexOf(allowed, key) >= 0) && Array.Exists(Declaration.expressions, e => e.key == key);
         }

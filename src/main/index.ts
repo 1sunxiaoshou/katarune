@@ -1,4 +1,5 @@
 import { CharacterPackageService } from "./characters/characterPackageService";
+import { prepareDataDirectory } from "./dataDirectory";
 import { registerCharacterAssetHandlers } from "./ipc/characterAssetHandlers";
 import { registerCharacterPackageHandlers } from "./ipc/characterPackageHandlers";
 import { AvatarDesktopWindows } from "./avatar/avatarDesktopWindows";
@@ -55,9 +56,12 @@ let mcpShutdown: Promise<void> | undefined;
 let mcpShutdownDone = false;
 let liveShutdownDone = false;
 
-if (!app.isPackaged) {
-  app.setPath("userData", `${app.getPath("userData")}-development`);
-}
+const dataDirectory = prepareDataDirectory(
+  app.commandLine.getSwitchValue("user-data-dir") || app.getPath("appData"),
+  app.isPackaged,
+);
+app.setPath("userData", dataDirectory);
+app.setPath("sessionData", dataDirectory);
 
 const windowsUpdater = createWindowsUpdater();
 if (windowsUpdater) {
@@ -229,7 +233,7 @@ void app.whenReady().then(async () => {
   registerWindowThemeHandler(() => mainWindow);
   avatarService = new AvatarService(
     app.isPackaged ? join(process.resourcesPath, "avatar", "KataruneAvatar.exe")
-      : join(app.getAppPath(), "unity", "KataruneAvatar", "Builds", "Windows", "KataruneAvatar.exe"),
+      : join(app.getAppPath(), "unity", "KataruneAvatar", "Builds", "Windows-v1", "KataruneAvatar.exe"),
     join(app.getPath("userData"), "avatar-runtime"),
     () => desktopWindows?.microphoneEnabled ?? false,
   );
@@ -239,13 +243,13 @@ void app.whenReady().then(async () => {
   characterPackageService = new CharacterPackageService(databaseRuntime, assetService, app.getPath("userData"),
     builtinPackageRoot,
     (pack, signal, convertedVrmPath, onConverted) => avatarService!.validatePackage(pack, signal, convertedVrmPath, onConverted),
-    {
-      current: () => avatarService!.status.binding?.characterId,
-      switchPackage: (id, pack) => avatarService!.switchPackage(id, pack),
-      stop: () => avatarService!.stop(),
-    });
+    avatarService,
+  );
   await characterPackageService.initialize();
-  avatarService.configurePackages(characterId => characterPackageService!.runtimeForCharacter(characterId));
+  avatarService.configurePackages(
+    characterId => characterPackageService!.runtimeForCharacter(characterId),
+    id => characterPackageService!.retain(id),
+  );
   registerCharacterPackageHandlers(characterPackageService, databaseRuntime, avatarService);
   registerCharacterAssetHandlers(characterPackageService, databaseRuntime);
   avatarService.configureSpeech(speechService,

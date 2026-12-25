@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AVATAR_CAMERA_VIEWS } from "./avatarCamera.ts";
-import { actionKeySchema, characterDeclarationFields, validateWhitelist, packageText as text } from "./characterCapabilities.ts";
+import { actionKeySchema, packageExpressionFields, validateExpressions, packageText as text } from "./characterCapabilities.ts";
 export { actionKeySchema };
 
 export const DEFAULT_PACKAGE_ID = "builtin:default";
@@ -209,7 +209,7 @@ const originalMotionSchema = z.strictObject({
 
 export const characterPackageManifestSchema = z.strictObject({
   ...manifestFields,
-  formatVersion: z.literal(3),
+  formatVersion: z.literal(4),
   native: z.strictObject({
     packageId: z.uuid(),
     platform: z.literal("StandaloneWindows64"),
@@ -221,7 +221,7 @@ export const characterPackageManifestSchema = z.strictObject({
   body: bodyProfileSchema.optional(),
   entrance: actionKey.optional(),
   actions: z.array(packageActionSchema).max(256),
-  ...characterDeclarationFields,
+  ...packageExpressionFields,
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
   bindings: actionBindingsSchema.optional(),
 }).superRefine((manifest, context) => {
@@ -232,11 +232,7 @@ export const characterPackageManifestSchema = z.strictObject({
     if (actions.has(action.key)) context.addIssue({ code: "custom", path: ["actions", index, "key"], message: "包内动作标识必须唯一。" });
     actions.set(action.key, action);
   });
-  const eligible = new Set(actions.keys());
-  if (manifest.idle?.base) eligible.delete(manifest.idle.base);
-  manifest.idle?.variations?.forEach(key => eligible.delete(key));
-  if (manifest.entrance) eligible.delete(manifest.entrance);
-  validateWhitelist(manifest, eligible, context);
+  validateExpressions(manifest.expressions, manifest.aiExpressions, context);
   const check = (key: string, path: (string | number)[], kind?: "oneShot" | "loop") => {
     const action = actions.get(key);
     if (!action) context.addIssue({ code: "custom", path, message: "引用的动作不存在。" });
@@ -328,10 +324,15 @@ export const PACKAGE_CHANNELS = {
 } as const;
 
 // Main -> Unity only. Paths are never passed to renderer.
+// Derived from verified assets by main, never from the authored manifest.
+export type RuntimeBundleHashes = Partial<Record<
+  `${"motion" | "enter" | "exit" | "reference"}Sha256`, string
+>>;
+
 export interface RuntimeCharacterPackage {
-  formatVersion: 3;
+  descriptorVersion: 1;
   expressions: CharacterPackageManifest["expressions"];
-  aiWhitelist: CharacterPackageManifest["aiWhitelist"];
+  grants: { actions: string[]; expressions: string[] };
   id: string;
   version: string;
   model: string;
@@ -342,7 +343,7 @@ export interface RuntimeCharacterPackage {
   programActionIds?: string[];
   body?: CharacterPackageManifest["body"];
   idle: { base?: string; variations: string[] };
-  actions: CharacterPackage["actions"];
+  actions: Array<CharacterPackage["actions"][number] & { playback: ActionPlayback & RuntimeBundleHashes }>;
   bindings: { role: string; actionId: string }[];
 }
 

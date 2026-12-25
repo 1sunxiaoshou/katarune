@@ -15,7 +15,7 @@ export function registerAsrHandlers(database: Pick<DatabaseRuntime, 'getAppSetti
   };
   const watched = new Set<number>();
   const realtime = new Map<number, RealtimeAsrRequest>();
-  const validBinding = (request: RealtimeAsrRequest) => !avatar?.liveActive && avatar?.status.phase === 'ready'
+  const validBinding = (request: RealtimeAsrRequest) => !avatar?.liveActive && avatar?.status.phase === 'ready' && !avatar.status.pendingBinding && !avatar.status.failedBinding
     && avatar.status.binding?.characterId === request.characterId && avatar.status.binding.threadId === request.threadId;
   const watch = (sender: Electron.WebContents) => {
     if (watched.has(sender.id)) return;

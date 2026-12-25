@@ -184,6 +184,16 @@ export const avatarActionResources = sqliteTable(
   ],
 );
 
+// Recovery always uses characters.packageId and the committed action tables.
+// A prepared revision is never read as the active binding on restart.
+export const pendingAvatarChanges = sqliteTable("pending_avatar_changes", {
+  id: text("id").primaryKey(),
+  characterId: text("character_id").notNull().unique().references(() => characters.id, { onDelete: "cascade" }),
+  packageId: text("package_id").notNull().references(() => characterPackages.id, { onDelete: "restrict" }),
+  version: text("version").notNull(),
+  actionId: text("action_id"),
+});
+
 export const characters = sqliteTable(
   "characters",
   {
