@@ -1,11 +1,10 @@
-import { spawn } from "node:child_process";
+import { renderBatch } from "./character-preview.mjs";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadBodyLibrary } from "../src/main/characters/bodyLibrary.ts";
-import { hashFile, parseActionPackManifest, parsePackageManifest, readImageHeader } from "../src/main/characters/packageArchive.ts";
+import { hashFile, parseActionPackManifest, parsePackageManifest } from "../src/main/characters/packageArchive.ts";
 import { createRuntimeCharacterPackage } from "../src/main/characters/runtimeCharacterPackage.ts";
 import { writePackageZip } from "../src/main/characters/zipWriter.ts";
 import { packageAnimationFiles, packageAudioFiles, packageCameraFiles, packageSubtitleFiles } from "../src/shared/characterPackages.ts";
@@ -19,28 +18,9 @@ const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvat
 const nativeFolder = resolve(".test-dist/native-characters");
 const output = resolve("output/character-packs");
 
-export async function images(pkg, folder) {
-  const file = join(folder, "package.json");
-  const portrait = join(folder, "portrait.png");
-  const thumbnail = join(folder, "thumbnail.png");
-  // Take a standing portrait, even when the package has a long arrival.
-  await writeFile(file, JSON.stringify({ ...pkg, entrance: undefined, idle: { base: pkg.idle.base, variations: [] } }));
-  const child = spawn(player, [
-    "-force-d3d11", "-screen-fullscreen", "0", "-screen-width", "512", "-screen-height", "640",
-    "-logFile", join(folder, "render.log"), "--exit-on-error", "--exit-after-capture",
-    "--capture-delay", "0.8", "--screenshot", portrait,
-  ], {
-    windowsHide: true, timeout: 90000, stdio: "ignore",
-    env: { ...process.env, KATARUNE_CHARACTER_PACKAGE: file, KATARUNE_PACK_IMAGES: "1" },
-  });
-  const [code] = await once(child, "exit");
-  if (code !== 0) throw new Error("人物立绘渲染失败，请检查开发 Player。");
-  for (const [path, w, h] of [[portrait, 768, 1024], [thumbnail, 384, 384]]) {
-    const { width, height, mime } = readImageHeader(await readFile(path));
-    if (mime !== "image/png" || width !== w || height !== h)
-      throw new Error("立绘尺寸错误，请重新构建开发 Player。");
-  }
-  return { portrait, thumbnail };
+export async function images(pkg, folder, executable = player) {
+  await renderBatch(executable, folder, [{ runtime: pkg }], { portraits: true });
+  return { portrait: join(folder, "0", "portrait.png"), thumbnail: join(folder, "0", "thumbnail.png") };
 }
 
 function pathsFor(manifest) {
@@ -105,32 +85,35 @@ async function packFolder(folder, destination) {
   }
   if (manifest.native && manifest.native.modelSha256 !== await hashFile(files.get(manifest.model), new AbortController().signal))
     throw new Error("模型摘要与清单不匹配。");
-  await writeArchive(manifest, file => files.get(file), resolve(destination ?? root + ".katarune-character"));
+  await writeArchive(manifest, file => files.get(file), resolve(destination ?? root + ".zip"));
 }
 
 async function buildPacks() {
   await mkdir(staging, { recursive: true });
   const root = resolve("resources/characters/default-package");
   const builtin = parsePackageManifest(await readFile(join(root, "manifest.json"), "utf8"));
-  await writeArchive(builtin, path => join(root, path), join(output, "default.katarune-character"));
+  await writeArchive(builtin, path => join(root, path), join(output, "default.zip"));
   const dir = resolve("resources/shared-actions");
   const manifest = parseActionPackManifest(await readFile(join(dir, "manifest.json"), "utf8"));
   await writeArchive(manifest, path => join(dir, path), join(output, "default-actions.zip"));
   const source = process.env.KATARUNE_CHARACTER_SOURCE;
   if (!source) return;
   const roster = nativeRosterSchema.parse(JSON.parse(await readFile(join(source, "nativeRoster.json"), "utf8")));
+  if (roster.some(entry => entry.id === "default-actions"))
+    throw new Error("角色 ID default-actions 与共享动作包文件名冲突。");
   const library = await loadBodyLibrary(bodyRoot);
-  for (const entry of roster) {
-    const { id } = entry;
-    const { manifest, runtime, files } = await nativePackage(entry, library);
-    const temp = await mkdtemp(join(staging, id + "-"));
-    try {
-      const { portrait, thumbnail } = await images(runtime, temp);
-      files.set(manifest.portrait, portrait);
-      files.set(manifest.thumbnail, thumbnail);
-      await writeArchive(manifest, path => files.get(path), join(output, id + ".katarune-character"));
-    } finally { await rm(temp, { recursive: true, force: true }); }
-  }
+  const temp = await mkdtemp(join(staging, "portraits-"));
+  try {
+    const items = [];
+    for (const entry of roster) items.push({ id: entry.id, ...await nativePackage(entry, library) });
+    await renderBatch(player, temp, items, { portraits: true });
+    for (const [index, { id, manifest, files }] of items.entries()) {
+      const folder = join(temp, String(index));
+      files.set(manifest.portrait, join(folder, "portrait.png"));
+      files.set(manifest.thumbnail, join(folder, "thumbnail.png"));
+      await writeArchive(manifest, path => files.get(path), join(output, id + ".zip"));
+    }
+  } finally { await rm(temp, { recursive: true, force: true }); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)

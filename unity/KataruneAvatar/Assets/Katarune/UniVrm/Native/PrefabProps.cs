@@ -15,6 +15,7 @@ namespace Katarune.Avatar
         {
             public GameObject model;
             public Texture2D[] textures;
+            public Transform attachTarget;
             public Transform motionRoot, scaleBone;
             public Segment[] segments = Array.Empty<Segment>();
         }
@@ -37,6 +38,19 @@ namespace Katarune.Avatar
                     throw new InvalidDataException("道具骨骼或采样数据无效。");
             }
 
+            internal static void SampleAll(BoneTrack[] tracks, float time, float duration, float sampleRate)
+            {
+                var end = duration * sampleRate;
+                var last = Mathf.RoundToInt(end);
+                var frame = Mathf.Clamp(time * sampleRate, 0f, last);
+                var a = Mathf.FloorToInt(frame);
+                var b = Mathf.Min(a + 1, last);
+                // BakePropBoneTracks clamps a rounded-up last sample to the actual exit time.
+                var fraction = frame - a;
+                if (a == last - 1 && end < last) fraction /= end - a;
+                foreach (var track in tracks) track.Sample(a, b, fraction);
+            }
+
             internal void Sample(int a, int b, float t)
             {
                 target.SetLocalPositionAndRotation(
@@ -47,12 +61,20 @@ namespace Katarune.Avatar
         }
 
         [Serializable]
+        public sealed class RendererSwitch
+        {
+            public Renderer target;
+            public AnimationCurve visible;
+        }
+
+        [Serializable]
         public sealed class Segment
         {
             public string action;
             public float start, duration;
             public float sampleRate;
             public BoneTrack[] bones = Array.Empty<BoneTrack>();
+            public RendererSwitch[] switches = Array.Empty<RendererSwitch>();
             public AnimationCurve[] translation, rotation;
             public Vector3 scale = Vector3.one;
             public AnimationCurve visibility;
@@ -61,6 +83,12 @@ namespace Katarune.Avatar
             {
                 if (string.IsNullOrEmpty(action) || !float.IsFinite(start + duration) || start < 0 || duration <= 0)
                     throw new InvalidDataException("道具动画时间无效。");
+                if (switches != null)
+                    foreach (var gate in switches)
+                        if (gate == null || !gate.target || !gate.target.transform.IsChildOf(root) ||
+                            gate.visible == null || gate.visible.length == 0 ||
+                            gate.visible.keys.Any(k => !float.IsFinite(k.time) || !float.IsFinite(k.value)))
+                            throw new InvalidDataException("道具渲染器显隐轨道无效。");
                 if (bones is { Length: > 0 })
                 {
                     if (bones.Length > 256 || !(sampleRate > 0 && sampleRate <= 240) || duration * sampleRate > 65535 ||
@@ -78,13 +106,15 @@ namespace Katarune.Avatar
 
             internal bool Apply(Item item, float time)
             {
+                if (switches != null)
+                    foreach (var gate in switches)
+                    {
+                        bool visible = gate.visible.Evaluate(time) >= .5f;
+                        if (gate.target.enabled != visible) gate.target.enabled = visible;
+                    }
                 if (bones is { Length: > 0 })
                 {
-                    var last = Mathf.RoundToInt(duration * sampleRate);
-                    var frame = Mathf.Clamp(time * sampleRate, 0, last);
-                    var a = Mathf.FloorToInt(frame);
-                    var b = Mathf.Min(a + 1, last);
-                    foreach (var bone in bones) bone.Sample(a, b, frame - a);
+                    BoneTrack.SampleAll(bones, time, duration, sampleRate);
                     return true;
                 }
                 var weight = Mathf.Clamp01(visibility.Evaluate(time));
@@ -107,8 +137,10 @@ namespace Katarune.Avatar
                 throw new InvalidDataException("道具列表无效。");
             foreach (var item in items)
             {
-                if (item == null || !item.model || item.model.activeSelf || item.model.transform.parent != transform ||
+                if (item == null || !item.model || item.model.activeSelf ||
+                    item.model.transform == transform || !item.model.transform.IsChildOf(transform) ||
                     hips.IsChildOf(item.model.transform) || !seen.Add(item.model) ||
+                    (item.attachTarget && (!item.attachTarget.IsChildOf(transform) || item.attachTarget.IsChildOf(item.model.transform))) ||
                     !item.model.GetComponentInChildren<Renderer>(true) ||
                     item.textures == null || item.textures.Length is 0 or > 64 || item.textures.Any(t => !t))
                     throw new InvalidDataException("请检查人物专属道具的模型与贴图。");
@@ -139,6 +171,8 @@ namespace Katarune.Avatar
                     active = segment.Apply(item, local);
                     break;
                 }
+                if (active && item.attachTarget)
+                    item.model.transform.SetPositionAndRotation(item.attachTarget.position, item.attachTarget.rotation);
                 if (item.model.activeSelf != active) item.model.SetActive(active);
             }
         }

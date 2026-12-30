@@ -575,6 +575,24 @@ describe("Unity local control bridge", () => {
     expect(tools.avatar_perform!.description).toContain("问候与告别");
     expect(tools.avatar_perform!.description).not.toContain("wave");
   });
+  it("changes only the active package options and keeps the same socket and catalog", async () => {
+    const { service, socket, requests } = await launch({ actions: [], expressions: [] });
+    const previous = service.activeActionsFor(binding.characterId)!;
+    const candidate = { ...previous, options: [{ key: "form", value: "light" }] };
+    const epoch = service.captureBinding(binding);
+    const updating = service.updateOptions(binding.characterId, previous, candidate);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]!.operation).toBe("update-options");
+    expect(JSON.parse(requests[0]!.value)).toEqual({ packageId: previous.id, options: candidate.options });
+    socket.write(JSON.stringify({ type: "result", id: requests[0]!.id, ok: true }) + "\n");
+    await updating;
+    expect(service.captureBinding(binding)).toEqual(epoch);
+    expect(service.activeActionsFor(binding.characterId)).toEqual(candidate);
+    service.configurePackages(() => candidate);
+    await service.start(binding);
+    expect(requests).toHaveLength(1);
+  });
+
   it("updates the active partner's grants without resetting the session or reloading the model", async () => {
     const { service, socket, requests } = await launch({ actions: [], expressions: [] });
     const base: import("../src/shared/characterPackages").RuntimeCharacterPackage = {

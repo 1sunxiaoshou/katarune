@@ -46,9 +46,9 @@ export function createCharacterRepository(
 
   const present = (character: typeof characters.$inferSelect): Character => {
     const pack = database.select().from(characterPackages).where(eq(characterPackages.id, character.packageId)).get();
-    const effectivePortraitAssetId = character.customPortraitAssetId ?? pack?.portraitAssetId ?? null;
-    const effectiveThumbnailAssetId = character.customThumbnailAssetId ?? (character.customPortraitAssetId ? null : (pack?.thumbnailAssetId ?? null));
     const {
+      customPortraitAssetId: _legacyPortrait,
+      customThumbnailAssetId: _legacyThumbnail,
       portraitFocusX: _x,
       portraitFocusY: _y,
       portraitZoom: _zoom,
@@ -56,8 +56,8 @@ export function createCharacterRepository(
     } = character;
     return characterSchema.parse({
       ...current,
-      packagePortraitAssetId: effectivePortraitAssetId,
-      packageThumbnailAssetId: effectiveThumbnailAssetId,
+      packagePortraitAssetId: pack?.portraitAssetId ?? null,
+      packageThumbnailAssetId: pack?.thumbnailAssetId ?? null,
     });
   };
   const fetchCharacter = (id: string): Character => {

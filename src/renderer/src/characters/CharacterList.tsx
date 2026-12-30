@@ -1,5 +1,4 @@
 import {
-  CropIcon,
   DownloadIcon,
   PlusIcon,
   Trash2Icon,
@@ -8,16 +7,13 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
+import useEmblaCarousel from "embla-carousel-react";
+import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures";
 
-import {
-  AppContextMenu,
-  AppContextMenuItem,
-  AppContextMenuSeparator,
-} from "@/components/app-context-menu";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import {
   Tooltip,
@@ -25,9 +21,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { assetUrl, type Character } from "../../../shared/ipc";
-
-const DRAG_THRESHOLD_PX = 6;
+import { prefersReducedMotion, type ScrollFade } from "@/lib/smoothScroll";
+import type { Character } from "../../../shared/ipc";
+import { CharacterImage } from "./CharacterImage";
 
 interface CharacterListProps {
   readonly characters: readonly Character[];
@@ -39,7 +35,6 @@ interface CharacterListProps {
   readonly onImport: () => void;
   readonly onExport: (character: Character) => void;
   readonly onDeleteRequest: (character: Character) => void;
-  readonly onOpenAppearance: (character: Character) => Promise<void>;
   readonly selectedId: string;
   readonly scrollToId: string | null;
   readonly onSelect: (id: string) => void;
@@ -56,22 +51,6 @@ function CharacterDockAvatar({
   selected,
   onClick,
 }: CharacterDockAvatarProps): React.JSX.Element {
-  const [portraitFailed, setPortraitFailed] = useState(false);
-
-  useEffect(() => {
-    setPortraitFailed(false);
-  }, [character.packageThumbnailAssetId, character.packagePortraitAssetId]);
-
-  const portrait =
-    portraitFailed
-      ? null
-      : character.packageThumbnailAssetId || character.packagePortraitAssetId
-        ? assetUrl(
-            character.packageThumbnailAssetId ??
-              character.packagePortraitAssetId!,
-          )
-        : null;
-
   return (
     <Tooltip>
       <TooltipTrigger
@@ -80,7 +59,6 @@ function CharacterDockAvatar({
             aria-label={character.name}
             aria-pressed={selected}
             className="character-dock-avatar"
-            data-has-portrait={portrait !== null}
             data-selected={selected}
             data-testid="character-list-item"
             type="button"
@@ -89,14 +67,7 @@ function CharacterDockAvatar({
         }
       >
         <span className="character-list-portrait character-dock-portrait">
-          {portrait !== null ? (
-            <img
-              alt=""
-              draggable={false}
-              src={portrait}
-              onError={() => setPortraitFailed(true)}
-            />
-          ) : null}
+          <CharacterImage assetId={character.packageThumbnailAssetId} />
         </span>
         <span className="sr-only">{character.name}</span>
       </TooltipTrigger>
@@ -104,14 +75,6 @@ function CharacterDockAvatar({
         {character.name}
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined") return true;
-  return (
-    document.documentElement.hasAttribute("data-reduce-motion") ||
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
 }
 
@@ -125,161 +88,80 @@ export function CharacterList({
   onImport,
   onExport,
   onDeleteRequest,
-  onOpenAppearance,
   selectedId,
   scrollToId,
   onSelect,
 }: CharacterListProps): React.JSX.Element {
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState<"left" | "right" | "both" | "none">("none");
-  const dragStateRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startScrollLeft: number;
-    moved: boolean;
-  } | null>(null);
-  const suppressClickRef = useRef(false);
+  const plugins = useMemo(() => [WheelGesturesPlugin({ forceWheelAxis: "y" })], []);
+  const [emblaRef, emblaApi] = useEmblaCarousel(
+    {
+      axis: "x",
+      align: "center",
+      containScroll: "trimSnaps",
+      dragFree: false,
+      dragThreshold: 6,
+      skipSnaps: true,
+      duration: 22,
+    },
+    plugins,
+  );
+  const [scrollFade, setScrollFade] = useState<ScrollFade>("none");
   const hasPositionedRef = useRef(false);
 
   const selectedCharacter = characters.find((character) => character.id === selectedId);
   const deleteDisabled =
     selectedCharacter === undefined || isDeleteDisabled(selectedCharacter);
 
-  const centerSlot = useCallback((characterId: string, behavior: ScrollBehavior): void => {
-    const viewport = viewportRef.current;
-    const track = trackRef.current;
-    if (!viewport || !track) return;
-    const slot = Array.from(track.children).find(
-      (element): element is HTMLElement =>
-        element instanceof HTMLElement &&
-        element.getAttribute("data-character-id") === characterId,
-    );
-    if (!slot) return;
-
-    const maxScrollLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-    if (maxScrollLeft <= 0) return;
-
-    const viewportRect = viewport.getBoundingClientRect();
-    const slotRect = slot.getBoundingClientRect();
-    const slotCenter =
-      viewport.scrollLeft + (slotRect.left - viewportRect.left) + slotRect.width / 2;
-    const target = Math.max(
-      0,
-      Math.min(maxScrollLeft, slotCenter - viewport.clientWidth / 2),
-    );
-    if (Math.abs(target - viewport.scrollLeft) > 0.5) {
-      viewport.scrollTo({
-        left: target,
-        behavior: prefersReducedMotion() ? "instant" : behavior,
-      });
-    }
-  }, []);
+  const centerSlot = useCallback(
+    (characterId: string, jump: boolean): void => {
+      if (!emblaApi) return;
+      const index = characters.findIndex((character) => character.id === characterId);
+      if (index < 0) return;
+      emblaApi.scrollTo(index, jump || prefersReducedMotion());
+    },
+    [characters, emblaApi],
+  );
 
   useEffect(() => {
-    const viewport = viewportRef.current;
-    const track = trackRef.current;
-    if (!viewport || !track) return;
-
-    const updateOverflow = (): void => {
-      const left = viewport.scrollLeft > 1;
-      const right = viewport.scrollWidth - viewport.clientWidth - viewport.scrollLeft > 1;
-      setOverflow(left ? (right ? "both" : "left") : (right ? "right" : "none"));
+    if (!emblaApi) return;
+    const updateFade = (): void => {
+      if (emblaApi.scrollSnapList().length <= 1) {
+        setScrollFade("none");
+        return;
+      }
+      const progress = emblaApi.scrollProgress();
+      const start = progress > 0.005;
+      const end = progress < 0.995;
+      setScrollFade(start ? (end ? "both" : "start") : (end ? "end" : "none"));
     };
-
-    const handleWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-      const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientWidth : 1;
-      const before = viewport.scrollLeft;
-      viewport.scrollLeft += event.deltaY * step;
-      if (viewport.scrollLeft !== before) event.preventDefault();
-    };
-
-    const observer = new ResizeObserver(updateOverflow);
-    observer.observe(viewport);
-    observer.observe(track);
-    viewport.addEventListener("scroll", updateOverflow, { passive: true });
-    viewport.addEventListener("wheel", handleWheel, { passive: false });
-    updateOverflow();
+    updateFade();
+    emblaApi.on("scroll", updateFade);
+    emblaApi.on("reInit", updateFade);
+    emblaApi.on("select", updateFade);
     return () => {
-      observer.disconnect();
-      viewport.removeEventListener("scroll", updateOverflow);
-      viewport.removeEventListener("wheel", handleWheel);
+      emblaApi.off("scroll", updateFade);
+      emblaApi.off("reInit", updateFade);
+      emblaApi.off("select", updateFade);
     };
-  }, []);
+  }, [emblaApi]);
 
   useEffect(() => {
+    if (!emblaApi) return;
     const targetId = scrollToId ?? selectedId;
-    const behavior: ScrollBehavior = hasPositionedRef.current ? "smooth" : "instant";
-    centerSlot(targetId, behavior);
+    centerSlot(targetId, !hasPositionedRef.current);
     hasPositionedRef.current = true;
-  }, [centerSlot, characters.length, scrollToId, selectedId]);
-
-  const handlePointerDown = (
-    event: ReactPointerEvent<HTMLDivElement>,
-  ): void => {
-    if (event.pointerType !== "mouse" || event.button !== 0) return;
-    const viewport = viewportRef.current;
-    if (!viewport || viewport.scrollWidth <= viewport.clientWidth) return;
-    dragStateRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startScrollLeft: viewport.scrollLeft,
-      moved: false,
-    };
-    suppressClickRef.current = false;
-  };
-
-  const handlePointerMove = (
-    event: ReactPointerEvent<HTMLDivElement>,
-  ): void => {
-    const drag = dragStateRef.current;
-    const viewport = viewportRef.current;
-    if (!drag || !viewport || drag.pointerId !== event.pointerId) return;
-    const deltaX = event.clientX - drag.startX;
-    if (!drag.moved && Math.abs(deltaX) >= DRAG_THRESHOLD_PX) {
-      drag.moved = true;
-      suppressClickRef.current = true;
-      viewport.setPointerCapture(event.pointerId);
-    }
-    if (drag.moved) {
-      viewport.scrollLeft = drag.startScrollLeft - deltaX;
-    }
-  };
-
-  const finishDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const drag = dragStateRef.current;
-    const viewport = viewportRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragStateRef.current = null;
-    if (viewport && viewport.hasPointerCapture(event.pointerId)) {
-      viewport.releasePointerCapture(event.pointerId);
-    }
-    if (drag.moved) {
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
-    }
-  };
+  }, [centerSlot, characters.length, emblaApi, scrollToId, selectedId]);
 
   return (
     <TooltipProvider delay={120}>
       <aside className="character-dock" aria-label="角色列表">
         <div className="character-dock-inner">
           <div
-            ref={viewportRef}
-            className="character-dock-viewport"
+            ref={emblaRef}
+            className="character-dock-viewport scroll-fade-x"
+            data-lenis-prevent
+            data-scroll-fade={scrollFade}
             data-testid="character-list"
-            onPointerCancel={finishDrag}
-            onPointerDown={handlePointerDown}
-            data-overflow={overflow}
-            onPointerLeave={(event) => {
-              if (!dragStateRef.current?.moved) finishDrag(event);
-            }}
-            onLostPointerCapture={finishDrag}
-            onPointerMove={handlePointerMove}
-            onPointerUp={finishDrag}
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               const slot = (event.target as HTMLElement).closest("[data-character-id]");
@@ -291,64 +173,24 @@ export function CharacterList({
               onSelect(id);
             }}
           >
-            <div ref={trackRef} className="character-dock-track">
+            <div className="character-dock-track">
               {characters.map((character) => (
                 <div
                   className="character-dock-slot"
                   data-character-id={character.id}
                   key={character.id}
                 >
-                  <AppContextMenu
-                    popupTestId="character-context-menu"
-                    triggerClassName="character-dock-menu-trigger"
-                    trigger={
-                      <CharacterDockAvatar
-                        character={character}
-                        selected={character.id === selectedId}
-                        onClick={() => {
-                          if (suppressClickRef.current) return;
-                          if (character.id !== selectedId) {
-                            onSelect(character.id);
-                          } else {
-                            centerSlot(character.id, "smooth");
-                          }
-                        }}
-                      />
-                    }
-                  >
-                    <AppContextMenuItem
-                      data-testid="character-context-portrait"
-                      onClick={() => void onOpenAppearance(character)}
-                    >
-                      <CropIcon aria-hidden="true" />
-                      编辑形象
-                    </AppContextMenuItem>
-                    <AppContextMenuItem
-                      data-testid="character-context-export"
-                      disabled={exporting}
-                      onClick={() => onExport(character)}
-                    >
-                      <UploadIcon aria-hidden="true" />
-                      导出角色
-                    </AppContextMenuItem>
-                    <AppContextMenuSeparator />
-                    <AppContextMenuItem
-                      danger
-                      data-testid="character-context-delete"
-                      disabled={isDeleteDisabled(character)}
-                      title={
-                        isDeleteDisabled(character)
-                          ? "至少需要保留一个角色"
-                          : undefined
+                  <CharacterDockAvatar
+                    character={character}
+                    selected={character.id === selectedId}
+                    onClick={() => {
+                      if (character.id !== selectedId) {
+                        onSelect(character.id);
+                      } else {
+                        centerSlot(character.id, false);
                       }
-                      onClick={() => onDeleteRequest(character)}
-                    >
-                      <Trash2Icon aria-hidden="true" />
-                      {isDeleteDisabled(character)
-                        ? "至少保留一个角色"
-                        : "删除角色"}
-                    </AppContextMenuItem>
-                  </AppContextMenu>
+                    }}
+                  />
                 </div>
               ))}
             </div>
@@ -368,12 +210,12 @@ export function CharacterList({
             </TooltipIconButton>
             <span className="character-dock-actions-divider" aria-hidden="true" />
             <TooltipIconButton
-              aria-label="从人物包创建角色"
+              aria-label="导入角色"
               className="character-dock-action"
               data-testid="character-import"
               disabled={importing}
               side="top"
-              tooltip="从人物包创建角色"
+              tooltip="导入角色"
               onClick={onImport}
             >
               <DownloadIcon aria-hidden="true" strokeWidth={2.2} />

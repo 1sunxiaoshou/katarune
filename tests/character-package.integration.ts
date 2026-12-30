@@ -191,7 +191,7 @@ void app
         const production = new CharacterPackageService(db, assets, directory, join(images, "default-package"),
           (pack, signal) => validateCharacterPackage(player, pack, signal));
         await production.initialize();
-        const archive = join(originalRoot, "marionette.katarune-character");
+        const archive = join(originalRoot, "marionette.zip");
         const installed = await production.import(archive, randomUUID(), () => {});
         assert.ok(installed.manifest.native);
         const runtime = production.runtime(installed.id);
@@ -225,6 +225,12 @@ void app
         await writeFile(prefabZip, packageZip([
           { name: "manifest.json", data: JSON.stringify({
             formatVersion: 4, version, name: "体型样本", bodyType: "girl",
+            options: [
+              { type: "boolean", key: "duckHeart", name: "机械鸭爱心", default: false },
+              { type: "enum", key: "form", name: "衣装", default: "dark", choices: [
+                { value: "dark", name: "深色" }, { value: version === "1.0.0" ? "light" : "blue", name: "其他" },
+              ] },
+            ],
             portrait: "portrait.png", model: "model.prefab.bundle", actions: [],
             native: { packageId, platform: "StandaloneWindows64",
               modelSha256: corrupt ? "0".repeat(64) : createHash("sha256").update(bytes).digest("hex") },
@@ -235,14 +241,40 @@ void app
         return service.import(prefabZip, randomUUID(), () => {});
       }
       const typed = await release("1.0.0");
+      await assert.rejects(release("1.0.1", true), /摘要不一致/);
+      assert.equal(service.detail(typed.id).manifest.version, "1.0.0");
       assert.equal(typed.actions.length, 0);
-      const owners = db.listCharacters().characters.slice(0, 2);
+      const otherOwner = db.createCharacter({ name: "同包伙伴", modelConfigId: null, speechModelConfigId: null,
+        speechVoice: null, systemPrompt: "测试伙伴" });
+      const owners = [partner, otherOwner];
       for (const c of owners) db.bindCharacterPackage(c.id, typed.id);
       const resolved = service.runtime(typed.id);
       assert.equal(resolved.prefab, true);
+      const scope = { characterId: owners[0]!.id, packageId: typed.id };
+      const heart = { ...scope, key: "duckHeart", value: true };
+      const changed = service.changeOption(resolved, heart);
+      assert.equal(changed.options?.[0]?.value, "true");
+      assert.throws(() => service.changeOption(resolved, { ...heart, value: "true" }));
+      assert.throws(() => service.changeOption(resolved, { ...heart, key: "missing" }));
+      assert.throws(() => service.packageOptions(scope.characterId, DEFAULT_PACKAGE_ID));
+      assert.throws(() => db.setPackageOption({ ...heart, packageId: DEFAULT_PACKAGE_ID }));
+      db.setPackageOption(heart);
+      db.setPackageOption({ ...scope, key: "form", value: "light" });
+      assert.deepEqual(service.runtimeForCharacter(scope.characterId).options, [
+        { key: "duckHeart", value: "true" }, { key: "form", value: "light" },
+      ]);
+      assert.deepEqual(service.runtimeForCharacter(owners[1]!.id).options, resolved.options);
+      db.bindCharacterPackage(scope.characterId, DEFAULT_PACKAGE_ID);
+      db.bindCharacterPackage(scope.characterId, typed.id);
+      assert.equal(service.packageOptions(scope.characterId, typed.id)[0]!.value, true);
       assert.deepEqual(resolved.body, girl.body);
       assert.deepEqual(resolved.programActionIds, activeClips.filter(a => !a.interactive).map(a => a.id));
       assert.equal((await release("2.0.0")).id, typed.id);
+      assert.deepEqual(service.packageOptions(scope.characterId, typed.id).map(o => o.value), [true, "dark"]);
+      assert.equal(db.packageOptionValues(scope.characterId, typed.id).size, 1);
+      db.setPackageOption({ ...heart, value: null });
+      assert.deepEqual(service.runtimeForCharacter(scope.characterId).options, resolved.options);
+      db.setPackageOption(heart);
       assert.equal(service.list().filter(p => p.manifest.native?.packageId === packageId).length, 1);
       for (const c of owners) {
         const updated = service.runtimeForCharacter(c.id);
@@ -252,6 +284,8 @@ void app
       }
       assert.ok(!existsSync(resolved.model));
       service.remove(typed.id);
+      assert.equal(db.packageOptionValues(scope.characterId, typed.id).size, 0);
+      db.deleteCharacter(otherOwner.id);
 
       const makeZip = async (
         name: string,
@@ -336,6 +370,30 @@ void app
       });
       assert.equal(role.packageId, DEFAULT_PACKAGE_ID);
       assert.deepEqual(service.runtimeForCharacter(role.id), builtinRuntime);
+      assert.equal(role.packageThumbnailAssetId, installedBuiltin.thumbnailAssetId);
+      for (const thumbnail of [undefined, "thumbnail.png"]) {
+        const name = thumbnail ? "thumbnail-only" : "no-images";
+        const file = join(directory, name + ".zip");
+        const manifest = { formatVersion: 4, name, version: "1.0.0", model: "avatar.vrm", thumbnail, actions: [] };
+        await writeFile(file, packageZip([
+          { name: "manifest.json", data: JSON.stringify(manifest) },
+          { name: manifest.model, data: modelFixture(name) },
+          ...(thumbnail ? [{ name: thumbnail, data: await readFile(join(images, "default-package/avatar/thumbnail.png")) }] : []),
+        ]));
+        const pack = await service.import(file, randomUUID(), () => {});
+        assert.ok(service.list().some(item => item.id === pack.id));
+        db.bindCharacterPackage(role.id, pack.id);
+        assert.equal(db.fetchCharacter(role.id).packagePortraitAssetId, null);
+        assert.equal(db.fetchCharacter(role.id).packageThumbnailAssetId, thumbnail ? installedBuiltin.thumbnailAssetId : null);
+        const exported = join(directory, name + "-export.zip");
+        await service.exportCharacterToPackage(role.id, exported);
+        const copy = await service.import(exported, randomUUID(), () => {});
+        assert.equal(copy.manifest.portrait, undefined);
+        assert.equal(copy.thumbnailAssetId, pack.thumbnailAssetId);
+        db.bindCharacterPackage(role.id, DEFAULT_PACKAGE_ID);
+        service.remove(copy.id);
+        service.remove(pack.id);
+      }
       db.bindCharacterPackage(role.id, first.id);
       assert.deepEqual(service.runtimeForCharacter(role.id), firstRuntime);
       assert.throws(() => service.remove(first.id), /先更换/);
@@ -591,13 +649,17 @@ void app
       db.bindCharacterPackage(role.id, DEFAULT_PACKAGE_ID);
       assert.deepEqual(reopenedService.runtimeForCharacter(role.id), builtinRuntime);
 
-      // Independent portrait replacement and clear.
-      const customPortraitFile = join(directory, "custom-portrait.png");
-      await writeFile(customPortraitFile, portrait);
-      const withCustomPortrait = await reopenedService.replaceCharacterPortrait(importedChar.id, customPortraitFile);
-      assert.ok(withCustomPortrait.customPortraitAssetId);
-      const clearedPortrait = reopenedService.clearCharacterPortrait(importedChar.id);
-      assert.equal(clearedPortrait.customPortraitAssetId, null);
+      // Legacy overrides must not change the selected package's images or its export.
+      const legacyImages = new BetterSqlite3(join(directory, "katarune.sqlite"));
+      try {
+        legacyImages.prepare(
+          "UPDATE characters SET custom_portrait_asset_id = ?, custom_thumbnail_asset_id = ? WHERE id = ?",
+        ).run(installedBuiltin.thumbnailAssetId, installedBuiltin.portraitAssetId, importedChar.id);
+      } finally { legacyImages.close(); }
+      const current = db.fetchCharacter(importedChar.id);
+      assert.equal(current.packagePortraitAssetId, importedChar.packagePortraitAssetId);
+      assert.equal(current.packageThumbnailAssetId, null);
+      assert.ok(!("customPortraitAssetId" in current) && !("customThumbnailAssetId" in current));
 
       assert.throws(() => reopenedService.remove(assembledRuntime.id), /先更换/);
 
@@ -692,6 +754,8 @@ void app
       );
       assert.equal(roundTripped.name, "导入新角色");
       assert.equal(roundTripped.systemPrompt, "温柔又可靠的伙伴。");
+      assert.equal(roundTripped.packagePortraitAssetId, importedChar.packagePortraitAssetId);
+      assert.equal(roundTripped.packageThumbnailAssetId, null);
       const roundTripRuntime = reopenedService.runtimeForCharacter(roundTripped.id);
       assert.deepEqual(roundTripRuntime.actions.map(a => a.name), ["新招手", ...activeClips.map(a => a.name)]);
       assert.deepEqual(roundTripRuntime.programActionIds, assembledRuntime.programActionIds);

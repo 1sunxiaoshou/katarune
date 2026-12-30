@@ -38,7 +38,7 @@ namespace Katarune.Avatar.Editor
                 try { BuildConfig(path); }
                 catch (Exception error)
                 {
-                    Debug.LogError($"ORIGINAL_FAILED {Path.GetFileName(path)} {error.Message}");
+                    Debug.LogError($"ORIGINAL_FAILED {Path.GetFileName(Path.GetDirectoryName(path))} {error.Message}");
                     failures.Add(error);
                 }
             }
@@ -54,6 +54,16 @@ namespace Katarune.Avatar.Editor
                 throw new ArgumentException("Set KATARUNE_ORIGINAL_CONFIG to an existing absolute JSON file.");
 
             var cfg = JObject.Parse(File.ReadAllText(configPath));
+            if (cfg["extractedSource"] != null)
+            {
+                BuildExtracted(cfg);
+                return;
+            }
+            BuildConfig(cfg);
+        }
+
+        private static void BuildConfig(JObject cfg)
+        {
             var id = (string)cfg["id"] ?? throw new InvalidDataException("Missing id");
             if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,39}\z"))
                 throw new InvalidDataException("角色标识无效。");
@@ -93,16 +103,20 @@ namespace Katarune.Avatar.Editor
                         !(value.StartsWith("Assets/", StringComparison.Ordinal) && value.EndsWith(".mat")) &&
                         !System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[a-zA-Z0-9_-]+\z"))
                         throw new InvalidDataException("请指定材质资源名或工程内的 .mat 文件。");
+                var initiallyHidden = new HashSet<Renderer>();
+                var layers = ReadMaterialLayers(allRenderers, toonSource, scratch, avatar: true, initiallyHidden: initiallyHidden);
                 var matNames = allRenderers
                     .SelectMany(r => r.sharedMaterials)
                     .Where(m => m)
                     .Select(m => m.name)
+                    .Concat(layers.Values.SelectMany(names => names))
                     .Concat(renderers.Where(r => r.name == "Pupil").Select(_ => "Pupil"))
                     .Except(overrides.Keys, StringComparer.Ordinal)
                     .Concat(overrides.Values.Where(v => !v.EndsWith(".mat")))
                     .ToArray();
                 var expressionOverlays = new HashSet<string>(StringComparer.Ordinal);
-                var materials = NativeToonStudy.CreateMaterials(scratch, toonSource, matNames, expressionOverlays);
+                var materials = NativeToonStudy.CreateMaterials(scratch, toonSource, matNames, expressionOverlays,
+                    allowEffectMaterials: true);
                 foreach (var pair in overrides)
                 {
                     var replacement = pair.Value.EndsWith(".mat")
@@ -116,9 +130,13 @@ namespace Katarune.Avatar.Editor
                 {
                     renderer.sharedMaterials = renderer.sharedMaterials.Select(m =>
                         m && materials.TryGetValue(m.name, out var replacement) ? replacement
-                        : renderer.name == "Pupil" && materials.TryGetValue("Pupil", out var pupilMat) ? pupilMat : m).ToArray();
-                    // Raw FBX helper meshes may only have placeholder materials. Preserve their geometry
-                    // but never draw an unconverted surface over the authored character.
+                        : renderer.name == "Pupil" && materials.TryGetValue("Pupil", out var pupilMat) ? pupilMat : m)
+                        .Concat(MaterialLayers(renderer, layers, materials)).ToArray();
+                    if (initiallyHidden.Contains(renderer))
+                    {
+                        renderer.gameObject.SetActive(false);
+                        continue;
+                    }
                     if (renderer.sharedMaterials.Any(m => m &&
                         AssetDatabase.GetAssetPath(m).EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)))
                     {
@@ -126,14 +144,13 @@ namespace Katarune.Avatar.Editor
                         Debug.LogWarning($"未转换的 FBX 材质，已保留并停用 {renderer.name}，请提供 URP 材质。");
                     }
                 }
+                RestoreFbxAttributes(renderers, source + "/Model.fbx", scratch);
                 foreach (var skin in renderers)
                 {
                     skin.updateWhenOffscreen = true;
                     if (skin.name == "Face_Eye" && skin.sharedMesh && skin.sharedMaterial &&
-                        expressionOverlays.Contains(skin.sharedMaterial.name) && renderers.Any(r => r.name == "Pupil"))
-                    {
-                        skin.sharedMesh = NativeCharacterBuilder.OpenEyeSockets(skin.sharedMesh, scratch + "/");
-                    }
+                        expressionOverlays.Contains(skin.sharedMaterial.name))
+                        RestoreDetailUV(skin, toonSource, scratch);
                     if (skin.sharedMesh && skin.sharedMesh.GetBlendShapeIndex("Brow_Default") >= 0 &&
                         skin.sharedMesh.GetBlendShapeIndex("Brow_Smily") < 0)
                     {
@@ -165,14 +182,6 @@ namespace Katarune.Avatar.Editor
                 original.skeleton = animator.transform;
                 original.avatar = animator.avatar;
                 Object.DestroyImmediate(animator);
-                // Apply neutral *_Default weights after animator.Rebind() so Rebind cannot reset them to 0.
-                foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                {
-                    if (!skin.sharedMesh) continue;
-                    for (var i = 0; i < skin.sharedMesh.blendShapeCount; i++)
-                        if (skin.sharedMesh.GetBlendShapeName(i).EndsWith("_Default", StringComparison.Ordinal))
-                            skin.SetBlendShapeWeight(i, 100f);
-                }
                 OriginalVrmaCalibration.Populate(original, human);
                 // Existing prefabs can have valid paths but centimetre-scaled meshes.
                 // Compare a rigid segment so differences in standing pose do not matter.
@@ -186,8 +195,43 @@ namespace Katarune.Avatar.Editor
                 NativeCharacterBuilder.BindOriginalFace(root.AddComponent<KataruneCharacter>(), requirePupilMesh: false);
 
                 var paths = new SortedSet<string>(StringComparer.Ordinal);
+                var adjustPaths = new SortedSet<string>(StringComparer.Ordinal);
                 var pairs = new List<OriginalAvatarBinding.Pair>();
                 var bundles = new List<AssetBundleBuild>();
+
+                void AttachAdjust(string action, string candidateA, string candidateB = null)
+                {
+                    var adjustPath = File.Exists(candidateA) ? candidateA
+                        : (candidateB != null && File.Exists(candidateB) ? candidateB : null);
+                    if (adjustPath == null) return;
+                    var raw = LoadClip(adjustPath, action + "-adjust");
+                    var idx = pairs.FindIndex(p => p.action == action);
+                    var period = AnimationUtility.GetAnimationClipSettings(raw).stopTime;
+                    // The exported adjustment can omit the base clip's terminal sample.
+                    // Give the baked Transform track the same playback window as its paired action.
+                    if (idx >= 0 && Mathf.Abs(period - pairs[idx].period) * raw.frameRate <= 1.01f)
+                        period = pairs[idx].period;
+                    SplitAdjust(new[] { raw }, new[] { period },
+                        original.skeleton, human, scratch, action, adjustPaths, out var adjustBody, out var adjustAux);
+                    if (!adjustBody && !adjustAux) return;
+                    if (idx >= 0)
+                    {
+                        var pair = pairs[idx];
+                        pair.adjust = adjustBody;
+                        pair.adjustAuxiliary = adjustAux;
+                        pairs[idx] = pair;
+                    }
+                    else
+                    {
+                        pairs.Add(new OriginalAvatarBinding.Pair
+                        {
+                            action = action,
+                            adjust = adjustBody,
+                            adjustAuxiliary = adjustAux,
+                            period = AnimationUtility.GetAnimationClipSettings(raw).stopTime
+                        });
+                    }
+                }
 
                 AnimationClip LoadClip(string path, string label)
                 {
@@ -243,42 +287,57 @@ namespace Katarune.Avatar.Editor
                             });
                         }
                         AddReplacement(key, replacement + ".anim");
+                        // Adjustments belong to the selected clip, not its movement slot.
+                        // Replace_Walk can have a different period and an empty adjust layer.
+                        AttachAdjust(key, replacement + "_Adjust.anim");
                         var opposite = key is "walk-stop-left" or "run-stop-left" or "sprint-stop-left"
                             ? replacement[..^1] + "R.anim" : replacement + "+Mirror.anim";
-                        if (mirrored && File.Exists(opposite)) AddReplacement(key + "+Mirror", opposite);
-                    }
-                    var auxPath = auxPrefix + suffix + ".anim";
-                    var hasAux = !File.Exists(replacement + ".anim") && File.Exists(auxPath);
-                    if (hasAux)
-                    {
-                        var aux = LoadClip(auxPath, suffix);
-                        var rotations = AnimationUtility.GetCurveBindings(aux)
-                            .Where(c => c.type == typeof(Transform) && c.propertyName == "m_LocalRotation.x")
-                            .Select(c => c.path).ToArray();
-                        if (rotations.Length > 0)
+                        if (mirrored && File.Exists(opposite))
                         {
-                            paths.UnionWith(rotations);
-                            var period = AnimationUtility.GetAnimationClipSettings(aux).stopTime;
-                            pairs.Add(new OriginalAvatarBinding.Pair { action = key, auxiliary = aux, period = period });
+                            AddReplacement(key + "+Mirror", opposite);
+                            var stem = Path.ChangeExtension(opposite, null);
+                            AttachAdjust(key + "+Mirror", stem + "_Adjust.anim",
+                                stem.EndsWith("+Mirror", StringComparison.Ordinal) ? replacement + "_Adjust+Mirror.anim" : null);
                         }
                     }
-
-                    if (mirrored && hasAux)
+                    else
                     {
-                        var mirrorAuxPath = auxPrefix + suffix + "+Mirror.anim";
-                        if (File.Exists(mirrorAuxPath))
+                        var auxPath = auxPrefix + suffix + ".anim";
+                        var hasAux = File.Exists(auxPath);
+                        if (hasAux)
                         {
-                            var auxMirror = LoadClip(mirrorAuxPath, suffix + "+Mirror");
-                            var mirrorPaths = AnimationUtility.GetCurveBindings(auxMirror)
+                            var aux = LoadClip(auxPath, suffix);
+                            var rotations = AnimationUtility.GetCurveBindings(aux)
                                 .Where(c => c.type == typeof(Transform) && c.propertyName == "m_LocalRotation.x")
                                 .Select(c => c.path).ToArray();
-                            if (mirrorPaths.Length > 0)
+                            if (rotations.Length > 0)
                             {
-                                paths.UnionWith(mirrorPaths);
-                                var period = AnimationUtility.GetAnimationClipSettings(auxMirror).stopTime;
-                                pairs.Add(new OriginalAvatarBinding.Pair { action = key + "+Mirror", auxiliary = auxMirror, period = period });
+                                paths.UnionWith(rotations);
+                                var period = AnimationUtility.GetAnimationClipSettings(aux).stopTime;
+                                pairs.Add(new OriginalAvatarBinding.Pair { action = key, auxiliary = aux, period = period });
                             }
                         }
+
+                        if (mirrored && hasAux)
+                        {
+                            var mirrorAuxPath = auxPrefix + suffix + "+Mirror.anim";
+                            if (File.Exists(mirrorAuxPath))
+                            {
+                                var auxMirror = LoadClip(mirrorAuxPath, suffix + "+Mirror");
+                                var mirrorPaths = AnimationUtility.GetCurveBindings(auxMirror)
+                                    .Where(c => c.type == typeof(Transform) && c.propertyName == "m_LocalRotation.x")
+                                    .Select(c => c.path).ToArray();
+                                if (mirrorPaths.Length > 0)
+                                {
+                                    paths.UnionWith(mirrorPaths);
+                                    var period = AnimationUtility.GetAnimationClipSettings(auxMirror).stopTime;
+                                    pairs.Add(new OriginalAvatarBinding.Pair { action = key + "+Mirror", auxiliary = auxMirror, period = period });
+                                }
+                            }
+                        }
+                        AttachAdjust(key, auxPrefix + suffix + "_Adjust.anim");
+                        if (mirrored)
+                            AttachAdjust(key + "+Mirror", auxPrefix + suffix + "+Mirror_Adjust.anim", auxPrefix + suffix + "_Adjust+Mirror.anim");
                     }
                     if (useInstalledBody) continue;
                     if (!seed && !mirrored && !(bodyType == "loli" && key == "fall-loop")) continue;
@@ -303,6 +362,53 @@ namespace Katarune.Avatar.Editor
                     bundles.Add(bundle);
                 }
 
+                // Pack per-character interactive auxiliary clips (Ani_Avatar_NPC_<Model>_*)
+                // only when every phase of the interactive action is present.
+                var npcAuxPrefix = $"{animationsDir}/Ani_Avatar_NPC_{(modelName.StartsWith("Avatar_", StringComparison.Ordinal) ? modelName["Avatar_".Length..] : modelName)}_";
+                foreach (var group in NativeCharacterBuilder.InteractiveMotionSlots().GroupBy(s => s.actionKey, StringComparer.Ordinal))
+                {
+                    var slots = group.ToArray();
+                    if (slots.Any(s => !File.Exists(npcAuxPrefix + s.suffix + ".anim"))) continue;
+                    foreach (var (_, slotKey, suffix) in slots)
+                    {
+                        if (pairs.Any(p => p.action == slotKey)) continue;
+                        var clipPath = npcAuxPrefix + suffix + ".anim";
+                        var raw = LoadClip(clipPath, slotKey);
+                        var duration = AnimationUtility.GetAnimationClipSettings(raw).stopTime;
+                        var bindings = AnimationUtility.GetCurveBindings(raw)
+                            .Where(b => b.type == typeof(Transform) &&
+                                original.skeleton.Find(b.path) is Transform bone &&
+                                bone != original.skeleton &&
+                                !human.TryGetBoneForTransform(bone, out _))
+                            .ToArray();
+                        if (raw.isHumanMotion)
+                        {
+                            if (bindings.Length > 0)
+                            {
+                                var body = AvatarHumanoidClipValidator.ExtractHumanoidBody(raw);
+                                var bodyPeriod = body.length;
+                                paths.UnionWith(bindings.Select(b => b.path));
+                                var aux = Join(raw.name, new[] { raw }, new[] { bodyPeriod }, bindings);
+                                AssetDatabase.CreateAsset(body, $"{scratch}/{slotKey}-replacement.anim");
+                                AssetDatabase.CreateAsset(aux, $"{scratch}/{slotKey}-secondary.anim");
+                                pairs.Add(new OriginalAvatarBinding.Pair
+                                {
+                                    action = slotKey, auxiliary = aux, replacement = body, period = bodyPeriod
+                                });
+                            }
+                        }
+                        else if (bindings.Length > 0)
+                        {
+                            paths.UnionWith(bindings.Select(b => b.path));
+                            pairs.Add(new OriginalAvatarBinding.Pair
+                            {
+                                action = slotKey, auxiliary = raw, period = duration
+                            });
+                        }
+                        AttachAdjust(slotKey, npcAuxPrefix + suffix + "_Adjust.anim");
+                    }
+                }
+
                 var copies = new List<(string source, string name)>();
                 var actions = cfg["actions"] as JArray ?? new JArray();
                 var keys = new HashSet<string>();
@@ -314,11 +420,21 @@ namespace Katarune.Avatar.Editor
                         sections.Any(s => !System.Text.RegularExpressions.Regex.IsMatch((string)s ?? "", @"\A[a-zA-Z0-9_+-]+\z")))
                         throw new InvalidDataException("专属动作标识或分段无效。");
                 }
-                AddSignatures(original, auxPrefix, scratch, guid, paths, pairs, bundles, copies, actions.Select(item => (
-                    key: (string)item["key"], sections: item["sections"].Values<string>().ToArray())));
+                AddSignatures(original, human, auxPrefix, scratch, guid, paths, adjustPaths, pairs, bundles, copies, actions.Select(item => (
+                    key: (string)item["key"], sections: item["sections"].Values<string>().ToArray(),
+                    phases: item["phases"] as JArray)));
 
+                BuildSpeedLayers(original, auxPrefix, cfg["layers"] as JArray);
                 original.paths = paths.ToArray();
+                original.adjustPaths = adjustPaths.ToArray();
                 original.pairs = pairs.ToArray();
+                var materialSegments = new List<PrefabMaterialTracks.Segment>();
+                BuildProps(root, original, human, cfg["props"] as JArray, scratch, materialSegments);
+                var sourceGaps = cfg["extractedSource"] != null ? new JArray() : null;
+                BuildEffects(root, original, human, cfg["effects"] as JArray, scratch, materialSegments, sourceGaps);
+                BuildDisplayLayers(root, original, human, cfg, scratch, materialSegments);
+                BuildMaterialTracks(root, cfg["materialTracks"] as JArray, materialSegments);
+                BuildOptions(root, original, cfg["options"] as JArray, scratch);
                 root.SetActive(false);
                 CharacterPrefab.Validate(root);
                 var path = scratch + "/Character.prefab";
@@ -330,15 +446,33 @@ namespace Katarune.Avatar.Editor
                     addressableNames = new[] { CharacterPrefab.Address }
                 });
                 AssetDatabase.SaveAssets();
-                if (!BuildPipeline.BuildAssetBundles(output, bundles.ToArray(),
-                    BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode,
-                    BuildTarget.StandaloneWindows64)) throw new IOException("无法构建原始资源包");
+                // Unity may return a valid manifest even if one material/pass variant failed.
+                string shaderError = null;
+                void CheckCompiler(string message, string trace, LogType type)
+                {
+                    if (message.StartsWith("Shader error in ", StringComparison.Ordinal))
+                        System.Threading.Interlocked.CompareExchange(ref shaderError, message, null);
+                }
+                Application.logMessageReceivedThreaded += CheckCompiler;
+                try
+                {
+                    if (!BuildPipeline.BuildAssetBundles(output, bundles.ToArray(),
+                        BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode,
+                        BuildTarget.StandaloneWindows64)) throw new IOException("无法构建原始资源包");
+                }
+                finally { Application.logMessageReceivedThreaded -= CheckCompiler; }
+                if (shaderError != null) throw new InvalidDataException(shaderError);
+                foreach (var shader in root.GetComponentsInChildren<Renderer>(true)
+                    .SelectMany(r => r.sharedMaterials).Where(m => m).Select(m => m.shader).Distinct())
+                    if (!shader || ShaderUtil.ShaderHasError(shader))
+                        throw new InvalidDataException($"角色包着色器编译失败：{shader}");
 
                 var finalModel = id + ".prefab.bundle";
                 copies.Add((modelBundle, finalModel));
                 foreach (var (built, name) in copies)
                     File.Copy(Path.Combine(output, built), Path.Combine(output, name), true);
                 CharacterPrefabBuilder.WriteModelInfo(output, finalModel, root);
+                if (cfg["extractedSource"] != null) WriteBuildReceipt(root, output, id, sourceGaps);
                 Debug.Log($"ORIGINAL_READY id={id} bones={bones.Count} paths={paths.Count} pairs={pairs.Count} actions={actions.Count}");
             }
             finally

@@ -8,6 +8,7 @@ import { useLiveState } from "./live/liveState";
 import { notify } from "./notifications";
 import { cancelLocalDictation } from "./speech/KataruneDictationAdapter";
 import { cancelApplicationSpeech } from "./speech/KataruneSpeechSynthesisAdapter";
+import { mountSmoothScroll } from "./lib/smoothScroll";
 const LivePage = lazy(async () => ({ default: (await import("./live/LivePage")).LivePage }));
 
 const SettingsPage = lazy(async () => {
@@ -28,6 +29,7 @@ const MemoryPage = lazy(async () => {
 const hasCustomTitleBar = navigator.userAgent.includes("Windows");
 
 export function App(): React.JSX.Element {
+  useEffect(() => mountSmoothScroll(), []);
   useEffect(() => realtimeVoice.mount(), []);
   useEffect(() => window.katarune.onAvatarSpeechError(message =>
     notify({ level: "error", message, durationMs: 8_000, dedupeKey: "avatar-speech-error" })), []);

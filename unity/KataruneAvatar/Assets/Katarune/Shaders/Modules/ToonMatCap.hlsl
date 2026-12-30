@@ -2,6 +2,10 @@ TEXTURE2D(_MatCap); SAMPLER(sampler_MatCap);
 TEXTURE2D(_AnisoSilkThreadMap); SAMPLER(sampler_AnisoSilkThreadMap);
 TEXTURECUBE(_CubeMap); SAMPLER(sampler_CubeMap);
 
+#if defined(CHARACTER_UBER_CRYSTAL)
+    #include "CharacterCrystal.hlsl"
+#endif
+
 float3 Reflections(float3 base, float3 N, float3 V)
 {
     float3 color = 0;

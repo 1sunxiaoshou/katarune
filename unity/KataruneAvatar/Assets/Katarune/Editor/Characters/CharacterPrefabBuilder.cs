@@ -147,6 +147,9 @@ namespace Katarune.Avatar.Editor
                 ["sources"] = new JArray(sources.OrderBy(s => s, StringComparer.Ordinal)),
                 ["channels"] = new JArray(channels.Distinct().OrderBy(s => s, StringComparer.Ordinal))
             };
+            if (prefab.TryGetComponent<OriginalAvatarBinding>(out var original) && original.pairs != null)
+                data["auxiliaryActions"] = new JArray(original.pairs.Select(p => p.action)
+                    .Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal));
             File.WriteAllText(Path.Combine(output, filename + ".info.json"), data.ToString());
         }
     }

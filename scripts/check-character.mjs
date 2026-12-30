@@ -12,23 +12,30 @@ import { AVATAR_CAMERA_VIEWS } from "../src/shared/avatarCamera.ts";
 import { loadPrefabCharacter } from "./native-character.mjs";
 import { preflight } from "./character-preflight.mjs";
 
-export async function checkInput(args, stage) {
-  const validateOnly = args.includes("--validate-only");
-  const inputs = args.filter(arg => arg !== "--validate-only" && arg !== "list");
+export const characterArchiveExtension = /\.(?:zip|katarune-character)$/i;
+
+export async function inspectInput(inputs, stage, modelInfo, library) {
   const errors = [];
   let runtime, report;
   try {
     if (inputs.length > 1) throw new Error("请指定一个人物包或目录。");
-    runtime = await loadCheckPackage(inputs[0], stage, errors);
+    runtime = await loadCheckPackage(inputs[0], stage, errors, library);
     // The local builder writes the model inspection alongside the archive.
     // Keep it outside the imported files and verify its digest against the extracted model.
-    const info = runtime.originalMotionJson && /\.katarune-character$/i.test(inputs[0] ?? "")
-      ? inputs[0].replace(/\.katarune-character$/i, ".prefab.bundle.info.json") : undefined;
-    report = await preflight(runtime, errors, info);
+    const info = runtime.originalMotionJson && characterArchiveExtension.test(inputs[0] ?? "")
+      ? inputs[0].replace(characterArchiveExtension, ".prefab.bundle.info.json") : undefined;
+    report = await preflight(runtime, errors, modelInfo ?? info);
   } catch (error) {
     errors.push(...(error.issues?.map(i => i.path.join(".") + " " + i.message) ?? [error.message]));
     report = { ok: false, errors, ai: null };
   }
+  return { report, runtime };
+}
+
+export async function checkInput(args, stage) {
+  const validateOnly = args.includes("--validate-only");
+  const inputs = args.filter(arg => arg !== "--validate-only" && arg !== "list");
+  const { report, runtime } = await inspectInput(inputs, stage);
   if (validateOnly || !report.ok) {
     await new Promise(done => process.stdout.write(JSON.stringify(report, null, 2) + "\n", done));
     process.exit(report.ok ? 0 : 1);
@@ -38,7 +45,7 @@ export async function checkInput(args, stage) {
 }
 
 // The check session is local and disposable. Never install the character or read IDs from a supplied package.
-async function loadCheckPackage(input = "resources/characters/default-package", stage, errors) {
+async function loadCheckPackage(input = "resources/characters/default-package", stage, errors, library) {
   if (input.startsWith("prefab:")) {
     const runtime = await loadPrefabCharacter(input.slice(7));
     for (const path of [...packageAnimationFiles(runtime), ...packageAudioFiles(runtime),
@@ -51,7 +58,7 @@ async function loadCheckPackage(input = "resources/characters/default-package", 
   let root = await realpath(input);
   let archive;
   if (!(await stat(root)).isDirectory()) {
-    if (/\.(zip|katarune-character)$/i.test(root)) {
+    if (characterArchiveExtension.test(root)) {
       const folder = join(stage, "resources");
       await mkdir(folder);
       archive = await extractPackage(root, folder, new AbortController().signal, () => {});
@@ -109,7 +116,8 @@ async function loadCheckPackage(input = "resources/characters/default-package", 
       errors.push("包中存在未引用文件 " + path);
   const actions = manifest.actions.map(action => ({ ...action, id: randomUUID() }));
   return createRuntimeCharacterPackage({ id: randomUUID(), manifest, actions }, file => files.get(file),
-    manifest.bodyType || manifest.model.toLowerCase().endsWith(".vrm") ? await loadBodyLibrary(resolve("resources/characters/body-types")) : undefined);
+    manifest.bodyType || manifest.model.toLowerCase().endsWith(".vrm")
+      ? library ?? await loadBodyLibrary(resolve("resources/characters/body-types")) : undefined);
 }
 
 // Use the Player's manual controls, including for entries the creator kept private from AI.

@@ -39,6 +39,7 @@ Shader "Hidden/Katarune/Study/NativeHighlight"
         float4 extractLight(v2f_img i) : SV_Target
         {
             float4 s = tex2D(_MainTex, i.uv);
+            s.a = saturate(s.a);
             float p = peak(s.rgb);
             float excess = clamp(p - _Threshold * s.a, 0, 3 * s.a);
             return float4(s.rgb * (excess / max(p, 0.00001)), 0);
@@ -60,6 +61,7 @@ Shader "Hidden/Katarune/Study/NativeHighlight"
             // MSAA over transparent black gives premultiplied linear RGB.
             // Return straight RGB for PNG export and preserve silhouette coverage.
             float4 s = tex2D(_MainTex, i.uv);
+            s.a = saturate(s.a);
             if (s.a < 0.00001) return 0;
             float3 c = max(0, s.rgb / s.a) + _Strength * tex2D(_BloomTex, i.uv).rgb;
             if (_Knee >= 1) return float4(c, s.a);
@@ -70,6 +72,7 @@ Shader "Hidden/Katarune/Study/NativeHighlight"
         float4 resolveBaseline(v2f_img i) : SV_Target
         {
             float4 s = tex2D(_MainTex, i.uv);
+            s.a = saturate(s.a);
             return s.a > 0.00001 ? float4(s.rgb / s.a, s.a) : 0;
         }
         ENDCG

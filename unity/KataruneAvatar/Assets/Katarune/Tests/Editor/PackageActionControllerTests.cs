@@ -71,6 +71,26 @@ namespace Katarune.Avatar.Tests
             c.Tick(.3f); Assert.That(c.ActiveCount, Is.EqualTo(1));
             Assert.That(c.Phase, Is.EqualTo(PackageActionPhase.Loop));
         }
+        [Test] public void QueuedLoopWaitsForFullExitButStoppingUsesStandbyReturnTime()
+        {
+            var c = Create();
+            c.Add(new PackageActionDefinition("pose", true, 1f, exit: 1f, exitStart: .125f, returnAt: .75f));
+            c.Request("pose");
+            c.Request("system.think");
+            c.Tick(.625f);
+            Assert.That(c.Phase, Is.EqualTo(PackageActionPhase.Exit));
+            Assert.That(c.Time, Is.EqualTo(.75f));
+            c.Tick(.3125f);
+            Assert.That(c.CurrentActionId, Is.EqualTo("system.think"));
+            Assert.That(c.Phase, Is.EqualTo(PackageActionPhase.Enter));
+            Assert.That(c.Time, Is.EqualTo(.0625f));
+
+            c.Cancel();
+            c.Request("pose");
+            c.Finish("pose");
+            c.Tick(.625f);
+            Assert.That(c.CurrentActionId, Is.Null);
+        }
         [Test] public void RapidSwitchKeepsOnlyLatestPendingPoseWithoutRestartingExit()
         {
             var c = Create(); c.Request("system.think"); c.Tick(.7f); c.Request("system.talk"); var next = c.InstanceFor("system.talk");

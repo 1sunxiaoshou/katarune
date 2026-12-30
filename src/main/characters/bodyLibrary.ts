@@ -130,7 +130,12 @@ export function resolveBody(
   const body = { ...profile.body, ...manifest.body };
   const required = new Set([manifest.idle?.base, body.walk?.action,
     ...(body.gaits ?? []).map(g => g.action), ...(body.grounding?.poses ?? []).map(p => p.action)]);
-  const active = profile.actions.filter(a => bodyActionUsage(a) !== "unused" || required.has(a.key));
+  const allowedInteractive = manifest.native?.interactiveActions ? new Set(manifest.native.interactiveActions) : undefined;
+  const active = profile.actions.filter(a => {
+    const usage = bodyActionUsage(a);
+    if (usage === "interactive") return !allowedInteractive || allowedInteractive.has(a.key);
+    return usage !== "unused" || required.has(a.key);
+  });
   for (const { id, key, name, description, playback, interactive } of active) {
     const action = { id, key, name, description, playback };
     const replacement = own.get(action.key);
@@ -147,7 +152,7 @@ export function resolveBody(
     if (ids.has(action.id)) throw new Error("基础动作与人物动作 ID 冲突。");
     inherited.push(action);
   }
-  const { bodyType: _type, native: _release, ...original } = manifest;
+  const { bodyType: _type, native: _release, options: _options, ...original } = manifest;
   if (manifest.native?.standingRootY !== undefined) body.standingRootY = manifest.native.standingRootY;
   const idle = { base: "idle", ...original.idle };
   // Minimize the non-local validation surface. Reuse all v3 reference and

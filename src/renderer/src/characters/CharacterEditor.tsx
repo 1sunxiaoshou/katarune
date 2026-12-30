@@ -86,14 +86,9 @@ interface CharacterEditorProps {
   readonly character: Character;
   readonly focusName: boolean;
   readonly models: readonly ModelConfig[];
-  readonly onClearPortrait: () => void;
-  readonly onClearThumbnail: () => void;
   readonly onFocusNameHandled: () => void;
-  readonly onInstallPackage: () => void;
   readonly onBindPackage: (id: string) => void;
   readonly onRemovePackage: (id: string) => Promise<void>;
-  readonly onReplacePortrait: () => void;
-  readonly onReplaceThumbnail: () => void;
   readonly onTabChange: (tab: CharacterSectionTab) => void;
   readonly providers: readonly ProviderConfig[];
   readonly onCharacterUpdated: (
@@ -110,14 +105,9 @@ export function CharacterEditor({
   character,
   focusName,
   models,
-  onClearPortrait,
-  onClearThumbnail,
   onFocusNameHandled,
   onBindPackage,
-  onInstallPackage,
   onRemovePackage,
-  onReplacePortrait,
-  onReplaceThumbnail,
   onTabChange,
   providers,
   onCharacterUpdated,
@@ -125,6 +115,7 @@ export function CharacterEditor({
 }: CharacterEditorProps): React.JSX.Element {
   const { appSettings } = useApplicationSettings();
   const nameInput = useRef<HTMLInputElement>(null);
+  const personaInput = useRef<HTMLTextAreaElement>(null);
   const activeCharacterIdRef = useRef(character.id);
   activeCharacterIdRef.current = character.id;
   const [trackedCharacterId, setTrackedCharacterId] = useState(character.id);
@@ -602,8 +593,17 @@ export function CharacterEditor({
           value="persona"
           keepMounted
         >
-          <div className="character-field character-prompt-field">
+          <div
+            className="character-field character-prompt-field"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                event.preventDefault();
+                personaInput.current?.focus();
+              }
+            }}
+          >
             <Textarea
+              ref={personaInput}
               id="character-system-prompt"
               aria-label="人格"
               className="character-persona-input"
@@ -643,17 +643,14 @@ export function CharacterEditor({
           className="character-panel-content character-panel-content-fill"
           data-testid="character-panel-appearance"
           value="appearance"
+          keepMounted
         >
           <CharacterAppearancePanel
-            character={character}
+            characterId={character.id}
+            selectedPackageId={character.packageId}
             packages={packages}
             busy={busyAssetMutation}
-            onReplacePortrait={onReplacePortrait}
-            onClearPortrait={onClearPortrait}
-            onReplaceThumbnail={onReplaceThumbnail}
-            onClearThumbnail={onClearThumbnail}
             onBindPackage={onBindPackage}
-            onInstallPackage={onInstallPackage}
             onRemovePackage={onRemovePackage}
           />
         </TabsContent>

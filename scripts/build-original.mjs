@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { prefabId } from "./native-character.mjs";
 import { bodyRoot } from "./body-types.mjs";
+import { interactionTimings } from "./character-controls.mjs";
 import { originalExpressions } from "./original-expressions.mjs";
 import { images, writeArchive } from "./build-character-packs.mjs";
 import { loadBodyLibrary } from "../src/main/characters/bodyLibrary.ts";
@@ -18,31 +19,49 @@ async function loadSpec() {
 }
 
 const sha = file => hashFile(file, new AbortController().signal);
-export async function originalPackage(root, catalogRoot = bodyRoot, specOverride) {
+export async function originalPackage(root, catalogRoot = bodyRoot, specOverride, library, npcController) {
   if (!root || !isAbsolute(root)) throw new Error("请设置 KATARUNE_ORIGINAL_OUTPUT 绝对路径。");
   const spec = specOverride ?? await loadSpec();
   const id = prefabId.parse(spec.id);
   const model = join(root, `${id}.prefab.bundle`);
   const motion = spec.motion ?? JSON.parse(await readFile(new URL("../unity/KataruneAvatar/Assets/Katarune/Resources/OriginalMotion.json", import.meta.url), "utf8"));
+  let info = null;
+  try { info = JSON.parse(await readFile(model + ".info.json", "utf8")); }
+  catch (error) { if (error?.code !== "ENOENT") throw error; }
   let expressions = spec.expressions ?? [];
-  if (!spec.expressions) {
-    const info = JSON.parse(await readFile(model + ".info.json", "utf8"));
-    if (Array.isArray(info.sources) && info.sources.length > 0) {
-      const available = new Set(info.sources);
-      expressions = originalExpressions.filter(item => available.has(item.source));
+  if (!spec.expressions && Array.isArray(info?.sources) && info.sources.length > 0) {
+    const available = new Set(info.sources);
+    expressions = originalExpressions.filter(item => available.has(item.source));
+  }
+  library ??= await loadBodyLibrary(catalogRoot);
+  let interactiveActions, timings;
+  if (Array.isArray(info?.auxiliaryActions) && spec.bodyType) {
+    const profile = library.profiles.get(spec.bodyType);
+    if (profile) {
+      const aux = new Set(info.auxiliaryActions);
+      const selected = profile.actions
+        .filter(a => a.interactive && aux.has(a.key) &&
+          (a.playback.kind !== "loop" ||
+            ((!a.playback.enter || aux.has(`${a.key}-enter`)) &&
+             (!a.playback.exit || aux.has(`${a.key}-exit`)))));
+      interactiveActions = selected.map(a => a.key);
+      if (npcController) timings = interactionTimings(npcController, spec.modelName, selected);
     }
   }
 
   const manifest = parsePackageManifest(JSON.stringify({
-    formatVersion: 4, name: spec.name, version: spec.version ?? "1.0.0",
+    formatVersion: 4, name: spec.name, version: spec.version ?? "1.0.0", persona: spec.persona,
     native: {
       packageId: spec.packageId,
       platform: "StandaloneWindows64",
       modelSha256: await sha(model),
       standingRootY: spec.standingRootY,
       motion,
+      ...(interactiveActions !== undefined && { interactiveActions }),
+      ...(timings && { interactionTimings: timings }),
     },
     bodyType: spec.bodyType,
+    options: spec.options,
     model: "avatar/model.prefab.bundle",
     portrait: "avatar/portrait.png",
     thumbnail: "avatar/thumbnail.png",
@@ -55,7 +74,6 @@ export async function originalPackage(root, catalogRoot = bodyRoot, specOverride
       playback: { kind: "oneShot", motion: `actions/${key}.bundle`, blendSeconds: 0.2 },
     })),
   }));
-  const library = await loadBodyLibrary(catalogRoot);
   const files = new Map([[manifest.model, model]]);
   for (const { playback } of manifest.actions) files.set(playback.motion, join(root, playback.motion));
   const actions = manifest.actions.map(action => ({ ...action, id: randomUUID() }));
@@ -73,7 +91,7 @@ async function build(root) {
     const { portrait, thumbnail } = await images(runtime, staging);
     files.set(manifest.portrait, portrait);
     files.set(manifest.thumbnail, thumbnail);
-    await writeArchive(manifest, file => files.get(file), join(root, `${id}.katarune-character`));
+    await writeArchive(manifest, file => files.get(file), join(root, `${id}.zip`));
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

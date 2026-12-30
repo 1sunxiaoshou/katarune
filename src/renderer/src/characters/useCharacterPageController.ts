@@ -41,7 +41,7 @@ export function useCharacterPageController({
     ReadonlySet<string>
   >(new Set());
   const [packages, setPackages] = useState<readonly CharacterPackage[]>([]);
-  const [importTask, setImportTask] = useState<"character" | "package" | null>(null);
+  const [importingCharacter, setImportingCharacter] = useState(false);
   const [importSteps, setImportSteps] = useState<PackageProgress[]>([]);
   const [importOutcome, setImportOutcome] = useState<
     { kind: "failed"; message: string } | { kind: "cancelled" } | null
@@ -50,8 +50,7 @@ export function useCharacterPageController({
   const hasImportProgressRef = useRef(false);
   const [exportingCharacterId, setExportingCharacterId] = useState<string | null>(null);
   const [busyAssetMutation, setBusyAssetMutation] = useState(false);
-  const importingCharacter = importTask !== null;
-  const pendingImport = useRef<{ requestId: string; kind: "character" | "package" } | null>(null);
+  const pendingImport = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const [selectedId, setSelectedId] = useState<string>(
     activeCharacter.id,
@@ -75,11 +74,9 @@ export function useCharacterPageController({
   }, [activeCharacter, refreshPackages, setActiveCharacter]);
 
   const cancelPendingImport = useCallback(async () => {
-    const task = pendingImport.current;
-    if (!task) return;
-    const request = { requestId: task.requestId };
-    if (task.kind === "package") await window.katarune.cancelCharacterPackageImport(request);
-    else await window.katarune.cancelCharacterPackageFileImport(request);
+    const requestId = pendingImport.current;
+    if (!requestId) return;
+    await window.katarune.cancelCharacterPackageFileImport({ requestId });
   }, []);
 
   useEffect(() => {
@@ -129,7 +126,7 @@ export function useCharacterPageController({
         }
       });
     const onProgress = (progress: PackageProgress) => {
-      if (active && progress.requestId === pendingImport.current?.requestId) {
+      if (active && progress.requestId === pendingImport.current) {
         hasImportProgressRef.current = true;
         setImportSteps((steps) => steps.at(-1)?.phase === progress.phase
           ? [...steps.slice(0, -1), progress]
@@ -137,12 +134,10 @@ export function useCharacterPageController({
       }
     };
     const unsubscribeCharacter = window.katarune.onCharacterAssetProgress(onProgress);
-    const unsubscribePackage = window.katarune.onCharacterPackageProgress(onProgress);
     return () => {
       active = false;
       mountedRef.current = false;
       unsubscribeCharacter();
-      unsubscribePackage();
       void cancelPendingImport().catch(() => {});
     };
   }, [activeCharacter.id, cancelPendingImport]);
@@ -258,56 +253,30 @@ export function useCharacterPageController({
     [],
   );
 
-  const applyUpdatedCharacter = useCallback(
-    async (updated: Character): Promise<void> => {
-      if (!mountedRef.current) return;
-      setCharacters((current) =>
-        current.map((character) =>
-          character.id === updated.id ? updated : character,
-        ),
-      );
-      if (activeCharacter.id === updated.id) {
-        await setActiveCharacter(updated.id);
-      }
-    },
-    [activeCharacter.id, setActiveCharacter],
-  );
-
-  const runAssetMutation = useCallback(
-    async (
-      dedupeKey: string,
-      fallbackMessage: string,
-      operation: () => Promise<void>,
-    ): Promise<void> => {
+  const bindPackage = useCallback(
+    async (characterId: string, packageId: string): Promise<void> => {
       if (busyAssetMutation) return;
       setBusyAssetMutation(true);
       try {
-        await operation();
-      } catch (mutationError) {
+        const updated = await window.katarune.bindCharacterPackage({ characterId, packageId });
+        if (!mountedRef.current) return;
+        setCharacters((current) =>
+          current.map((character) => character.id === updated.id ? updated : character),
+        );
+        if (activeCharacter.id === updated.id) await setActiveCharacter(updated.id);
+        await refreshPackages();
+      } catch (error) {
         notify({
           channel: "toast",
           level: "error",
-          message:
-            mutationError instanceof Error
-              ? mutationError.message
-              : fallbackMessage,
-          dedupeKey,
+          message: error instanceof Error ? error.message : "切换人物包失败，已保留原形象。",
+          dedupeKey: "bind-package",
         });
       } finally {
         if (mountedRef.current) setBusyAssetMutation(false);
       }
     },
-    [busyAssetMutation],
-  );
-
-  const bindPackage = useCallback(
-    (characterId: string, packageId: string) =>
-      runAssetMutation("bind-package", "切换人物包失败，已保留原形象。", async () => {
-        const updated = await window.katarune.bindCharacterPackage({ characterId, packageId });
-        await applyUpdatedCharacter(updated);
-        await refreshPackages();
-      }),
-    [applyUpdatedCharacter, refreshPackages, runAssetMutation],
+    [activeCharacter.id, busyAssetMutation, refreshPackages, setActiveCharacter],
   );
 
   const removePackage = useCallback(
@@ -318,46 +287,8 @@ export function useCharacterPageController({
     [refreshPackages],
   );
 
-  const replaceCharacterPortrait = useCallback(
-    (characterId: string): Promise<void> =>
-      runAssetMutation(`replace-portrait:${characterId}`, "更换立绘失败，请重试。", async () => {
-        const result = await window.katarune.replaceCharacterPortrait({ characterId });
-        if (result.canceled || !result.character) return;
-        await applyUpdatedCharacter(result.character);
-      }),
-    [applyUpdatedCharacter, runAssetMutation],
-  );
-
-  const clearCharacterPortrait = useCallback(
-    (characterId: string): Promise<void> =>
-      runAssetMutation(`clear-portrait:${characterId}`, "重置立绘失败，请重试。", async () => {
-        const updated = await window.katarune.clearCharacterPortrait({ characterId });
-        await applyUpdatedCharacter(updated);
-      }),
-    [applyUpdatedCharacter, runAssetMutation],
-  );
-
-  const replaceCharacterThumbnail = useCallback(
-    (characterId: string): Promise<void> =>
-      runAssetMutation(`replace-thumbnail:${characterId}`, "更换头像失败，请重试。", async () => {
-        const result = await window.katarune.replaceCharacterThumbnail({ characterId });
-        if (result.canceled || !result.character) return;
-        await applyUpdatedCharacter(result.character);
-      }),
-    [applyUpdatedCharacter, runAssetMutation],
-  );
-
-  const clearCharacterThumbnail = useCallback(
-    (characterId: string): Promise<void> =>
-      runAssetMutation(`clear-thumbnail:${characterId}`, "重置头像失败，请重试。", async () => {
-        const updated = await window.katarune.clearCharacterThumbnail({ characterId });
-        await applyUpdatedCharacter(updated);
-      }),
-    [applyUpdatedCharacter, runAssetMutation],
-  );
-
   const dismissImport = useCallback(() => {
-    setImportTask(null);
+    setImportingCharacter(false);
     setImportSteps([]);
     setImportOutcome(null);
     setImportCancelling(false);
@@ -375,10 +306,10 @@ export function useCharacterPageController({
   }, [dismissImport]);
 
   const importCharacter = useCallback(async (): Promise<void> => {
-    if (importTask !== null || busyAssetMutation) return;
+    if (importingCharacter || busyAssetMutation) return;
     const requestId = crypto.randomUUID();
-    pendingImport.current = { requestId, kind: "character" };
-    setImportTask("character");
+    pendingImport.current = requestId;
+    setImportingCharacter(true);
     hasImportProgressRef.current = false;
     let outcome: typeof importOutcome = null;
     try {
@@ -402,44 +333,14 @@ export function useCharacterPageController({
     } finally {
       finishImport(outcome);
     }
-  }, [busyAssetMutation, finishImport, importTask, refreshImportedPackage]);
-
-  const installPackage = useCallback(async () => {
-    if (importTask !== null || busyAssetMutation) return;
-    const requestId = crypto.randomUUID();
-    pendingImport.current = { requestId, kind: "package" };
-    setImportTask("package");
-    hasImportProgressRef.current = false;
-    let outcome: typeof importOutcome = null;
-    try {
-      const result = await window.katarune.importCharacterPackage({ requestId });
-      if (!mountedRef.current) return;
-      if (result.canceled || !result.package) {
-        outcome = { kind: "cancelled" };
-        return;
-      }
-      await refreshImportedPackage(result.package.id);
-      notify({
-        channel: "toast",
-        level: "success",
-        message: result.package.referenceCount > 0
-          ? `人物包「${result.package.manifest.name}」已安装，绑定的伙伴将共用此包。`
-          : `人物包「${result.package.manifest.name}」已安装，选择即可使用。`,
-        dedupeKey: "package-install:" + result.package.id,
-      });
-    } catch (error) {
-      outcome = { kind: "failed", message: ipcErrorMessage(error, "安装人物包失败，请重试。") };
-    } finally {
-      finishImport(outcome);
-    }
-  }, [busyAssetMutation, finishImport, importTask, refreshImportedPackage]);
+  }, [busyAssetMutation, finishImport, importingCharacter, refreshImportedPackage]);
 
   const cancelImportCharacter = useCallback((): void => {
-    const task = pendingImport.current;
-    if (!task || importCancelling) return;
+    const requestId = pendingImport.current;
+    if (!requestId || importCancelling) return;
     setImportCancelling(true);
     void cancelPendingImport().catch(() => {
-      if (pendingImport.current !== task) return;
+      if (pendingImport.current !== requestId) return;
       setImportCancelling(false);
       notify({ channel: "toast", level: "error", message: "无法取消导入，请重试。" });
     });
@@ -508,13 +409,10 @@ export function useCharacterPageController({
     availableModelIds,
     packages,
     bindPackage,
-    installPackage,
     removePackage,
     busyAssetMutation,
     cancelImportCharacter,
     characters,
-    clearCharacterPortrait,
-    clearCharacterThumbnail,
     confirmCharacterDelete,
     createCharacter,
     creating,
@@ -524,7 +422,6 @@ export function useCharacterPageController({
     exportingCharacterId,
     focusNameId,
     importCharacter,
-    importTask,
     importingCharacter,
     importSteps,
     importOutcome,
@@ -533,8 +430,6 @@ export function useCharacterPageController({
     leave,
     models,
     providers,
-    replaceCharacterPortrait,
-    replaceCharacterThumbnail,
     requestCharacterDelete,
     selectedCharacter,
     selectCharacter,

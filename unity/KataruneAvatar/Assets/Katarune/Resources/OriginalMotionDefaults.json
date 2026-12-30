@@ -2,7 +2,7 @@
   "fps": 60,
   "enableMovementBlend": true,
   "movementBlendFrames": 8,
-  "enableAuxiliarySmoothing": true,
+  "enableAuxiliarySmoothing": false,
   "auxiliarySmoothingMs": 120,
   "blends": [
     { "from": "idle", "to": "sit-down", "frames": 0 },

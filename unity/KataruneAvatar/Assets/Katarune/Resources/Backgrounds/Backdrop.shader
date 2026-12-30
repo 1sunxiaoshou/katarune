@@ -15,7 +15,9 @@ Shader "Katarune/ImmersiveBackdrop"
         Tags { "RenderType"="Transparent" "Queue"="Background" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
-            ZWrite Off ZTest Always Cull Off
+            // Some imported opaque materials are queued before Background.
+            // Only fill pixels for which no closer surface has written depth.
+            ZWrite Off ZTest LEqual Cull Off
             Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             HLSLPROGRAM
             #pragma vertex Vert
@@ -37,7 +39,7 @@ Shader "Katarune/ImmersiveBackdrop"
             Varyings Vert(Attributes input)
             {
                 Varyings output;
-                output.positionCS = float4(input.positionOS.xy * 2, 0, 1);
+                output.positionCS = float4(input.positionOS.xy * 2, UNITY_RAW_FAR_CLIP_VALUE, 1);
                 output.positionCS.y *= _ProjectionParams.x;
                 output.uv = input.uv;
                 return output;

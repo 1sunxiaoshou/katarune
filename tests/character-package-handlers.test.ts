@@ -31,6 +31,7 @@ function setup() {
     service = {
       runtime: vi.fn((id) => ({ id })),
       checkSelection: vi.fn(),
+      changeOption: vi.fn(() => ({ id: packageId, options: [{ key: "eyeMask", value: "false" }] })),
       deleteSharedAction: vi.fn(),
       builtinTarget: vi.fn(),
       changeAction: vi.fn(() => ({ id: packageId, changed: true })),
@@ -49,9 +50,12 @@ function setup() {
     stageAvatarChange: vi.fn(), discardAvatarChange: vi.fn(),
     bindCharacterPackage: vi.fn(),
     setSharedAction: vi.fn(),
+    setPackageOption: vi.fn(),
     enabledSharedActionIds: vi.fn(() => [requestId]),
   };
-  const avatar = { beginPackageChange: vi.fn(() => vi.fn()), failDesktop: vi.fn(), activeActionsFor: vi.fn(), updateAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}), status: { binding: { characterId } }, stop: vi.fn() };
+  const avatar = { beginPackageChange: vi.fn(() => vi.fn()), failDesktop: vi.fn(), activeActionsFor: vi.fn(),
+    updateOptions: vi.fn(async () => {}), updateAction: vi.fn(async () => {}), switchPackage: vi.fn(async () => {}),
+    status: { binding: { characterId } }, stop: vi.fn() };
   registerActionLibraryHandlers(
     service as unknown as CharacterPackageService,
     new Map(),
@@ -78,6 +82,20 @@ function setup() {
   };
 }
 describe("character package IPC transactions", () => {
+  it("updates only options and restores the live selection if persistence fails", async () => {
+    const { invoke, db, avatar, release } = setup();
+    const request = { characterId, packageId, key: "eyeMask", value: false };
+    db.setPackageOption.mockImplementationOnce(() => { throw new Error("save failed"); });
+    await expect(invoke(PACKAGE_CHANNELS.setOption, request)).rejects.toThrow();
+    expect(avatar.updateOptions).toHaveBeenCalledTimes(2);
+    expect(avatar.updateOptions).toHaveBeenLastCalledWith(characterId, expect.objectContaining({
+      options: [{ key: "eyeMask", value: "false" }],
+    }), { id: packageId });
+    expect(avatar.switchPackage).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    await expect(invoke(PACKAGE_CHANNELS.setOption, request)).resolves.toEqual({ success: true });
+    expect(db.setPackageOption).toHaveBeenLastCalledWith(request);
+  });
   it("imports once from the picking window without mounting or revealing a path", async () => {
     const { invoke, service, event } = setup();
     fixture.picker.mockResolvedValue({ canceled: false, filePaths: ["motions/wave.vrma"] });

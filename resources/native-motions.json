@@ -55,9 +55,9 @@
     {
       "file": "characters/body-types/girl/talk-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_Chat01BS.anim",
-      "sourceSha256": "07e43ffc6109b6a26e217b861315de9c48ff40eafafc4c5ffa8fd726d0620f90",
-      "sha256": "cc030d3a33542f6aa198a2b5760d8ac0141031456856c76d1ed5743e2b4d2283",
-      "duration": 1.341374158859253,
+      "sourceSha256": "8e32017e69311d169cf6f6befd4b2733c1e0111f5b2c93a7c1b6895178ca14f4",
+      "sha256": "65328e3473abed0932c94db57505cb590c86a2b2545547680091dd6919aa3bd8",
+      "duration": 1.35,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.80842524766922
@@ -95,9 +95,9 @@
     {
       "file": "characters/body-types/girl/think-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_Think01BS.anim",
-      "sourceSha256": "add5383bc4a85b1714673a51d79de4f2758d9065e7d93bcb237863fa60dc0682",
-      "sha256": "0265130d73d4a7328592be66da7f401ea569d588ddb485cea093de1b2928b957",
-      "duration": 1.7340000867843628,
+      "sourceSha256": "4be9d40d34742776cd6673b685ebbf0455b513ab9bab617aa2bf6e5f8bf883d6",
+      "sha256": "f749a7dcfa7af67fe313a63ae54401b581e8c87f8e963764173e0ebbefcc1372",
+      "duration": 1.7666668,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8399999737739563
@@ -175,9 +175,9 @@
     {
       "file": "characters/body-types/girl/confused-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_Confuse01BS.anim",
-      "sourceSha256": "c60a718a32a77976b3f7a32082c08cf8acadbc40b14f1589a940d21f0482df4d",
-      "sha256": "b8101cd9fdf039c1673aba7be055b013a7986177a9f32ed768c522d7281e7a42",
-      "duration": 1.5342106819152832,
+      "sourceSha256": "ecd2bfa56045e5f93289984d71414fc72c320331aa15c0668eab0eab71f9bd58",
+      "sha256": "88bb359f59fcc2bd4277f704909c1634cc7536013e55eee795df020e13b614ea",
+      "duration": 1.6000001,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8026316165924072
@@ -235,9 +235,9 @@
     {
       "file": "characters/body-types/girl/point-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_PointF01BS.anim",
-      "sourceSha256": "b572419aafd0c4d33b2b530ab87c968653cc03e101181cd0b1ad7e953ba4f3d9",
-      "sha256": "631a5de1a6af011ccdf8cd0a3babc4f0aabe629c17a81aee9289d00330da87b0",
-      "duration": 1.4785715341567993,
+      "sourceSha256": "4e04d09c6bc4f8afae012c51e7e037e4b72b8caa405018309d9158ac543c5eec",
+      "sha256": "be8dd0b63845c12ef7b0c5a68b0400d2b8dd670f6ca33dbf4b565522dd2a1f6d",
+      "duration": 1.4333334,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8571429252624512
@@ -325,9 +325,9 @@
     {
       "file": "characters/body-types/girl/afraid-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_Afraid01BS.anim",
-      "sourceSha256": "42b45e0b364898a10081e8ffa7cd786ea9bb412209f1a4ddf7e85d41d04317e9",
-      "sha256": "cb225dca1f2faa3824c4db79f915d7f4bd7299b9a4d31eca7c8b592cf137e911",
-      "duration": 1.5500000715255737,
+      "sourceSha256": "e2e3b3dbe25227fe2b3db0d2e9bfca890eb78db8b40661e72aa68b26b18c1341",
+      "sha256": "b24760ea60f0f309f6dd3850f4499b4aad4cf4f7e99b7035fafe2c6089f166b6",
+      "duration": 1.6000001,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8125
@@ -355,9 +355,9 @@
     {
       "file": "characters/body-types/girl/downcast-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_Downcast01BS.anim",
-      "sourceSha256": "99325ee167bdb9b2573621be956ac8392e7ceef8dd17369f80229422d5761b31",
-      "sha256": "176a07b51c2f5cb5d815ea9c0063c206b85c093d7c4c90c655ce0f58b90f0d8a",
-      "duration": 1.9562500715255737,
+      "sourceSha256": "5f06aa61f2f52b4f0b8a46e7c016dba31f7ecfaec13adee3ce18559057336888",
+      "sha256": "fb8db90b05974738ac98fdf081a274adadcba134d1e4eaca8f635e79b682fe41",
+      "duration": 2.1000001,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8125
@@ -385,9 +385,9 @@
     {
       "file": "characters/body-types/girl/alert-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_Alert01BS.anim",
-      "sourceSha256": "865d08e7cfa0e258f43eb964cc116d5a8673fa2126d81efefe990b70b44b966e",
-      "sha256": "455008a659cd6fe231928977a713d160245d5709dce3f9d63b9527f9866b4c66",
-      "duration": 1.3250000476837158,
+      "sourceSha256": "e39e930ae1695adef89c430d81c58da4b3e47537d2bcac56472e2e8caf021164",
+      "sha256": "19dc65f95cec61fc86f7430fb7eed826882786fd5e17efe75442f81405fccdeb",
+      "duration": 1.4333334,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.75
@@ -475,9 +475,9 @@
     {
       "file": "characters/body-types/girl/point-left-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_PointL01BS.anim",
-      "sourceSha256": "48b37ec138ba85e2872261457e1d6eb98344d1e540ee42a43101d7362e5d03aa",
-      "sha256": "2dab1052bedfa5895c73db805b3336b9c142e36c37fcc1db6cdc8e9c680404b6",
-      "duration": 1.4785715341567993,
+      "sourceSha256": "d45969dc83ebbc6eebe9cf99d1e79dc49b92d6411b1ac4960c2d1cd74a8b3e7e",
+      "sha256": "247a2454f81c4bea5589f4e1bcaf4293a69bbbbed6086e1159bdfa17b1f419a8",
+      "duration": 1.4333334,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8571429252624512
@@ -505,9 +505,9 @@
     {
       "file": "characters/body-types/girl/point-right-enter.bundle",
       "source": "Ani_Avatar_NPC_Girl_PointR01BS.anim",
-      "sourceSha256": "e72bdcfe4e013edc0105cb9969f985237aeb44f315553e4718ba544e5270a260",
-      "sha256": "da4046e30c3428dbb91a4d1ab991499b5b1d1c4a8d65c0fac5f2a54d2dc16b45",
-      "duration": 1.232100009918213,
+      "sourceSha256": "f526023ea4ab472aca1e9f71b7861f56f029c1e2e7aaeb8cff74f732017caf7c",
+      "sha256": "7ce2aed77f5f4a31be702ce86a4c51245cda147b726dc82949e8b441bb34927d",
+      "duration": 1.1500001,
       "boundaryError": 0,
       "entryOverlapSeconds": 0.25,
       "entryExitTime": 0.8539999723434448

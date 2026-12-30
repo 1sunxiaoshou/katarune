@@ -64,6 +64,12 @@ namespace Katarune.Avatar
             _session.Activate(candidate, _presentation);
         }
 
+        public void UpdateOptions(AvatarOptionChange change)
+        {
+            ThrowIfDisposed();
+            _session.UpdateOptions(change);
+        }
+
         public Task UpdateActionAsync(AvatarActionChange change, CancellationToken token = default)
         {
             ThrowIfDisposed(); return _session.UpdateActionAsync(change, token);

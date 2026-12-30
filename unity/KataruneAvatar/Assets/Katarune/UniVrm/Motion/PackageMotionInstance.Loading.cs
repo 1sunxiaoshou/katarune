@@ -18,8 +18,8 @@ namespace Katarune.Avatar
             AvatarPackageAction action, CancellationToken token, bool live = false)
         {
             var rig = instance._target;
-            Task<IPackageMotionSource> Read(string path) =>
-                instance._sources.ReadAsync(path, path == action.playback.motion ? action.key : null, token, action.playback.BundleHash(path));
+            Task<IPackageMotionSource> Read(string path, string slotKey) =>
+                instance._sources.ReadAsync(path, slotKey, token, action.playback.BundleHash(path));
             // Finish asynchronous reads before sampling the live rig.
             if (action == null || !AvatarActionIds.IsValid(action.id) || instance._clips.ContainsKey(action.id)
                 || !Guid.TryParse(action.id, out _))
@@ -38,7 +38,7 @@ namespace Katarune.Avatar
                 throw new InvalidDataException("舞蹈使用全身覆盖播放。");
             if (!dance && (!string.IsNullOrEmpty(playback.audio) || !string.IsNullOrEmpty(playback.subtitles) || playback.HasCamera))
                 throw new InvalidDataException("伴奏、字幕和镜头仅用于舞蹈。");
-            var clips = new Clips { Main = await Read(playback.motion), Additive = blending == "additive" };
+            var clips = new Clips { Main = await Read(playback.motion, action.key), Additive = blending == "additive" };
             if (dance)
             {
                 if (playback.HasCamera && playback.camera.kind != "track" && playback.camera.kind != "presets") throw new InvalidDataException("镜头配置类型无效。");
@@ -75,13 +75,13 @@ namespace Katarune.Avatar
                     subtitles.ValidateDuration(clips.Main.Duration);
                 }
             }
-            if (loop && !string.IsNullOrEmpty(playback.enter)) clips.Enter = await Read(playback.enter);
-            if (loop && !string.IsNullOrEmpty(playback.exit)) clips.Exit = await Read(playback.exit);
+            if (loop && !string.IsNullOrEmpty(playback.enter)) clips.Enter = await Read(playback.enter, action.key + "-enter");
+            if (loop && !string.IsNullOrEmpty(playback.exit)) clips.Exit = await Read(playback.exit, action.key + "-exit");
             var reference = !clips.Additive ? null : string.IsNullOrEmpty(playback.reference)
-                ? clips.Enter ?? clips.Main : await Read(playback.reference);
+                ? clips.Enter ?? clips.Main : await Read(playback.reference, null);
             token.ThrowIfCancellationRequested();
             if (instance._disposed) throw new ObjectDisposedException(nameof(PackageMotionInstance));
-            var pose = live ? instance._bones.Select(b => (b.localPosition, b.localRotation)).ToArray() : null;
+            var pose = live ? instance._bones.Select(b => (b.localPosition, b.localRotation, b.localScale)).ToArray() : null;
             try
             {
                 if (live)
@@ -100,7 +100,10 @@ namespace Katarune.Avatar
             {
                 if (pose != null)
                     for (var i = 0; i < pose.Length; i++)
+                    {
                         instance._bones[i].SetLocalPositionAndRotation(pose[i].localPosition, pose[i].localRotation);
+                        instance._bones[i].localScale = pose[i].localScale;
+                    }
             }
             if (dance) instance._dances.Add(action.id, playback);
             instance._clips.Add(action.id, clips);
@@ -114,8 +117,26 @@ namespace Katarune.Avatar
             // samples continue to play on the outgoing side of the mix.
             var scheduled = playback.kind == "oneShot" && instance._original
                 ? clips.Main.Duration * MotionDefaults.Current.ExitFraction(action.key) : clips.Main.Duration;
+            var timing = playback.interaction;
+            // JsonUtility can create an empty nested object for an omitted field.
+            if (instance._original && timing != null && timing.startBlend != 0f)
+            {
+                if (!(timing.startBlend > 0 && timing.startBlend <= 2 && timing.returnBlend >= 0 && timing.returnBlend <= 2 &&
+                    timing.returnAt > 0 && timing.returnAt <= 1) || dance ||
+                    (loop && (layer != PackageActionLayer.Body || clips.Enter == null || clips.Exit == null ||
+                    !(timing.loopAt > 0 && timing.loopAt <= 1 && timing.loopBlend >= 0 && timing.loopBlend <= 2 &&
+                    timing.exitBlend >= 0 && timing.exitBlend <= 2 && timing.loopOffset >= 0 && timing.loopOffset < 1 &&
+                    timing.exitOffset >= 0 && timing.exitOffset < timing.returnAt))))
+                    throw new InvalidDataException("互动动作过渡参数无效 " + action.key);
+                clips.Interaction = timing;
+                if (!loop) scheduled = clips.Main.Duration * timing.returnAt;
+            }
+            else timing = null;
             instance._controller.Add(new PackageActionDefinition(action.id, loop, scheduled,
-                clips.Enter?.Duration ?? 0f, clips.Exit?.Duration ?? 0f, playback.blendSeconds, layer));
+                (clips.Enter?.Duration ?? 0f) * (timing?.loopAt ?? 1f),
+                clips.Exit?.Duration ?? 0f, playback.blendSeconds, layer,
+                clips.Main.Duration * (timing?.loopOffset ?? 0f), (clips.Exit?.Duration ?? 0f) * (timing?.exitOffset ?? 0f),
+                timing?.returnAt ?? 1f));
             instance._actions.Add(new AvatarActionInfo(action.id, action.name, loop ? 0f : scheduled,
                 action.description, playback.kind, action.key, package.bindings?.FirstOrDefault(b => b.actionId == action.id)?.role, layer == PackageActionLayer.Head ? "head" : layer == PackageActionLayer.UpperBody ? "upperBody" : "body", package.idle?.@base == action.id));
         }

@@ -74,6 +74,13 @@ namespace Katarune.Avatar
                 AvatarModelGeometry.SetLayerRecursively(root, LayerMask.NameToLayer("Ignore Raycast"));
                 var human = root.GetComponent<Humanoid>();
                 package.Validate();
+                if (root.TryGetComponent<PrefabEffects>(out var effects))
+                {
+                    effects.ApplyOptions(package.options);
+                    // Apply the display state while the clone is still inactive.
+                    effects.ApplyVisibility();
+                }
+                else if (package.options is { Length: > 0 }) throw new InvalidDataException("模型没有声明形象选项。");
                 var height = package.body?.height ?? 0f;
                 if (height < .4f || height > 2.5f || !float.IsFinite(height))
                     throw new InvalidDataException("原生人物包需要有效的身高。");

@@ -125,10 +125,11 @@ try {
   if (!video) {
     const paired = idle[0].auxiliaryActions;
     const actions = new Set(compiled.actions.map(action => action.key));
+    const profileActions = new Set((library.profiles.get(compiled.bodyType)?.actions ?? []).map(a => a.key));
     assert.equal(new Set(paired).size, paired.length);
     for (const track of paired) {
-      const key = track.replace(/\+Mirror$/, "");
-      assert.ok(actions.has(key) && paired.includes(key), "Unpaired auxiliary track " + track);
+      const key = track.replace(/(?:\+Mirror|-enter|-exit)$/, "");
+      assert.ok((actions.has(key) || profileActions.has(key)) && paired.includes(key), "Unpaired auxiliary track " + track);
     }
     for (const key of ["sprint-start", "sprint", "sprint-to-run", "run-to-walk", "sprint-stop-left"])
       assert.ok(paired.includes(key + "+Mirror"), "Missing authored mirror " + key);
@@ -161,9 +162,10 @@ try {
   }
   if (!video && process.env.KATARUNE_VERIFY_AUX === "1") {
     const extra = idle[0].auxiliaryActions.filter(key =>
-      !key.endsWith("+Mirror") && key !== "idle" && !keys.includes(key));
+      !key.endsWith("+Mirror") && !key.endsWith("-enter") && !key.endsWith("-exit") && key !== "idle" && !keys.includes(key));
     for (const key of extra) {
       const action = compiled.actions.find(a => a.key === key);
+      if (!action) continue;
       const start = (await frames()).length;
       await request("desktop-action", action.id);
       await untilFrame(start, f => f.actionId === action.id && f.modelPath === compiled.model, key);

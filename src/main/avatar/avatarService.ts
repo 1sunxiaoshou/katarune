@@ -108,10 +108,25 @@ export class AvatarService {
       ? this.activePackage : undefined;
   }
 
-  async updateAction(
+  updateAction(
     characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage, actionId: string,
   ): Promise<void> {
-    if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再调整动作。");
+    const action = candidate.actions.find(item => item.id === actionId);
+    const enabled = !!action && candidate.grants.actions.includes(action.key);
+    const shared = !action || !previous.actions.some(a => a.id === actionId);
+    return this.updateSelection(characterId, previous, candidate, "update-action",
+      { actionId, enabled, shared, ...(shared && enabled && { action }) });
+  }
+
+  updateOptions(characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage) {
+    return this.updateSelection(characterId, previous, candidate, "update-options", { options: candidate.options });
+  }
+
+  private async updateSelection(
+    characterId: string, previous: RuntimeCharacterPackage, candidate: RuntimeCharacterPackage,
+    operation: "update-action" | "update-options", change: object,
+  ) {
+    if (this.liveBinding?.characterId === characterId) throw new Error("请先停止直播再调整角色设置。");
     if (this.starting) await this.starting;
     if (this.handoff.running) await this.handoff.running;
     if (this.switching) await this.switching;
@@ -119,15 +134,11 @@ export class AvatarService {
     if (isDeepStrictEqual(this.activePackage, candidate)) return;
     if (!isDeepStrictEqual(this.activePackage, previous) || previous.id !== candidate.id || previous.model !== candidate.model)
       throw new Error("当前形象已变化，请刷新后重试。");
-    const action = candidate.actions.find(item => item.id === actionId);
-    const enabled = !!action && candidate.grants.actions.includes(action.key);
-    const shared = !action || !previous.actions.some(a => a.id === actionId);
     const socket = this.socket;
     const epoch = this.bindingEpoch;
     this.packageWrite?.beforeCommit(randomUUID());
-    const update = this.request("update-action", JSON.stringify({
-      packageId: candidate.id, actionId, enabled, shared, ...(shared && enabled && { action }),
-    }), new AbortController().signal).then(() => {
+    const update = this.request(operation, JSON.stringify({ packageId: candidate.id, ...change }),
+      new AbortController().signal).then(() => {
       if (this.socket !== socket || this.bindingEpoch !== epoch) throw new Error("角色连接已切换。");
       this.activePackage = candidate;
       this.changed();
@@ -820,7 +831,7 @@ export class AvatarService {
       const binding = operation === "session-reset" || operation === "bind-thread";
       const timer = setTimeout(() => {
         this.fail(binding ? "桌宠会话切换超时。" : "角色执行超时。");
-      }, binding ? 5_000 : operation === "update-action" || operation === "dance" ? 120_000 : 600_000);
+      }, binding || operation === "update-options" ? 5_000 : operation === "update-action" || operation === "dance" ? 120_000 : 600_000);
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);

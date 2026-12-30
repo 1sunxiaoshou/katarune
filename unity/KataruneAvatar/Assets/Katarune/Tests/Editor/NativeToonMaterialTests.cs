@@ -69,7 +69,12 @@ namespace Katarune.Avatar.Tests
                     {'Key':'_UseShiningVColorMask_V2','Value':0},
                     {'Key':'_ShiningHighlightDarkIntensity_V2','Value':0.5},",
                     @"{'Key':'_ShiningColor_V2','Value':{'R':0.3,'G':0.1,'B':1,'A':1}}");
-                var materials = NativeToonStudy.CreateMaterials(scratch, source, new[] { "Sheet", "Portrait", "Lens", "Gems" });
+                Json("Ribbon", @"{'tex':[{'slot':'_MainTex','ptr':{'id':1}}],'floats':[],'colors':[]}");
+                var materials = NativeToonStudy.CreateMaterials(scratch, source,
+                    new[] { "Sheet", "Portrait", "Lens", "Gems", "Ribbon" });
+                var ribbon = materials["Ribbon"];
+                Assert.That(ribbon.GetFloat("_SrcBlendAlpha"), Is.EqualTo((float)UnityEngine.Rendering.BlendMode.One));
+                Assert.That(ribbon.GetFloat("_DstBlendAlpha"), Is.EqualTo((float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha));
                 var gems = materials["Gems"];
                 Assert.That(gems.GetFloat("_PackedSparkles"), Is.EqualTo(1f));
                 Assert.That(gems.GetVector("_SparkGrid2").w, Is.EqualTo(Mathf.PI / 2).Within(0.0001f));
@@ -89,7 +94,7 @@ namespace Katarune.Avatar.Tests
                 var sheet = materials["Sheet"];
                 Assert.That(sheet.GetFloat("_PackedSparkles"), Is.Zero);
                 Assert.That(sheet.shader, Is.EqualTo(materials["Portrait"].shader));
-                Assert.That(materials["Portrait"].IsKeywordEnabled("_FACE_LEGACY_MAP"), Is.True);
+                Assert.That(materials["Portrait"].IsKeywordEnabled("FACE_MAP_NEW_ON"), Is.True);
                 Assert.That(sheet.IsKeywordEnabled("_TOON_SHINING"), Is.True);
                 Assert.That(sheet.IsKeywordEnabled("_TOON_SILK"), Is.False);
                 Assert.That(sheet.IsKeywordEnabled("_TOON_REFLECTION"), Is.True);

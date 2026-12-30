@@ -68,8 +68,8 @@ namespace Katarune.Avatar.Tests
             try
             {
                 var loader = new MotionDefaults.Loader(path, builtin);
-                var disabled = builtin.Replace("\"enableMovementBlend\": true", "\"enableMovementBlend\": false")
-                    .Replace("\"enableAuxiliarySmoothing\": true", "\"enableAuxiliarySmoothing\": false");
+                Assert.That(new MotionDefaults(builtin).SmoothingSeconds, Is.Zero);
+                var disabled = builtin.Replace("\"enableMovementBlend\": true", "\"enableMovementBlend\": false");
                 File.WriteAllText(path, disabled);
                 var off = loader.Read(0);
                 Assert.That(off.TryBlend("walk", "jump-walk", out var seconds), Is.True);
@@ -79,6 +79,7 @@ namespace Katarune.Avatar.Tests
                 Assert.That(seconds, Is.EqualTo(12f / 60f));
 
                 File.WriteAllText(path, builtin.Replace("\"movementBlendFrames\": 8", "\"movementBlendFrames\": 16")
+                    .Replace("\"enableAuxiliarySmoothing\": false", "\"enableAuxiliarySmoothing\": true")
                     .Replace("\"auxiliarySmoothingMs\": 120", "\"auxiliarySmoothingMs\": 80"));
                 var tuned = loader.Read(1);
                 Assert.That(tuned.TryBlend("walk", "jump-walk", out seconds), Is.True);

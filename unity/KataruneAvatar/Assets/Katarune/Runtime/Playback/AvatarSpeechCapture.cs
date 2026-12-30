@@ -190,7 +190,8 @@ namespace Katarune.Avatar
 
         // Hidden Windows Players can have a black swap chain. This opt-in path
         // samples the model camera only, without the desktop compositor or UI.
-        internal static Texture2D RenderCamera(Camera camera, int width = 0, int height = 0, bool alpha = false)
+        internal static Texture2D RenderCamera(Camera camera, int width = 0, int height = 0, bool alpha = false,
+            Texture2D reuse = null)
         {
             var previousTarget = camera.targetTexture;
             var previousActive = RenderTexture.active;
@@ -209,7 +210,8 @@ namespace Katarune.Avatar
                     Graphics.Blit(target, resolved);
                 }
                 RenderTexture.active = resolved ? resolved : target;
-                var texture = new Texture2D(target.width, target.height, alpha ? TextureFormat.RGBA32 : TextureFormat.RGB24, false);
+                var texture = reuse ? reuse : new Texture2D(target.width, target.height,
+                    alpha ? TextureFormat.RGBA32 : TextureFormat.RGB24, false);
                 texture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
                 return texture;
             }

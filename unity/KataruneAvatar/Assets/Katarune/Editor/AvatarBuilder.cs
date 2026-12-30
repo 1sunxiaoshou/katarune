@@ -94,6 +94,7 @@ namespace Katarune.Avatar.Editor
                 scenes = scenes,
                 locationPathName = outputPath,
                 target = BuildTarget.StandaloneWindows64,
+                extraScriptingDefines = Distribution ? Array.Empty<string>() : new[] { "KATARUNE_OFFLINE_CAPTURE" },
                 options = BuildOptions.None,
             });
             if (report.summary.result != BuildResult.Succeeded)
@@ -185,6 +186,7 @@ namespace Katarune.Avatar.Editor
                 "Universal Render Pipeline/Unlit",
                 NativeToonStudy.ToonShader,
                 NativeToonStudy.IrisShader,
+                NativeToonStudy.EffectShader,
                 "Hidden/Katarune/Study/NativeHighlight",
             };
             var graphicsSettings = new SerializedObject(GraphicsSettings.GetGraphicsSettings());

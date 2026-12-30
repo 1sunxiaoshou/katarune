@@ -4,7 +4,7 @@ import type { RuntimeCharacterPackage } from "../../shared/characterPackages";
 import type { AvatarService } from "../avatar/avatarService";
 import type { DatabaseRuntime } from "../database/database";
 
-type Player = Pick<AvatarService, "status" | "beginPackageChange" | "updateAction" | "switchPackage" | "failDesktop">;
+type Player = Pick<AvatarService, "status" | "beginPackageChange" | "updateAction" | "updateOptions" | "switchPackage" | "failDesktop">;
 
 // No SQLite transaction spans a Player round trip. Until persist succeeds,
 // the committed database rows remain the only recovery point.
@@ -15,10 +15,11 @@ export async function applyCharacterChange<T>(
   previous: RuntimeCharacterPackage,
   candidate: RuntimeCharacterPackage,
   persist: () => T,
-  actionId?: string,
+  change?: string | { options: true },
   signal?: AbortSignal,
 ): Promise<T> {
   let staged: string | undefined;
+  const actionId = typeof change === "string" ? change : undefined;
   const beforeCommit = (id: string) => {
     if (staged) return; // Restoring the persisted version after a failed save.
     signal?.throwIfAborted();
@@ -26,9 +27,11 @@ export async function applyCharacterChange<T>(
     staged = id;
   };
   const unlock = avatar.beginPackageChange(characterId, previous, candidate, beforeCommit);
-  const apply = (from: RuntimeCharacterPackage, to: RuntimeCharacterPackage) => actionId
-    ? avatar.updateAction(characterId, from, to, actionId)
-    : avatar.switchPackage(characterId, to);
+  const apply = (from: RuntimeCharacterPackage, to: RuntimeCharacterPackage) => {
+    if (actionId) return avatar.updateAction(characterId, from, to, actionId);
+    if (change) return avatar.updateOptions(characterId, from, to);
+    return avatar.switchPackage(characterId, to);
+  };
   try {
     await apply(previous, candidate);
     try {

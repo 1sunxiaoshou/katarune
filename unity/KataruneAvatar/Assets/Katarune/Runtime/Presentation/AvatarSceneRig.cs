@@ -450,6 +450,12 @@ namespace Katarune.Avatar
         }
 
         internal bool PostProcessingActive => isActiveAndEnabled && Video.postProcessing;
+        // Only the native transparent swap chain is composited by DWM. Captures and live textures
+        // keep their existing alpha convention, even when rendered by this same camera.
+        internal bool DesktopOutput => Application.platform == RuntimePlatform.WindowsPlayer &&
+            isActiveAndEnabled && _transparent && !_immersive && !LiveOutputActive && _camera && !_camera.targetTexture;
+        internal bool NeedsDistortionVectors => isActiveAndEnabled && _renderDriver && _renderDriver.NeedsDistortionVectors;
+        internal bool NeedsCharacterMaterialID => isActiveAndEnabled && _renderDriver && _renderDriver.NeedsCharacterMaterialID;
 
         private void OnEnable()
         {
@@ -466,6 +472,7 @@ namespace Katarune.Avatar
             {
                 _renderDriver.KazeBaseline = false;
                 _renderDriver.CameraPostProcessing = false;
+                _renderDriver.OriginalStudioActive = false;
             }
             _renderDriver = driver;
 
@@ -473,10 +480,12 @@ namespace Katarune.Avatar
             {
                 driver.KazeBaseline = KazeRequested && _immersive && !LiveOutputActive && driver.SupportsKaze;
                 driver.CameraPostProcessing = PostProcessingActive;
+                driver.OriginalStudioActive = OriginalStudioActive;
             }
         }
 
         private readonly AvatarStudioLight _studioLight = new();
+        internal bool OriginalStudioActive => _studioLight.Active;
 
         private void LateUpdate()
         {

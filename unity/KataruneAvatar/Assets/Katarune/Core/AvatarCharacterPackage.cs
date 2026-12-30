@@ -14,6 +14,7 @@ namespace Katarune.Avatar
         public bool prefab;
         public string bodyType;
         public string originalMotionJson;
+        public AvatarOptionValue[] options;
         public string entrance;
         public string[] programActionIds;
         public AvatarPackageBody body;
@@ -48,6 +49,15 @@ namespace Katarune.Avatar
         public string action;
         public float left, right;
     }
+    [Serializable] public sealed class AvatarOptionValue
+    {
+        public string key, value;
+    }
+    [Serializable] public sealed class AvatarOptionChange
+    {
+        public string packageId;
+        public AvatarOptionValue[] options;
+    }
     [Serializable] public sealed class AvatarActionChange
     {
         public string packageId, actionId;
@@ -63,6 +73,11 @@ namespace Katarune.Avatar
         public AvatarPackagePlayback playback;
 
     }
+    [Serializable] public sealed class AvatarInteractionTiming
+    {
+        public float startBlend, loopAt, loopBlend, loopOffset, exitBlend, exitOffset, returnAt, returnBlend;
+    }
+
     [Serializable] public sealed class AvatarPackagePlayback
     {
         public string kind;
@@ -70,6 +85,7 @@ namespace Katarune.Avatar
         public string enter;
         public string exit;
         public float blendSeconds = .2f;
+        public AvatarInteractionTiming interaction;
         public string layer;
         public string blending;
         public string reference;
@@ -140,6 +156,7 @@ namespace Katarune.Avatar
     {
         Task<AvatarLoadResult> LoadPackageAsync(AvatarCharacterPackage package, CancellationToken cancellationToken = default);
         Task UpdateActionAsync(AvatarActionChange change, CancellationToken cancellationToken = default);
+        void UpdateOptions(AvatarOptionChange change);
         Task ValidatePackageAsync(AvatarCharacterPackage package, CancellationToken cancellationToken = default);
     }
     public interface IAvatarMotionCatalog { IReadOnlyList<AvatarActionInfo> AvailableActions { get; } }

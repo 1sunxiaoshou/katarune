@@ -4,7 +4,8 @@ Shader "Katarune/LiveComposite" {
         _DanmakuTex ("Danmaku", 2D) = "black" {}
     }
     SubShader { Tags { "RenderType"="Transparent" } Pass {
-        Cull Off ZWrite Off ZTest Always Blend SrcAlpha OneMinusSrcAlpha
+        Cull Off ZWrite Off ZTest Always
+        Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
         CGPROGRAM
         #pragma vertex vert_img
         #pragma fragment frag

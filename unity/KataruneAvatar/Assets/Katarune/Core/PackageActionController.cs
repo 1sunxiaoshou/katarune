@@ -12,8 +12,15 @@ namespace Katarune.Avatar
         public readonly bool IsLoop;
         public readonly float EnterDuration, Duration, ExitDuration, BlendSeconds;
         public readonly PackageActionLayer Layer;
-        public PackageActionDefinition(string id, bool loop, float duration, float enter = 0f, float exit = 0f, float blend = .2f, PackageActionLayer layer = PackageActionLayer.Body)
+        public readonly float LoopStart, ExitStart, ReturnTime;
+        public PackageActionDefinition(string id, bool loop, float duration, float enter = 0f, float exit = 0f, float blend = .2f, PackageActionLayer layer = PackageActionLayer.Body,
+            float loopStart = 0f, float exitStart = 0f, float returnAt = 1f)
         {
+            ReturnTime = exit * returnAt;
+            if (!(loopStart >= 0f && loopStart < duration) || !(returnAt > 0f && returnAt <= 1f) ||
+                !(exitStart >= 0f && (exitStart == 0f || exitStart < ReturnTime)))
+                throw new ArgumentException("Invalid phase offset.");
+            LoopStart = loopStart; ExitStart = exitStart;
             if (!AvatarActionIds.IsValid(id) || !float.IsFinite(duration) || duration <= 0f || duration > 3600f
                 || !float.IsFinite(enter) || enter < 0f || enter > 3600f || !float.IsFinite(exit) || exit < 0f || exit > 3600f
                 || !float.IsFinite(blend) || blend < 0f || blend > 2f || (!loop && (enter != 0f || exit != 0f)) || !Enum.IsDefined(typeof(PackageActionLayer), layer))
@@ -140,7 +147,7 @@ namespace Katarune.Avatar
         {
             if (_current.Instance.State == PerformanceInstanceState.Exiting) return;
             _scheduler.Apply(_current.Instance.InstanceId, PerformanceCommand.ExitAtSafePoint());
-            _current.Phase = PackageActionPhase.Exit; _current.Time = 0f;
+            _current.Phase = PackageActionPhase.Exit; _current.Time = _current.Definition.ExitStart;
             if (_current.Definition.ExitDuration == 0f) CompleteCurrent(); else Notify();
         }
         public string InstanceFor(string id) => _next?.Definition.Id == id ? _instancePrefix + _next.Instance.InstanceId
@@ -180,13 +187,19 @@ namespace Katarune.Avatar
                     if (remaining <= 0f) return;
                     continue;
                 }
-                var duration = _current.Phase == PackageActionPhase.Enter ? _current.Definition.EnterDuration
-                    : _current.Phase == PackageActionPhase.Exit ? _current.Definition.ExitDuration : _current.Definition.Duration;
+                // The authored return edge overlaps standby. A queued pose needs the entire exit.
+                var definition = _current.Definition;
+                var duration = _current.Phase switch
+                {
+                    PackageActionPhase.Enter => definition.EnterDuration,
+                    PackageActionPhase.Exit => _next == null ? definition.ReturnTime : definition.ExitDuration,
+                    _ => definition.Duration
+                };
                 var untilEnd = Math.Max(0f, duration - _current.Time);
                 if (remaining < untilEnd) { _current.Time += remaining; return; }
                 remaining -= untilEnd;
                 if (_current.Phase == PackageActionPhase.Enter)
-                { _current.Phase = PackageActionPhase.Loop; _current.Time = 0f; Notify(); }
+                { _current.Phase = PackageActionPhase.Loop; _current.Time = _current.Definition.LoopStart; Notify(); }
                 else CompleteCurrent();
                 if (remaining <= 0f) return;
             }

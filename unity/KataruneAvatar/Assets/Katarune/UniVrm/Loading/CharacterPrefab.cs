@@ -52,6 +52,19 @@ namespace Katarune.Avatar
                     props.Validate(human.Hips);
                     continue;
                 }
+                if (!vrm && component.gameObject == root && component is PrefabMaterialTracks materialTracks)
+                {
+                    materialTracks.Validate();
+                    continue;
+                }
+                if (!vrm && component.gameObject == root && component is PrefabEffects effects)
+                {
+                    effects.Validate(human.Hips);
+                    effects.ValidateOptions();
+                    continue;
+                }
+                if (!vrm && component is ParticleSystem or ParticleSystemRenderer or TrailRenderer or LineRenderer or Light)
+                    continue;
                 if (vrm)
                 {
                     if (component == vrm || component is VRM10SpringBoneJoint or VRM10SpringBoneCollider or VRM10SpringBoneColliderGroup)
@@ -70,10 +83,29 @@ namespace Katarune.Avatar
             if (!components.OfType<SkinnedMeshRenderer>().Any(s => s.sharedMesh))
                 throw new InvalidDataException("人物缺少蒙皮网格。");
             foreach (var renderer in components.OfType<Renderer>())
+            {
+                if (renderer is ParticleSystemRenderer psr)
+                {
+                    var slots = psr.sharedMaterials;
+                    if (psr.renderMode != ParticleSystemRenderMode.None)
+                    {
+                        var mainMat = slots.Length > 0 ? slots[0] : null;
+                        if (!mainMat || !mainMat.shader || mainMat.shader.name == "Hidden/InternalErrorShader" ||
+                            mainMat.shader.name == "VRM10/MToon10")
+                            throw new InvalidDataException($"请检查粒子 {renderer.name} 的材质和 URP 着色器。");
+                    }
+                    var trailsOn = psr.TryGetComponent<ParticleSystem>(out var ps) && ps.trails.enabled;
+                    var trailMat = slots.Length > 1 ? slots[1] : null;
+                    if ((trailsOn && !trailMat) || (trailMat && (!trailMat.shader ||
+                        trailMat.shader.name == "Hidden/InternalErrorShader" || trailMat.shader.name == "VRM10/MToon10")))
+                        throw new InvalidDataException($"请检查粒子拖尾 {renderer.name} 的材质和 URP 着色器。");
+                    continue;
+                }
                 foreach (var material in renderer.sharedMaterials)
                     if (!material || !material.shader || material.shader.name == "Hidden/InternalErrorShader" ||
                         material.shader.name == "VRM10/MToon10")
                         throw new InvalidDataException($"请检查 {renderer.name} 的材质和 URP 着色器。");
+            }
             if (!vrm) return;
             foreach (var spring in vrm.SpringBone.Springs)
                 if (spring.Joints.Any(j => !j) || spring.ColliderGroups.Any(g => !g || g.Colliders.Any(c => !c)))

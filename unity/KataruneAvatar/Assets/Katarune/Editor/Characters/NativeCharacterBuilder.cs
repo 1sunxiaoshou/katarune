@@ -51,6 +51,15 @@ namespace Katarune.Avatar.Editor
         internal static void BindOriginalFace(KataruneCharacter config, bool requirePupilMesh = false)
         {
             var meshes = config.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            // Animator.Rebind clears imported blend shape weights. Restore the original neutral pose
+            // when binding the face so prefab builds and local previews use the same initial state.
+            foreach (var skin in meshes)
+            {
+                if (!skin.sharedMesh) continue;
+                for (var i = 0; i < skin.sharedMesh.blendShapeCount; i++)
+                    if (skin.sharedMesh.GetBlendShapeName(i).EndsWith("_Default", StringComparison.Ordinal))
+                        skin.SetBlendShapeWeight(i, 100f);
+            }
             var bindings = new List<KataruneCharacter.Binding>();
             var original = config.GetComponent<OriginalAvatarBinding>();
             var head = original.GetBone(HumanBodyBones.Head);
@@ -176,6 +185,33 @@ namespace Katarune.Avatar.Editor
             foreach (var item in Motions) yield return (item.Key, item.Value, Loop(item.Key));
             foreach (var item in Additional) yield return (item.Key, item.Value.clip, item.Value.loop);
         }
+
+        private static readonly (string actionKey, string slotKey, string suffix)[] InteractiveSlots =
+        {
+            ("greet", "greet", "Greet01"),
+            ("nod", "nod", "Nod01"),
+            ("shake-head", "shake-head", "ShakeHead01"),
+            ("talk-gesture", "talk-gesture", "Talk03"),
+            ("clap", "clap", "Clap01"),
+            ("encourage", "encourage", "Encourage01"),
+            ("talk", "talk-enter", "Chat01BS"), ("talk", "talk", "Chat01Loop"), ("talk", "talk-exit", "Chat01AS"),
+            ("think", "think-enter", "Think01BS"), ("think", "think", "Think01Loop"), ("think", "think-exit", "Think01AS"),
+            ("cheer", "cheer-enter", "Cheer01BS"), ("cheer", "cheer", "Cheer01Loop"), ("cheer", "cheer-exit", "Cheer01AS"),
+            ("confused", "confused-enter", "Confuse01BS"), ("confused", "confused", "Confuse01Loop"), ("confused", "confused-exit", "Confuse01AS"),
+            ("shrug", "shrug-enter", "Shrug01BS"), ("shrug", "shrug", "Shrug01Loop"), ("shrug", "shrug-exit", "Shrug01AS"),
+            ("point", "point-enter", "PointF01BS"), ("point", "point", "PointF01Loop"), ("point", "point-exit", "PointF01AS"),
+            ("akimbo", "akimbo-enter", "Akimbo01BS"), ("akimbo", "akimbo", "Akimbo01Loop"), ("akimbo", "akimbo-exit", "Akimbo01AS"),
+            ("hold-arms", "hold-arms-enter", "HoldArm01BS"), ("hold-arms", "hold-arms", "HoldArm01Loop"), ("hold-arms", "hold-arms-exit", "HoldArm01AS"),
+            ("afraid", "afraid-enter", "Afraid01BS"), ("afraid", "afraid", "Afraid01Loop"), ("afraid", "afraid-exit", "Afraid01AS"),
+            ("downcast", "downcast-enter", "Downcast01BS"), ("downcast", "downcast", "Downcast01Loop"), ("downcast", "downcast-exit", "Downcast01AS"),
+            ("alert", "alert-enter", "Alert01BS"), ("alert", "alert", "Alert01Loop"), ("alert", "alert-exit", "Alert01AS"),
+            ("read", "read-enter", "PersonalRead01BS"), ("read", "read", "PersonalRead01Loop"), ("read", "read-exit", "PersonalRead01AS"),
+            ("whisper", "whisper-enter", "Whisper01BS"), ("whisper", "whisper", "Whisper01Loop"), ("whisper", "whisper-exit", "Whisper01AS"),
+            ("point-left", "point-left-enter", "PointL01BS"), ("point-left", "point-left", "PointL01Loop"), ("point-left", "point-left-exit", "PointL01AS"),
+            ("point-right", "point-right-enter", "PointR01BS"), ("point-right", "point-right", "PointR01Loop"), ("point-right", "point-right-exit", "PointR01AS"),
+        };
+
+        internal static IEnumerable<(string actionKey, string slotKey, string suffix)> InteractiveMotionSlots() => InteractiveSlots;
 
         // Only explicit Replace tracks occupy the base layer. A same-named
         // accessory track in the synced layer cannot replace a Humanoid clip.

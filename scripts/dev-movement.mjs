@@ -9,11 +9,11 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { loadNativeCharacter, loadPrefabCharacter } from "./native-character.mjs";
 import { loadDefaultRuntimePackage } from "./load-default-package.mjs";
-import { checkInput, previewControls } from "./check-character.mjs";
+import { characterArchiveExtension, checkInput, previewControls } from "./check-character.mjs";
 
 const player = resolve(process.env.KATARUNE_AVATAR_PLAYER ?? "unity/KataruneAvatar/Builds/Windows-v1/KataruneAvatar.exe");
 const checking = process.argv[2] === "--check";
-const archive = /\.katarune-character$/i.test(process.argv[2] ?? "");
+const archive = characterArchiveExtension.test(process.argv[2] ?? "");
 const output = resolve(checking ? ".test-dist/check-character" : ".test-dist/dev-movement");
 await mkdir(output, { recursive: true });
 const stage = checking || archive ? await mkdtemp(join(tmpdir(), "katarune-check-")) : output;

@@ -19,7 +19,7 @@ namespace Katarune.Avatar
     // the immutable clip across rigs until the final user releases it.
     internal sealed class PackageMotionSources : IDisposable
     {
-        private readonly Dictionary<string, IPackageMotionSource> _files = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string path, string key), IPackageMotionSource> _files = new();
         private readonly Vrm10RuntimeControlRig _target;
         private readonly OriginalAvatarBinding _original;
         private readonly OriginalVrmaTarget _vrmaTarget;
@@ -44,7 +44,8 @@ namespace Katarune.Avatar
         {
             token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(path)) throw new InvalidDataException("动作片段缺少资源。");
-            if (_files.TryGetValue(path, out var shared)) return shared;
+            var cacheKey = (path, key ?? "");
+            if (_files.TryGetValue(cacheKey, out var shared)) return shared;
             var native = !string.IsNullOrEmpty(sha256) || NativeMotionClipLease.IsResident(path) ||
                 (!VrmaSource.IsResident(path) && await Task.Run(() => IsNativeBundle(path), token));
             IPackageMotionSource source;
@@ -74,7 +75,7 @@ namespace Katarune.Avatar
                 token.ThrowIfCancellationRequested();
                 throw new ObjectDisposedException(nameof(PackageMotionSources));
             }
-            _files.Add(path, source); return source;
+            _files.Add(cacheKey, source); return source;
         }
 
         private static bool IsNativeBundle(string path)
@@ -96,10 +97,10 @@ namespace Katarune.Avatar
                 var p = action.playback;
                 used.Add(p.motion); used.Add(p.enter); used.Add(p.exit); used.Add(p.reference);
             }
-            foreach (var path in _files.Keys.Where(path => !used.Contains(path)).ToArray())
+            foreach (var entryKey in _files.Keys.Where(k => !used.Contains(k.path)).ToArray())
             {
-                _files[path].Dispose();
-                _files.Remove(path);
+                _files[entryKey].Dispose();
+                _files.Remove(entryKey);
             }
         }
 

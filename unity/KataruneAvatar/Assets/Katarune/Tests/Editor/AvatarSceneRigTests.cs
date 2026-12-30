@@ -6,6 +6,102 @@ namespace Katarune.Avatar.Tests
     public sealed class AvatarSceneRigTests
     {
         [Test]
+        public void FrameScanDetectsIsolatedFlashesWithoutCountingAlphaOrLeakingBetweenActions()
+        {
+            var image = new Texture2D(2, 1, TextureFormat.RGBA32, false);
+            var scan = new AvatarFrameScan(2);
+            void Frame(byte value)
+            {
+                image.SetPixels32(new[] { new Color32(value, 10, 0, 255), new Color32(0, 0, 0, value) });
+                scan.Push(image);
+            }
+            try
+            {
+                Frame(10); Frame(255); Frame(10);
+                Assert.That(scan.Metrics.delta.frame, Is.EqualTo(2));
+                Assert.That(scan.Metrics.delta.changed, Is.EqualTo(1));
+                Assert.That(scan.Metrics.reversal.frame, Is.EqualTo(2));
+                Assert.That(scan.Metrics.reversal.changed, Is.EqualTo(1));
+                scan.Reset();
+                Frame(200); Frame(200); Frame(10); Frame(10);
+                Assert.That(scan.Metrics.count, Is.EqualTo(4));
+                Assert.That(scan.Metrics.delta.frame, Is.EqualTo(3));
+                Assert.That(scan.Metrics.reversal.changed, Is.Zero);
+            }
+            finally { Object.DestroyImmediate(image); }
+        }
+
+        [TestCase("Hidden/Katarune/SceneUI", "Resolve")]
+        [TestCase("Hidden/Katarune/SceneUI", "ResolveDistorted")]
+        [TestCase("Hidden/Katarune/KazePostProcess", "ColorGrading")]
+        [TestCase("Hidden/Katarune/KazePostProcess", "DesktopResolve")]
+        public void DesktopPremultipliesDisplayColorOnceAndPreservesCoverage(string shader, string passName)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires GPU readback.");
+            var material = new Material(Shader.Find(shader));
+            var source = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
+            var pixel = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
+            var saved = RenderTexture.active;
+            var target = RenderTexture.GetTemporary(8, 8, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            try
+            {
+                int pass = material.FindPass(passName);
+                Assert.That(pass, Is.GreaterThanOrEqualTo(0));
+                material.SetTexture("_BlitTexture", source);
+                material.SetTexture("_BloomTextureA", Texture2D.blackTexture);
+                material.SetTexture("_DistortionVectorsTexture", Texture2D.whiteTexture);
+                material.SetVector("_BlitScaleBias", new Vector4(1, 1, 0, 0));
+                material.SetFloat("_Exposure", 1);
+                material.SetFloat("_Contrast", 1);
+                material.SetFloat("_Saturation", 1);
+
+                Color Draw(bool desktop)
+                {
+                    material.SetFloat("_DesktopOutput", desktop ? 1 : 0);
+                    RenderTexture.active = target;
+                    GL.Clear(false, true, Color.magenta);
+                    Assert.IsTrue(material.SetPass(pass));
+                    Graphics.DrawProceduralNow(MeshTopology.Triangles, 3);
+                    pixel.ReadPixels(new Rect(4, 4, 1, 1), 0, 0);
+                    return pixel.GetPixel(0, 0);
+                }
+
+                var color = new Color(.42f, .2f, .13f, 1);
+                source.SetPixel(0, 0, color);
+                source.Apply();
+                Color opaque = passName == "DesktopResolve" ? color : Draw(false);
+                Assert.That(opaque.r, Is.GreaterThan(.1f));
+                foreach (float alpha in new[] { 0f, .25f, .6f, 1f, 1.1f })
+                {
+                    float coverage = Mathf.Clamp01(alpha);
+                    Color input = color * coverage;
+                    input.a = alpha;
+                    source.SetPixel(0, 0, input);
+                    source.Apply();
+                    Color output = Draw(true);
+                    Assert.That(output.a, Is.EqualTo(coverage).Within(.001f));
+                    for (int i = 0; i < 3; i++)
+                        Assert.That(output.gamma[i], Is.EqualTo(opaque.gamma[i] * coverage).Within(.002f));
+                    if (passName != "DesktopResolve" && coverage > 0)
+                    {
+                        Color capture = Draw(false);
+                        for (int i = 0; i < 3; i++)
+                            Assert.That(capture[i], Is.EqualTo(opaque[i]).Within(.002f));
+                    }
+                }
+            }
+            finally
+            {
+                RenderTexture.active = saved;
+                RenderTexture.ReleaseTemporary(target);
+                Object.DestroyImmediate(pixel);
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
         public void LocalDirectionWinsAndRemoteEdgesAreConsumedOnce()
         {
             var input = new AvatarMovementInput();

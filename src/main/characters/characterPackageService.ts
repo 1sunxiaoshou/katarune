@@ -16,12 +16,16 @@ import {
 import type { Character } from "../../shared/ipc";
 import {
   DEFAULT_PACKAGE_ID,
+  acceptsOption,
   characterPackageManifestSchema,
   type ActionPlayback,
   type CharacterPackage,
   type CharacterPackageManifest,
   type PackageAction,
   type RuntimeCharacterPackage,
+  type PackageOption,
+  type SelectedPackageOptions,
+  type SetPackageOptionRequest,
   type PackageProgress,
   packageAnimationFiles,
   packageAudioFiles,
@@ -66,6 +70,14 @@ function bundleHashes(resources: readonly { path: string; sha256?: string | null
   return hashes;
 }
 
+function packageImages(
+  manifest: CharacterPackageManifest,
+  resources: readonly { path: string; assetId: string }[],
+) {
+  const imageId = (path?: string) => path ? resources.find(r => r.path === path)!.assetId : null;
+  return { portraitAssetId: imageId(manifest.portrait), thumbnailAssetId: imageId(manifest.thumbnail) };
+}
+
 export class CharacterPackageService {
   private readonly jobs = new Map<string, AbortController>();
   private importing = false;
@@ -90,7 +102,7 @@ export class CharacterPackageService {
       onConverted?: () => void,
     ) => Promise<void>,
     private readonly player?: Pick<AvatarService,
-      "status" | "beginPackageChange" | "switchPackage" | "updateAction" | "failDesktop">,
+      "status" | "beginPackageChange" | "switchPackage" | "updateAction" | "updateOptions" | "failDesktop">,
   ) {}
 
   private bodyLibrary?: BodyLibrary;
@@ -112,7 +124,7 @@ export class CharacterPackageService {
       path => join(this.builtinResources, path), this.bodyLibrary);
     const newAssets: ReadyAssetRegistration[] = [];
     const resources: { path: string; assetId: string }[] = [];
-    for (const path of [manifest.portrait, manifest.thumbnail]) {
+    for (const path of new Set([manifest.portrait, manifest.thumbnail])) {
       if (!path) continue;
       const source = join(this.builtinResources, path);
       const bytes = readFileSync(source);
@@ -133,13 +145,13 @@ export class CharacterPackageService {
           originalName: basename(path),
         });
     }
+    const images = packageImages(manifest, resources);
     this.db.registerCharacterPackage({
       id: DEFAULT_PACKAGE_ID,
       builtin: true,
       sourceHash: null,
       manifest,
-      portraitAssetId: resources[0]!.assetId,
-      thumbnailAssetId: resources[1]?.assetId ?? null,
+      ...images,
       resources,
       newAssets,
       actions,
@@ -150,8 +162,7 @@ export class CharacterPackageService {
       author: manifest.author ?? null,
       license: manifest.license ?? null,
       builtinPath: manifest.model,
-      portraitAssetId: resources[0]!.assetId,
-      thumbnailAssetId: resources[1]?.assetId ?? null,
+      ...images,
       newAssets: [],
     });
     await mkdir(join(this.userData, "package-staging"), { recursive: true });
@@ -215,6 +226,30 @@ export class CharacterPackageService {
       throw new OperationRejected("ownership-mismatch", "当前形象已变更，请重新选择。");
   }
 
+  private resolveOptions(characterId: string, packageId: string, definitions: PackageOption[]): SelectedPackageOptions {
+    if (!definitions.length) return [];
+    const saved = this.db.packageOptionValues(characterId, packageId);
+    return definitions.map(option => {
+      const value = saved.get(option.key);
+      return option.type === "boolean"
+        ? { ...option, value: typeof value === "boolean" ? value : option.default }
+        : { ...option, value: typeof value === "string" && acceptsOption(option, value) ? value : option.default };
+    });
+  }
+
+  packageOptions(characterId: string, packageId: string) {
+    this.checkSelection(characterId, packageId);
+    return this.resolveOptions(characterId, packageId, this.db.fetchCharacterPackage(packageId).manifest.options ?? []);
+  }
+
+  changeOption(base: RuntimeCharacterPackage, { characterId, packageId, key, value }: SetPackageOptionRequest) {
+    if (base.id !== packageId) throw new OperationRejected("ownership-mismatch");
+    const def = this.packageOptions(characterId, packageId).find(o => o.key === key);
+    if (!def || !base.options?.some(o => o.key === key) || (value !== null && !acceptsOption(def, value)))
+      throw new OperationRejected("invalid-input", "当前形象不支持该选项或取值。");
+    return { ...base, options: base.options.map(o => o.key === key ? { key, value: String(value ?? def.default) } : o) };
+  }
+
   deleteSharedAction(id: string, afterRelease: (cleanup: () => void) => void = cleanup => cleanup()) {
     if (this.importing || this.leases.size) throw new OperationRejected("operation-in-progress");
     const removed = this.db.deleteAvatarAction(id);
@@ -224,65 +259,6 @@ export class CharacterPackageService {
         catch { /* Startup asset reconciliation retries orphan cleanup. */ }
       }
     });
-  }
-  async replaceCharacterPortrait(characterId: string, sourceFilePath: string): Promise<Character> {
-    return this.replaceCharacterImage(characterId, sourceFilePath, "portrait");
-  }
-  clearCharacterPortrait(characterId: string): Character {
-    for (const removedId of this.db.setCharacterCustomPortrait(characterId, null)) {
-      this.assets.removeExact(removedId);
-    }
-    return this.db.fetchCharacter(characterId);
-  }
-  async replaceCharacterThumbnail(characterId: string, sourceFilePath: string): Promise<Character> {
-    return this.replaceCharacterImage(characterId, sourceFilePath, "thumbnail");
-  }
-  clearCharacterThumbnail(characterId: string): Character {
-    for (const removedId of this.db.setCharacterCustomThumbnail(characterId, null)) {
-      this.assets.removeExact(removedId);
-    }
-    return this.db.fetchCharacter(characterId);
-  }
-  private async replaceCharacterImage(
-    characterId: string,
-    sourceFilePath: string,
-    slot: "portrait" | "thumbnail",
-  ): Promise<Character> {
-    this.db.fetchCharacter(characterId);
-    const info = await stat(sourceFilePath);
-    if (!info.isFile() || info.size === 0 || info.size > 25 * 1024 ** 2) {
-      throw new Error("图片大小必须在 1 字节到 25 MiB 之间。");
-    }
-    const bytes = await readFile(sourceFilePath);
-    const mimeType = validatePortraitImageBytes(bytes, extname(sourceFilePath).toLowerCase());
-    const sha256 = await hashFile(sourceFilePath, new AbortController().signal);
-    const existing = await this.findExistingAssetByHash("character_portrait", sha256, new AbortController().signal);
-    const assetId = existing?.id ?? randomUUID();
-    let copied = false;
-    if (!existing) {
-      await copyFile(sourceFilePath, this.assets.resolveManagedPath(assetId));
-      copied = true;
-    }
-    const registration: ReadyAssetRegistration = {
-      id: assetId,
-      kind: "character_portrait",
-      storageKey: assetId,
-      mimeType,
-      byteSize: info.size,
-      sha256,
-      originalName: basename(sourceFilePath),
-    };
-    try {
-      const removed =
-        slot === "portrait"
-          ? this.db.setCharacterCustomPortrait(characterId, registration)
-          : this.db.setCharacterCustomThumbnail(characterId, registration);
-      for (const id of removed) this.assets.removeExact(id);
-      return this.db.fetchCharacter(characterId);
-    } catch (error) {
-      if (copied) this.assets.removeExact(assetId);
-      throw error;
-    }
   }
   private async findExistingAssetByHash(
     kind: ReadyAssetRegistration["kind"],
@@ -342,7 +318,7 @@ export class CharacterPackageService {
       }
       return this.assets.resolveManagedPath(resource.assetId);
     }, this.bodyLibrary, bundleHashes(pack.resources));
-    return characterId ? this.withSelection(base, characterId) : base;
+    return characterId ? this.withSelection(base, characterId, pack.manifest) : base;
   }
 
   builtinTarget(base: RuntimeCharacterPackage, actionId: string) {
@@ -384,7 +360,11 @@ export class CharacterPackageService {
       actions: actions.filter(a => grants.has(a.key)).map(a => a.key) } };
   }
 
-  private withSelection(base: RuntimeCharacterPackage, characterId: string) {
+  private withSelection(base: RuntimeCharacterPackage, characterId: string, manifest: CharacterPackageManifest) {
+    if (manifest.options?.length) {
+      const selected = this.resolveOptions(characterId, base.id, manifest.options);
+      base = { ...base, options: selected.map(o => ({ key: o.key, value: String(o.value) })) };
+    }
     const body = this.bodyIds(base);
     const disabled = this.db.disabledActionKeys(characterId, base.id, base.bodyType);
     const ids = this.db.enabledSharedActionIds(characterId);
@@ -431,10 +411,6 @@ export class CharacterPackageService {
         );
       }
       signal.throwIfAborted();
-      const portraitAssetId = prepared.resourceRows.find((r) => r.path === prepared.manifest.portrait)!.assetId;
-      const thumbnailAssetId = prepared.manifest.thumbnail
-        ? prepared.resourceRows.find((r) => r.path === prepared.manifest.thumbnail)!.assetId
-        : null;
       if (this.leases.has(prepared.packageId)) throw new OperationRejected("operation-in-progress");
       const active = this.player?.status.binding?.characterId;
       const character = active ? this.db.fetchCharacter(active) : undefined;
@@ -448,8 +424,7 @@ export class CharacterPackageService {
         resources: prepared.resourceRows,
         newAssets: prepared.newAssets,
         actions: prepared.actions,
-        portraitAssetId,
-        thumbnailAssetId,
+        ...packageImages(prepared.manifest, prepared.resourceRows),
       });
       let removed: string[];
       if (previous && active && this.player) {
@@ -461,7 +436,7 @@ export class CharacterPackageService {
         const release = this.retain(prepared.packageId);
         try {
           removed = await applyCharacterChange(this.db, this.player, active, previous,
-            this.withSelection(candidate, active), persist, undefined, signal);
+            this.withSelection(candidate, active, prepared.manifest), persist, undefined, signal);
         } finally { release(); }
       } else removed = persist();
       copied.length = 0;
@@ -500,45 +475,19 @@ export class CharacterPackageService {
     const pack = this.db.fetchCharacterPackage(character.packageId);
     const model = pack.manifest;
     const runtime = this.runtime(pack.id);
-    const effectivePortraitAssetId = character.packagePortraitAssetId;
-    const effectiveThumbnailAssetId =
-      character.customThumbnailAssetId ??
-      (character.customPortraitAssetId ? null : character.packageThumbnailAssetId);
-
-    const resolveImageEntry = (
-      assetId: string | null | undefined,
-      baseName: "portrait" | "thumbnail",
-    ): { zipPath: string; filePath: string } | null => {
-      if (!assetId) return null;
-      const asset = this.db.fetchAsset(assetId);
-      const ext = extensionFromImageMime(asset.mimeType);
-      return {
-        zipPath: `avatar/${baseName}${ext}`,
-        filePath: this.assets.resolveManagedPath(assetId),
-      };
-    };
-
-    let portraitEntry = resolveImageEntry(effectivePortraitAssetId, "portrait");
-    if (!portraitEntry) {
-      const fallback = join(this.builtinResources, "avatar/portrait.png");
-      if (!existsSync(fallback)) {
-        throw new Error("当前角色缺少立绘，无法导出角色包。");
-      }
-      portraitEntry = { zipPath: "avatar/portrait.png", filePath: fallback };
-    }
-    const thumbnailEntry =
-      effectiveThumbnailAssetId && effectiveThumbnailAssetId !== effectivePortraitAssetId
-        ? resolveImageEntry(effectiveThumbnailAssetId, "thumbnail")
-        : null;
 
     const exportedModel = runtime.prefab ? "avatar/model.prefab.bundle" : "avatar/model.vrm";
-    const entries: ZipWriteEntry[] = [
-      { name: exportedModel, filePath: runtime.model },
-      { name: portraitEntry.zipPath, filePath: portraitEntry.filePath },
-    ];
-    if (thumbnailEntry) {
-      entries.push({ name: thumbnailEntry.zipPath, filePath: thumbnailEntry.filePath });
-    }
+    const entries: ZipWriteEntry[] = [{ name: exportedModel, filePath: runtime.model }];
+    const addImage = (assetId: string | null, baseName: "portrait" | "thumbnail") => {
+      if (!assetId) return undefined;
+      const asset = this.db.fetchAsset(assetId);
+      const name = `avatar/${baseName}${extensionFromImageMime(asset.mimeType)}`;
+      entries.push({ name, filePath: this.assets.resolveManagedPath(assetId) });
+      return name;
+    };
+    const portrait = addImage(pack.portraitAssetId, "portrait");
+    const thumbnail = pack.thumbnailAssetId === pack.portraitAssetId
+      ? portrait : addImage(pack.thumbnailAssetId, "thumbnail");
 
     const manifestActions: PackageAction[] = [];
     const resourceMap = new Map(pack.resources.map(resource => [resource.path, resource.assetId]));
@@ -618,10 +567,11 @@ export class CharacterPackageService {
       ...(model.author ? { author: model.author } : {}),
       ...(model.license ? { license: model.license } : {}),
       ...(character.systemPrompt.length > 0 ? { persona: character.systemPrompt } : {}),
-      portrait: portraitEntry.zipPath,
-      ...(thumbnailEntry ? { thumbnail: thumbnailEntry.zipPath } : {}),
+      portrait,
+      thumbnail,
       model: exportedModel,
       native: model.native ? { ...model.native, packageId: randomUUID() } : undefined,
+      options: model.options,
       bodyType: model.bodyType,
       entrance: model.entrance,
       actions: manifestActions,
@@ -684,7 +634,7 @@ export class CharacterPackageService {
           throw new Error("同一文件不能用作不同资源类型。");
         references.set(path, kind);
       };
-      add(manifest.portrait, "character_portrait");
+      if (manifest.portrait) add(manifest.portrait, "character_portrait");
       if (manifest.thumbnail) add(manifest.thumbnail, "character_portrait");
       add(manifest.model, manifest.model.endsWith(".prefab.bundle") ? "character_prefab" : "character_vrm");
       for (const file of packageAnimationFiles(manifest)) add(file, "character_animation");
@@ -701,6 +651,8 @@ export class CharacterPackageService {
         mimeType: string,
       ) => {
         const sha256 = await hashFile(join(stage, file), signal);
+        if (kind === "character_prefab" && manifest.native && manifest.native.modelSha256 !== sha256)
+          throw new OperationRejected("invalid-input", "原生模型与人物包清单的摘要不一致。");
         if (kind === "character_animation" && file.toLowerCase().endsWith(".bundle")) hashes.set(file, sha256);
         const shared = newAssets.find((a) => a.kind === kind && a.sha256 === sha256)
           ?? await this.findExistingAssetByHash(kind, sha256, signal);

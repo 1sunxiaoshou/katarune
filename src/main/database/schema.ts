@@ -240,6 +240,14 @@ export const disabledBodyActions = sqliteTable("character_disabled_body_actions"
   actionId: text("action_id").notNull(),
 }, table => [primaryKey({ columns: [table.characterId, table.bodyType, table.actionId] })]);
 
+export const characterPackageOptions = sqliteTable("character_package_options", {
+  characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
+  packageId: text("package_id").notNull().references(() => characterPackages.id, { onDelete: "cascade" }),
+  key: text("key").notNull(),
+  value: text("value", { mode: "json" }).$type<boolean | string>().notNull(),
+}, table => [primaryKey({ columns: [table.characterId, table.packageId, table.key] }),
+  index("character_package_options_package_idx").on(table.packageId)]);
+
 export const disabledPackageActions = sqliteTable("character_disabled_package_actions", {
   characterId: text("character_id").notNull().references(() => characters.id, { onDelete: "cascade" }),
   packageId: text("package_id").notNull().references(() => characterPackages.id, { onDelete: "cascade" }),

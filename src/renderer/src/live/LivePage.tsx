@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronUpIcon, CopyIcon, Volume2Icon, VolumeXIcon, LoaderCircleIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
-import { Avatar, AvatarFallback, AvatarImage } from "../components/ui/avatar";
+import { Avatar } from "../components/ui/avatar";
+import { CharacterImage } from "../characters/CharacterImage";
 import { Card, CardContent } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -16,7 +17,7 @@ import { PageHeader } from "../components/page-header";
 import { PageLoading } from "../components/page-loading";
 import { useCharacterSession } from "../characters/CharacterSessionProvider";
 import { notify } from "../notifications";
-import { assetUrl, type Character } from "../../../shared/ipc";
+import type { Character } from "../../../shared/ipc";
 import { DEFAULT_LIVE_SETTINGS, LIVE_IDLE_SECONDS_RANGE, liveOutputDimensions, type LiveSettings } from "../../../shared/live";
 import { AVATAR_CAMERA_OPTIONS } from "../../../shared/avatarCamera";
 import { AVATAR_BACKGROUND_OPTIONS } from "../../../shared/avatarBackground";
@@ -102,7 +103,6 @@ export function LivePage({ onClose }: { onClose: () => void }) {
   const active = ["starting", "running", "stopping"].includes(state.phase);
   const transitioning = state.phase === "starting" || state.phase === "stopping";
   const character = characters.find(item => item.id === state.settings.characterId) ?? activeCharacter;
-  const portraitId = character.packageThumbnailAssetId ?? character.packagePortraitAssetId;
   const resolutionTitle = (width: LiveSettings["width"]) => {
     const size = liveOutputDimensions({ width, aspectRatio: draft.aspectRatio });
     return `${size.width} × ${size.height}`;
@@ -133,7 +133,7 @@ export function LivePage({ onClose }: { onClose: () => void }) {
         <video ref={video} aria-label="当前直播画面" playsInline disablePictureInPicture
           onPlaying={() => setPreviewReady(true)} className={`live-preview-frame${previewReady ? " is-ready" : ""}`} />
         {!previewReady && <div className="live-preview-placeholder">
-          {character.packageThumbnailAssetId && <img src={assetUrl(character.packageThumbnailAssetId)} alt="" onError={event => { event.currentTarget.style.display = "none"; }} />}
+          <CharacterImage assetId={character.packageThumbnailAssetId} />
           <span>{state.phase === "starting" ? "正在准备直播画面……" : "启动后预览直播画面"}</span>
         </div>}
         <TooltipIconButton variant="secondary" className="live-monitor" tooltip={state.monitor ? "关闭本机监听" : "开启本机监听"} aria-pressed={state.monitor}
@@ -217,20 +217,17 @@ export function LivePage({ onClose }: { onClose: () => void }) {
         aria-label={`切换直播角色，当前：${character.name}`} disabled={active}
         render={<Button variant="ghost" size="lg" className="max-w-60" />}>
         <Avatar aria-hidden="true">
-          {portraitId && <AvatarImage src={assetUrl(portraitId)} alt="" />}
-          <AvatarFallback>{character.name.slice(0, 1)}</AvatarFallback>
+          <CharacterImage className="size-full rounded-full object-cover" assetId={character.packageThumbnailAssetId} />
         </Avatar>
         <span className="truncate" data-testid="live-character-name">{character.name}</span>
         <ChevronUpIcon aria-hidden="true" className="text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent side="top" align="start" matchTriggerWidth className="live-character-menu max-h-80 gap-0 overflow-y-auto" aria-label="选择直播角色">{characters.map(item => {
-        const imageId = item.packageThumbnailAssetId ?? item.packagePortraitAssetId;
         return <Button key={item.id} variant={item.id === character.id ? "secondary" : "ghost"} size="lg" className="w-full justify-start"
           aria-current={item.id === character.id ? true : undefined}
           onClick={() => { setPickRole(false); change("characterId", item.id, true); }}>
           <Avatar size="sm" aria-hidden="true">
-            {imageId && <AvatarImage src={assetUrl(imageId)} alt="" />}
-            <AvatarFallback>{item.name.slice(0, 1)}</AvatarFallback>
+            <CharacterImage className="size-full rounded-full object-cover" assetId={item.packageThumbnailAssetId} />
           </Avatar>
           <span className="truncate">{item.name}</span>
         </Button>;

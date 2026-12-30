@@ -410,6 +410,14 @@ namespace Katarune.Avatar
             if (_runtime.Snapshot.RuntimeState != AvatarRuntimeState.Ready)
                 throw new InvalidOperationException("角色尚未就绪。");
 
+            if (request.operation == "update-options")
+            {
+                if (_packageCancellation != null) throw new InvalidOperationException("人物资源正在更新。");
+                var runtime = _runtime as IAvatarPackageRuntime ?? throw new InvalidOperationException("当前形象不支持切换选项。");
+                runtime.UpdateOptions(JsonUtility.FromJson<AvatarOptionChange>(request.value));
+                Reply(request);
+                return;
+            }
             if (request.operation == "update-action")
             {
                 UpdateAction(request);

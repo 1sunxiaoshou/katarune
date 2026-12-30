@@ -1,15 +1,7 @@
-import {
-  forwardRef,
-  useEffect,
-  useState,
-  type ButtonHTMLAttributes,
-} from "react";
-
+import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
-import {
-  assetUrl,
-  type Character,
-} from "../../../shared/ipc";
+import type { Character } from "../../../shared/ipc";
+import { CharacterImage } from "./CharacterImage";
 import { getCharacterNameReading } from "./characterName";
 
 interface CharacterCardProps
@@ -32,18 +24,7 @@ export const CharacterCard = forwardRef<HTMLButtonElement, CharacterCardProps>(
     },
     ref,
   ): React.JSX.Element {
-    const [portraitFailed, setPortraitFailed] = useState(false);
-    useEffect(() => {
-      setPortraitFailed(false);
-    }, [character.packageThumbnailAssetId, character.packagePortraitAssetId]);
     const reading = getCharacterNameReading(character.name);
-    const portrait =
-      portraitFailed
-        ? null
-        : character.packageThumbnailAssetId || character.packagePortraitAssetId
-            ? assetUrl(character.packageThumbnailAssetId ?? character.packagePortraitAssetId!)
-            : null;
-
     return (
       <button
         {...buttonProps}
@@ -55,15 +36,7 @@ export const CharacterCard = forwardRef<HTMLButtonElement, CharacterCardProps>(
         onClick={onSelect}
       >
         <span className="character-list-portrait">
-          {portrait === null ? (
-            <span className="character-list-placeholder" aria-hidden="true">✦</span>
-          ) : (
-            <img
-              alt=""
-              src={portrait}
-              onError={() => setPortraitFailed(true)}
-            />
-          )}
+          <CharacterImage assetId={character.packageThumbnailAssetId} />
         </span>
         <span className="character-list-copy">
           <strong>{character.name}</strong>

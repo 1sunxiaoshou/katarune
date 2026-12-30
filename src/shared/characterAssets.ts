@@ -1,10 +1,8 @@
 import { z } from "zod";
 import { actionKeySchema, actionPlaybackSchema, packageIdSchema, type PackageProgress } from "./characterPackages";
 import type {
-  Character,
   ExportCharacterResult,
   ImportCharacterResult,
-  ReplaceCharacterImageResult,
 } from "./characters";
 
 export const DEFAULT_MODEL_ID = "builtin:default";
@@ -68,10 +66,6 @@ export const updateAvatarActionRequestSchema = z
     "至少需要提供一项要修改的动作属性。",
   );
 
-export const characterAssetCharacterRequestSchema = z.strictObject({
-  characterId: z.uuid(),
-});
-
 export const characterImportRequestSchema = z.strictObject({
   requestId: z.uuid(),
 });
@@ -81,7 +75,6 @@ export const characterExportRequestSchema = z.strictObject({
 });
 
 export type UpdateAvatarActionRequest = z.infer<typeof updateAvatarActionRequestSchema>;
-export type CharacterAssetCharacterRequest = z.infer<typeof characterAssetCharacterRequestSchema>;
 export type CharacterImportRequest = z.infer<typeof characterImportRequestSchema>;
 export type CharacterExportRequest = z.infer<typeof characterExportRequestSchema>;
 
@@ -141,10 +134,6 @@ export const CHARACTER_ASSET_CHANNELS = {
   pickActionFile: "character-assets:pick-action-file",
   importSingleAction: "character-assets:import-single-action",
   importActionPack: "character-assets:import-action-pack",
-  replacePortrait: "character-assets:replace-portrait",
-  clearPortrait: "character-assets:clear-portrait",
-  replaceThumbnail: "character-assets:replace-thumbnail",
-  clearThumbnail: "character-assets:clear-thumbnail",
   importCharacter: "character-assets:import-character",
   cancelImport: "character-assets:cancel-import",
   exportCharacter: "character-assets:export-character",
@@ -158,10 +147,6 @@ export interface CharacterAssetsApi {
   pickActionImportFile(kind: ActionImportFileKind): Promise<PickActionImportFileResult>;
   importSingleAvatarAction(request: ImportSingleActionRequest): Promise<AvatarAction>;
   importAvatarActionPack(request: ImportActionPackRequest): Promise<AvatarAction[]>;
-  replaceCharacterPortrait(request: CharacterAssetCharacterRequest): Promise<ReplaceCharacterImageResult>;
-  clearCharacterPortrait(request: CharacterAssetCharacterRequest): Promise<Character>;
-  replaceCharacterThumbnail(request: CharacterAssetCharacterRequest): Promise<ReplaceCharacterImageResult>;
-  clearCharacterThumbnail(request: CharacterAssetCharacterRequest): Promise<Character>;
   importCharacterFromPackage(request: CharacterImportRequest): Promise<ImportCharacterResult>;
   cancelCharacterPackageFileImport(request: CharacterImportRequest): Promise<{ success: true }>;
   exportCharacterToPackage(request: CharacterExportRequest): Promise<ExportCharacterResult>;

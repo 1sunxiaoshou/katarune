@@ -7,28 +7,30 @@ namespace Katarune.Avatar
         private Light _studioSun;
         private float _previousIntensity;
         private Quaternion _previousRotation;
-        private Color _previousAmbient;
+        private Color _previousColor;
 
-        // The neutral studio used to compare the original character materials.
-        // Leave an installed world's own lighting and other avatar types alone.
+        internal bool Active => _studioSun;
+
+        // SceneUISetup/ModelLight, in the same world axes as the imported avatar.
+        // LightDirection is a separate transform on the camera, without a Light.
         internal void SetEnabled(bool enabled)
         {
-            if (enabled && _studioSun) return;
+            if (enabled && _studioSun && _studioSun == RenderSettings.sun) return;
             if (_studioSun)
             {
                 _studioSun.intensity = _previousIntensity;
                 _studioSun.transform.rotation = _previousRotation;
-                RenderSettings.ambientLight = _previousAmbient;
+                _studioSun.color = _previousColor;
                 _studioSun = null;
             }
             if (!enabled || !RenderSettings.sun) return;
             _studioSun = RenderSettings.sun;
             _previousIntensity = _studioSun.intensity;
             _previousRotation = _studioSun.transform.rotation;
-            _previousAmbient = RenderSettings.ambientLight;
-            _studioSun.intensity = .78f;
-            _studioSun.transform.rotation = Quaternion.Euler(37f, 202f, 0f);
-            RenderSettings.ambientLight = Color.white * .48f;
+            _previousColor = _studioSun.color;
+            _studioSun.intensity = 1f;
+            _studioSun.transform.rotation = new Quaternion(0, -0.9636305f, 0, 0.26723844f);
+            _studioSun.color = new Color32(226, 222, 200, 255);
         }
     }
 }

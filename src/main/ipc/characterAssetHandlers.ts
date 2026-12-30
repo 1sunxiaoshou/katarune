@@ -2,7 +2,6 @@ import { BrowserWindow } from "electron";
 import { openFiles, saveFile } from "../fileDialogs";
 import {
   CHARACTER_ASSET_CHANNELS,
-  characterAssetCharacterRequestSchema,
   characterExportRequestSchema,
   characterImportRequestSchema,
 } from "../../shared/characterAssets";
@@ -17,62 +16,6 @@ export function registerCharacterAssetHandlers(
   db: DatabaseRuntime,
 ): void {
   const owners = new Map<string, { senderId: number; canceled: boolean }>();
-
-  const handleImagePick = async (
-    event: Electron.IpcMainInvokeEvent,
-    value: unknown,
-    slot: "portrait" | "thumbnail",
-  ) => {
-    const { characterId } = parseRequest(
-      characterAssetCharacterRequestSchema,
-      value,
-    );
-    const options = {
-      properties: ["openFile" as const],
-      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
-    };
-    const selection = await openFiles("characterImages", event.sender, options);
-    if (selection.canceled || !selection.filePaths[0]) {
-      return { canceled: true, character: null };
-    }
-    const character =
-      slot === "portrait"
-        ? await service.replaceCharacterPortrait(
-            characterId,
-            selection.filePaths[0],
-          )
-        : await service.replaceCharacterThumbnail(
-            characterId,
-            selection.filePaths[0],
-          );
-    return { canceled: false, character };
-  };
-
-  diagnosticIpcMain.handle(
-    CHARACTER_ASSET_CHANNELS.replacePortrait,
-    (event, value: unknown) => handleImagePick(event, value, "portrait"),
-  );
-
-  diagnosticIpcMain.handle(
-    CHARACTER_ASSET_CHANNELS.clearPortrait,
-    (_event, value: unknown) =>
-      service.clearCharacterPortrait(
-        parseRequest(characterAssetCharacterRequestSchema, value).characterId,
-      ),
-  );
-
-  diagnosticIpcMain.handle(
-    CHARACTER_ASSET_CHANNELS.replaceThumbnail,
-    (event, value: unknown) => handleImagePick(event, value, "thumbnail"),
-  );
-
-  diagnosticIpcMain.handle(
-    CHARACTER_ASSET_CHANNELS.clearThumbnail,
-    (_event, value: unknown) =>
-      service.clearCharacterThumbnail(
-        parseRequest(characterAssetCharacterRequestSchema, value).characterId,
-      ),
-  );
 
   diagnosticIpcMain.handle(
     CHARACTER_ASSET_CHANNELS.cancelImport,

@@ -56,7 +56,11 @@ namespace Katarune.Avatar
                     throw new InvalidOperationException(
                         "The startup scene must contain AvatarSceneRig on the avatar camera.");
                 }
-                _sceneRig.Configure(_options.TransparentWindow);
+                _sceneRig.Configure(_options.TransparentWindow || OfflineCapture);
+                if (OfflineCapture)
+                {
+                    FindFirstObjectByType<AvatarWindow>()?.SetLiveOutput(true);
+                }
                 if (_options.TransparentWindow)
                 {
                     _avatarWindow = FindFirstObjectByType<AvatarWindow>();
@@ -107,6 +111,16 @@ namespace Katarune.Avatar
                 if (practice)
                 {
                     await practice.LoadAsync(_facade, _sceneRig, destroyCancellationToken);
+                    return;
+                }
+#endif
+#if KATARUNE_OFFLINE_CAPTURE || UNITY_EDITOR
+                var batch = Environment.GetEnvironmentVariable("KATARUNE_CAPTURE_BATCH");
+                if (OfflineCapture && !string.IsNullOrWhiteSpace(batch))
+                {
+                    _captureStarted = true;
+                    await new AvatarBatchCapture(_facade, _sceneRig, destroyCancellationToken).Run(batch);
+                    Application.Quit(0);
                     return;
                 }
 #endif
@@ -223,8 +237,70 @@ namespace Katarune.Avatar
             }
         }
 
+        private bool OfflineCapture => Application.isBatchMode && _options.ExitAfterCapture &&
+            !_options.TransparentWindow && !string.IsNullOrEmpty(_options.ScreenshotPath) &&
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KATARUNE_CAPTURE_VIEW"));
+
         private IEnumerator CaptureAndFinish()
         {
+            if (OfflineCapture)
+            {
+                Time.captureFramerate = 30;
+                var view = Environment.GetEnvironmentVariable("KATARUNE_CAPTURE_VIEW");
+                var desktop = view == "desktop";
+                var portrait = Environment.GetEnvironmentVariable("KATARUNE_PACK_IMAGES") == "1";
+                if (!desktop && !AvatarCameraViews.IsSupported(view))
+                {
+                    Debug.LogError("Unknown capture view.");
+                    Application.Quit(1);
+                    yield break;
+                }
+                if (desktop && !portrait)
+                {
+                    _sceneRig.SetDesktopPose(0, 0);
+                    _sceneRig.SetDesktopPlacement(.5f, .5f, .85f);
+                }
+                _sceneRig.SetPresentationMode(!desktop, desktop ? "center" : view);
+                if (!desktop)
+                {
+                    // Camera and backdrop transitions use the wall clock in interactive mode.
+                    // Settle them without advancing the character or the effect clocks.
+                    _sceneRig.AdvancePresentation(1f);
+                    _sceneRig.GetComponent<AvatarImmersiveBackdrop>()?.Advance(1f);
+                }
+                // EndOfFrame and native window messages are unavailable on a headless player.
+                // Read the evaluated pose directly through the regular URP camera.
+                var frames = Mathf.Max(1, Mathf.RoundToInt(_options.CaptureDelaySeconds * Time.captureFramerate));
+                var series = Environment.GetEnvironmentVariable("KATARUNE_CAPTURE_SERIES") == "1" && !portrait;
+                var output = _options.ScreenshotPath;
+                for (int i = 1; i <= frames; i++)
+                {
+                    yield return null;
+                    if (!series && i != frames) continue;
+                    try
+                    {
+                        if (portrait) _sceneRig.CapturePackageImages(output);
+                        else
+                        {
+                            var file = i == frames ? output : Path.ChangeExtension(output, i.ToString("D4") + ".png");
+                            _sceneRig.AdvancePresentation(0f);
+                            var camera = _sceneRig.GetComponent<Camera>();
+                            var image = AvatarSpeechCapture.RenderCamera(camera, Screen.width, Screen.height, desktop);
+                            try { File.WriteAllBytes(file, image.EncodeToPNG()); }
+                            finally { Destroy(image); }
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        Debug.LogException(error);
+                        Application.Quit(1);
+                        yield break;
+                    }
+                }
+                Debug.Log($"KATARUNE_CAPTURE view={view} frames={frames}");
+                Application.Quit(0);
+                yield break;
+            }
             if (_options.CaptureDelaySeconds > 0f)
             {
                 yield return new WaitForSecondsRealtime(_options.CaptureDelaySeconds);
@@ -250,7 +326,7 @@ namespace Katarune.Avatar
             if (_options.ExitAfterCapture) Application.Quit(2);
         }
 
-        private static void ResolvePackagePaths(AvatarCharacterPackage package, string root)
+        internal static void ResolvePackagePaths(AvatarCharacterPackage package, string root)
         {
             if (package == null || string.IsNullOrWhiteSpace(root)) return;
             string Fix(string value) => string.IsNullOrWhiteSpace(value) || Path.IsPathRooted(value)

@@ -14,6 +14,7 @@ namespace Katarune.Avatar
         private sealed class Clips
         {
             public IPackageMotionSource Enter, Main, Exit;
+            public AvatarInteractionTiming Interaction;
             public bool Additive;
             public Quaternion[] Reference;
         }
@@ -67,8 +68,8 @@ namespace Katarune.Avatar
         internal AvatarPackageStance Stance => DanceActive ? null : _profile?.Stance(_controller.CurrentActionId);
         internal float GaitDuration => Gait == null ? 0f : _clips[_controller.CurrentActionId].Main.Duration;
         internal float GaitPhase => Gait == null ? 0f : BodyActionSeconds / GaitDuration;
-        internal float BodyBlend => AnimatorMovement != null ? _locomotion.Progress :
-            _layers[0].Seconds > 0f ? Mathf.Clamp01(_layers[0].Time / _layers[0].Seconds) : 1f;
+        internal float BodyBlend => AnimatorMovement != null && !_layers.ReturningToIdle
+            ? _locomotion.Progress : _layers.BodyWeight;
 
         internal Transform ControlBone(HumanBodyBones bone) => _original
             ? (_authoredBones.TryGetValue(bone, out var t) ? t : null) : _target.GetBoneTransform(bone);
@@ -106,9 +107,11 @@ namespace Katarune.Avatar
             _sources = new PackageMotionSources(target, original);
             _original = original;
             _timing = timing;
+            UniHumanoid.Humanoid humanoid = null;
             if (original)
             {
-                foreach (var (t, id) in original.GetComponent<UniHumanoid.Humanoid>().BoneMap)
+                humanoid = original.GetComponent<UniHumanoid.Humanoid>();
+                foreach (var (t, id) in humanoid.BoneMap)
                 {
                     if (!t) continue;
                     _authoredBones[id] = t;
@@ -116,20 +119,42 @@ namespace Katarune.Avatar
                 }
             }
             else if (target == null) throw new ArgumentNullException(nameof(target));
+            var overlayIds = new List<HumanBodyBones>();
             for (var bone = 0; bone < (int)HumanBodyBones.LastBone; bone++)
-            { var transform = ControlBone((HumanBodyBones)bone); if (transform != null) { _bones.Add(transform); _boneIds.Add((HumanBodyBones)bone); } }
+            { var transform = ControlBone((HumanBodyBones)bone); if (transform != null) { _bones.Add(transform); _boneIds.Add((HumanBodyBones)bone); overlayIds.Add((HumanBodyBones)bone); } }
             // Blend authored secondary bones with the same weight as the body.
             if (original)
                 foreach (var path in original.paths)
                 {
-                    _bones.Add(original.skeleton.Find(path));
+                    var auxBone = original.skeleton.Find(path);
+                    _bones.Add(auxBone);
                     _boneIds.Add(HumanBodyBones.LastBone);
+                    var ancestor = HumanBodyBones.LastBone;
+                    if (auxBone && humanoid)
+                    {
+                        for (var cur = auxBone.parent; cur && cur != original.skeleton; cur = cur.parent)
+                        {
+                            if (humanoid.TryGetBoneForTransform(cur, out var anc))
+                            {
+                                ancestor = anc;
+                                break;
+                            }
+                        }
+                    }
+                    overlayIds.Add(ancestor);
                 }
             foreach (var bone in _bones) { _fromRotations.Add(bone.localRotation); _fromPositions.Add(bone.localPosition); }
             _danceBaseRotations = new Quaternion[_bones.Count]; _danceBasePositions = new Vector3[_bones.Count];
-            _layers = new PoseLayerMixer(_bones, _boneIds);
+            _layers = new PoseLayerMixer(_bones, _boneIds, overlayIds);
             _controller.LayerChanged += OnLayerChanged;
             _automatic = new AutomaticActions(_controller);
+        }
+        private IPackageMotionSource SourceForPhase(string actionId, PackageActionPhase phase)
+        {
+            if (actionId == null || !_clips.TryGetValue(actionId, out var clips)) return _idle;
+            var source = phase == PackageActionPhase.Enter ? clips.Enter
+                : phase == PackageActionPhase.Exit ? clips.Exit : clips.Main;
+            return source ?? clips.Main;
         }
         private void OnLayerChanged(PackageActionLayer layer)
         {
@@ -137,9 +162,12 @@ namespace Katarune.Avatar
             var previousKey = BodyActionKey;
             var interrupted = MovementTransition;
             var previousId = state.ActionId;
-            var previousOneShot = previousId != null && state.Phase == PackageActionPhase.OneShot;
-            var continuous = state.InstanceId == lane.CurrentInstanceId && (state.Phase == lane.Phase
-                || (state.Phase == PackageActionPhase.Enter && lane.Phase == PackageActionPhase.Loop));
+            var previousPhase = state.Phase;
+            var previousBlendComplete = _layers[0].Seconds <= 0f || _layers[0].Time >= _layers[0].Seconds;
+            var sameInstance = state.InstanceId == lane.CurrentInstanceId;
+            var timing = _clips.GetValueOrDefault(lane.CurrentActionId ?? previousId ?? "")?.Interaction;
+            var continuous = sameInstance && (state.Phase == lane.Phase
+                || (timing == null && state.Phase == PackageActionPhase.Enter && lane.Phase == PackageActionPhase.Loop));
             if (layer == PackageActionLayer.Body && !continuous)
             {
                 AccessoryChange++;
@@ -156,8 +184,7 @@ namespace Katarune.Avatar
             }
             state.ActionId = lane.CurrentActionId; state.Phase = lane.Phase;
             state.InstanceId = lane.CurrentInstanceId;
-            // Authored enter/loop clips already meet at the boundary. Preserve
-            // their motion instead of starting another frozen-pose fade.
+            // Legacy clips already meet at the boundary. NPC clips overlap instead.
             if (continuous) { Changed?.Invoke(); return; }
             if (lane.CurrentActionId != null)
             {
@@ -166,28 +193,53 @@ namespace Katarune.Avatar
                     for (var i = 0; i < _bones.Count; i++) state.Cache[i] = additive ? Quaternion.identity : _bones[i].localRotation;
                 state.Additive = additive; state.Seconds = lane.BlendSeconds;
             }
-            // Stage takes the last displayed pose, including an interrupted blend.
-            // World keeps the authored transition graph and per-pair timing.
-            if (_stage || (_package?.programActionIds != null &&
+            // Stage and non-program actions still use live dual-clip blending when both
+            // sides are native clips and no prior blend was interrupted mid-way.
+            var nonProgram = _package?.programActionIds != null &&
                 ((previousId != null && !_package.programActionIds.Contains(previousId)) ||
-                 (state.ActionId != null && !_package.programActionIds.Contains(state.ActionId)))))
-            {
-                state.Seconds = StageMotion.BlendSeconds;
-                if (layer == PackageActionLayer.Body) { _timedBlend = false; _outgoing = null; }
-            }
-            else if (layer == PackageActionLayer.Body && _original)
+                 (state.ActionId != null && !_package.programActionIds.Contains(state.ActionId)));
+            var stageStyle = _stage || nonProgram;
+            var usePoseBlend = stageStyle;
+            float? authored = timing == null ? null : lane.CurrentActionId == null ? timing.returnBlend
+                : !sameInstance ? timing.startBlend : lane.Phase == PackageActionPhase.Loop ? timing.loopBlend : timing.exitBlend;
+            if (layer == PackageActionLayer.Body && _original)
             {
                 var from = interrupted ?? previousKey;
-                state.Seconds = MotionDefaults.Current.BlendSeconds(from, BodyActionKey);
-                // Package-only performances (sitting, showcases) remain on the action lane.
-                _timedBlend = !(_locomotion.Contains(from) && _locomotion.Contains(BodyActionKey)) &&
-                    MotionDefaults.Current.TryBlend(from, BodyActionKey, out _) && state.Seconds > 0f;
-                _outgoing = _timedBlend ? previousId == null ? _idle : _clips[previousId].Main : null;
-                _outgoingOneShot = previousOneShot;
+                var prevSource = SourceForPhase(previousId, previousPhase);
+                var nextSource = SourceForPhase(state.ActionId, state.Phase);
+                var nativePair = previousBlendComplete &&
+                    NativePackageMotionSampler.IsNative(prevSource) &&
+                    NativePackageMotionSampler.IsNative(nextSource);
+                if (stageStyle || authored.HasValue)
+                {
+                    state.Seconds = authored ?? StageMotion.BlendSeconds;
+                    _timedBlend = nativePair && state.Seconds > 0f;
+                    if (_timedBlend) usePoseBlend = false;
+                }
+                else
+                {
+                    state.Seconds = MotionDefaults.Current.BlendSeconds(from, BodyActionKey);
+                    // Package-only performances (sitting, showcases) remain on the action lane.
+                    _timedBlend = !(_locomotion.Contains(from) && _locomotion.Contains(BodyActionKey)) &&
+                        MotionDefaults.Current.TryBlend(from, BodyActionKey, out _) && state.Seconds > 0f && nativePair;
+                }
+                _outgoing = _timedBlend ? prevSource : null;
+                _outgoingOneShot = previousId != null && previousPhase != PackageActionPhase.Loop;
                 _outgoingTime = _sampledBodyTime;
+                _phaseMix = _timedBlend && timing != null && sameInstance && previousPhase == PackageActionPhase.Enter &&
+                    lane.Phase == PackageActionPhase.Loop;
+                if (_phaseMix)
+                {
+                    _outgoingTime = prevSource.Duration * timing.loopAt;
+                    _phaseStart = nextSource.Duration * timing.loopOffset;
+                }
             }
-            Array.Copy(state.Cache, state.From, state.Cache.Length); state.Time = 0f;
-            Array.Copy(state.Positions, state.FromPositions, state.Positions.Length);
+            else if (usePoseBlend || authored.HasValue)
+            {
+                state.Seconds = authored ?? StageMotion.BlendSeconds;
+                if (layer == PackageActionLayer.Body) { _timedBlend = false; _outgoing = null; }
+            }
+            _layers.BeginTransition(layer, returnToIdle: usePoseBlend && previousId != null && state.ActionId == null);
             _automatic.Postpone(); Changed?.Invoke();
         }
         public AvatarActionRequestResult RequestAction(AvatarPresetAction action) => RequestAction(AvatarActionIds.FromPreset(action));
@@ -203,7 +255,7 @@ namespace Katarune.Avatar
             var carryPhase = !_stage && Gait != null && _profile.Gait(actionId) != null &&
                 _controller.Phase == PackageActionPhase.Loop && actionId != _controller.CurrentActionId;
             var phase = carryPhase ? GaitPhase : 0f;
-            _controller.Request(actionId, waitForExit: !_stage);
+            _controller.Request(actionId, waitForExit: !_stage || _original);
             if (carryPhase && _controller.CurrentActionId == actionId)
                 _controller.Lane(PackageActionLayer.Body).MatchLoopPhase(phase);
             return new AvatarActionRequestResult(AvatarActionRequestOutcome.Started);
@@ -262,13 +314,14 @@ namespace Katarune.Avatar
                 var sample = _controller.Time;
                 _sampledBodyTime = sample;
                 _locomotion?.Reset();
-                if (MixTimed(source, sample)) mixedGaits = true;
+                if (MixTimed(source, sample, deltaTime)) mixedGaits = true;
                 else if (!MixIndependentMotion(source, sample, deltaTime))
                 {
                     AccessorySamples.Clear();
                     if (!_mirrorBody) AddAccessory(source, sample, 1f);
                     if (!_mirrorBody || NativeSampler == null || !NativeSampler.SampleMirrored(source, sample, _target))
                         source.Sample(sample, _target, AnimationTracks);
+                    NativeSampler?.PrimeAuxiliary(BodyActionKey ?? "idle");
                 }
                 // A live gait crossfade already includes its outgoing pose.
                 else mixedGaits = _previousGait != null;
@@ -278,12 +331,13 @@ namespace Katarune.Avatar
                 _locomotion?.Reset();
                 var time = (float)(_idleTime % _idlePeriod);
                 _sampledBodyTime = time;
-                if (MixTimed(_idle, time)) mixedGaits = true;
+                if (MixTimed(_idle, time, deltaTime)) mixedGaits = true;
                 else if (!MixIndependentMotion(_idle, time, deltaTime))
                 {
                     AccessorySamples.Clear();
                     AddAccessory(_idle, time, 1f);
                     _idle.Sample(time, _target, AnimationTracks);
+                    NativeSampler?.PrimeAuxiliary("idle");
                 }
             }
             else FixedIdlePose.Default.Apply(_target);
@@ -341,13 +395,15 @@ namespace Katarune.Avatar
             var lane = _controller.Lane(layer);
             _layers.Capture();
             Clips clips = null;
+            var includeAuxiliary = false;
             if (lane.CurrentActionId != null)
             {
                 clips = _clips[lane.CurrentActionId];
                 var source = lane.Phase == PackageActionPhase.Enter ? clips.Enter : lane.Phase == PackageActionPhase.Exit ? clips.Exit : clips.Main;
+                includeAuxiliary = NativePackageMotionSampler.HasAuxiliary(source);
                 source.Sample(lane.Time, _target, AnimationTracks);
             }
-            _layers.ApplyOverlay(layer, deltaTime, clips != null, clips?.Reference);
+            _layers.ApplyOverlay(layer, deltaTime, clips != null, clips?.Reference, includeAuxiliary);
         }
         public void Dispose()
         {

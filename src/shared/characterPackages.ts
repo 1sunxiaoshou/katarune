@@ -119,7 +119,7 @@ const manifestFields = {
       "人格设定过长或包含不支持的控制字符。",
     )
     .optional(),
-  portrait: path,
+  portrait: path.optional(),
   thumbnail: path.optional(),
   model: path,
 };
@@ -207,6 +207,45 @@ const originalMotionSchema = z.strictObject({
     .length(3).refine(events => new Set(events.map(event => event.clip)).size === 3),
 });
 
+const optionKey = z.string().regex(/^[a-z][A-Za-z0-9_-]{0,47}$/);
+const optionFields = { key: optionKey, name: text(80) };
+const toggleOption = z.strictObject({ ...optionFields, type: z.literal("boolean"), default: z.boolean() });
+const choiceOption = z.strictObject({
+  ...optionFields, type: z.literal("enum"), default: optionKey,
+  choices: z.array(z.strictObject({ value: optionKey, name: text(80) })).min(2).max(32),
+});
+export const packageOptionsSchema = z.array(z.discriminatedUnion("type", [toggleOption, choiceOption]))
+  .max(32).superRefine((options, ctx) => {
+    const keys = new Set<string>();
+    for (const [i, option] of options.entries()) {
+      if (keys.has(option.key)) ctx.addIssue({ code: "custom", path: [i, "key"], message: "形象选项标识重复。" });
+      keys.add(option.key);
+      if (option.type !== "enum") continue;
+      const choices = new Set(option.choices.map(c => c.value));
+      if (choices.size !== option.choices.length || !choices.has(option.default))
+        ctx.addIssue({ code: "custom", path: [i, "choices"], message: "候选值须唯一并包含默认值。" });
+    }
+  });
+export type PackageOption = z.infer<typeof packageOptionsSchema>[number];
+export function acceptsOption(option: PackageOption, value: unknown): value is boolean | string {
+  return option.type === "boolean" ? typeof value === "boolean" : option.choices.some(c => c.value === value);
+}
+export const selectedPackageOptionsSchema = z.array(z.discriminatedUnion("type", [
+  toggleOption.extend({ value: z.boolean() }), choiceOption.extend({ value: optionKey }),
+])).max(32);
+export type SelectedPackageOptions = z.infer<typeof selectedPackageOptionsSchema>;
+
+const fraction = z.number().positive().max(1);
+const transitionSeconds = z.number().min(0).max(2);
+const interactionTiming = z.strictObject({
+  startBlend: transitionSeconds.positive(), returnAt: fraction, returnBlend: transitionSeconds,
+  loopAt: fraction.optional(), loopBlend: transitionSeconds.optional(), loopOffset: z.number().min(0).lt(1).optional(),
+  exitBlend: transitionSeconds.optional(), exitOffset: z.number().min(0).lt(1).optional(),
+}).refine(t => {
+  const fields = [t.loopAt, t.loopBlend, t.loopOffset, t.exitBlend, t.exitOffset];
+  return fields.every(v => v === undefined) || (fields.every(v => v !== undefined) && t.exitOffset! < t.returnAt);
+}, "循环过渡须同时声明入场、循环与退出参数");
+
 export const characterPackageManifestSchema = z.strictObject({
   ...manifestFields,
   formatVersion: z.literal(4),
@@ -216,15 +255,20 @@ export const characterPackageManifestSchema = z.strictObject({
     modelSha256: z.string().regex(/^[a-f0-9]{64}$/),
     standingRootY: z.number().min(0).max(.12).optional(),
     motion: originalMotionSchema.optional(),
+    interactiveActions: z.array(actionKey).max(64).optional(),
+    interactionTimings: z.record(actionKey, interactionTiming).refine(v => Object.keys(v).length <= 64).optional(),
   }).optional(),
   bodyType: bodyTypeSchema.optional(),
   body: bodyProfileSchema.optional(),
   entrance: actionKey.optional(),
+  options: packageOptionsSchema.optional(),
   actions: z.array(packageActionSchema).max(256),
   ...packageExpressionFields,
   idle: z.strictObject({ base: actionKey.optional(), variations: z.array(actionKey).max(32).optional() }).optional(),
   bindings: actionBindingsSchema.optional(),
 }).superRefine((manifest, context) => {
+  if (manifest.options?.length && !manifest.native)
+    context.addIssue({ code: "custom", path: ["options"], message: "形象选项需要原生 Prefab 支持。" });
   if (manifest.native && (!manifest.bodyType || !manifest.model.endsWith(".prefab.bundle")))
     context.addIssue({ code: "custom", path: ["native"], message: "原生角色需要体型和 Prefab 模型。" });
   const actions = new Map<string, typeof manifest.actions[number]>();
@@ -279,7 +323,7 @@ export const characterPackageSchema = z.strictObject({
   id: packageIdSchema,
   builtin: z.boolean(),
   manifest: characterPackageManifestSchema,
-  portraitAssetId: z.uuid(),
+  portraitAssetId: z.uuid().nullable(),
   thumbnailAssetId: z.uuid().nullable(),
   actions: z.array(
     z.strictObject({
@@ -300,6 +344,10 @@ export const packageBindSchema = z.strictObject({
   packageId: packageIdSchema,
 });
 export type PackageBindRequest = z.infer<typeof packageBindSchema>;
+export const setPackageOptionSchema = packageBindSchema.extend({
+  key: optionKey, value: z.union([z.boolean(), optionKey, z.null()]),
+});
+export type SetPackageOptionRequest = z.infer<typeof setPackageOptionSchema>;
 export const packageImportRequestSchema = z.strictObject({
   requestId: z.uuid(),
 });
@@ -320,6 +368,8 @@ export const PACKAGE_CHANNELS = {
   cancel: "character-packages:cancel",
   remove: "character-packages:delete",
   bind: "character-packages:bind",
+  options: "character-packages:options",
+  setOption: "character-packages:set-option",
   progress: "character-packages:progress",
 } as const;
 
@@ -339,11 +389,12 @@ export interface RuntimeCharacterPackage {
   prefab?: boolean;
   bodyType?: BodyType;
   originalMotionJson?: string;
+  options?: { key: string; value: string }[];
   entrance?: string;
   programActionIds?: string[];
   body?: CharacterPackageManifest["body"];
   idle: { base?: string; variations: string[] };
-  actions: Array<CharacterPackage["actions"][number] & { playback: ActionPlayback & RuntimeBundleHashes }>;
+  actions: Array<CharacterPackage["actions"][number] & { playback: ActionPlayback & RuntimeBundleHashes & { interaction?: z.infer<typeof interactionTiming> } }>;
   bindings: { role: string; actionId: string }[];
 }
 

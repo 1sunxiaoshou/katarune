@@ -3,12 +3,12 @@ import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { BookOpenIcon, NotebookPenIcon, UsersIcon, BookTextIcon, PlusIcon, CircleAlertIcon } from "lucide-react";
 import type { MemoryDiaryState, MemoryEntry, MemoryKind, MemoryList } from "../../../shared/memory";
 import { diaryFailureMessage } from "../../../shared/memory";
-import { assetUrl } from "../../../shared/ipc";
+import { CharacterImage } from "../characters/CharacterImage";
 import { useCharacterSession } from "../characters/CharacterSessionProvider";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar } from "@/components/ui/avatar";
 import { SearchInput } from "@/components/search-input";
 import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
@@ -42,10 +42,10 @@ function LoadingHint({ reading = false }: { reading?: boolean }) {
 
 export function MemoryPage({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { activeCharacter } = useCharacterSession();
-  return <MemoryWorkspace key={activeCharacter.id} characterId={activeCharacter.id} characterName={activeCharacter.name} portraitAssetId={activeCharacter.packageThumbnailAssetId ?? activeCharacter.packagePortraitAssetId ?? null} onClose={onClose} />;
+  return <MemoryWorkspace key={activeCharacter.id} characterId={activeCharacter.id} characterName={activeCharacter.name} thumbnailAssetId={activeCharacter.packageThumbnailAssetId ?? null} onClose={onClose} />;
 }
 
-function MemoryWorkspace({ characterId, characterName, portraitAssetId, onClose }: { characterId: string; characterName: string; portraitAssetId: string | null; onClose: () => void }): React.JSX.Element {
+function MemoryWorkspace({ characterId, characterName, thumbnailAssetId, onClose }: { characterId: string; characterName: string; thumbnailAssetId: string | null; onClose: () => void }): React.JSX.Element {
   const [kind, setKind] = useState<MemoryKind>("diary");
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
@@ -131,7 +131,12 @@ function MemoryWorkspace({ characterId, characterName, portraitAssetId, onClose 
           <TabsIndicator className="settings-tabs-indicator" />
           {categories.map(item => <TabsTrigger key={item.kind} value={item.kind} disabled={editor !== null} className="z-[1] min-h-11 w-auto! justify-center px-3 data-active:bg-transparent! data-active:text-primary-foreground data-active:shadow-none! data-active:hover:text-primary-foreground md:w-full! md:justify-start dark:data-active:bg-transparent! dark:data-active:text-primary-foreground dark:data-active:hover:text-primary-foreground" data-testid={`memory-tab-${item.kind}`}><item.icon aria-hidden />{item.label}</TabsTrigger>)}
         </TabsList>
-        <div className="memory-owner" aria-label={`${characterName}的记忆`}><Avatar size="lg" className="after:border-0" aria-hidden="true">{portraitAssetId && <AvatarImage src={assetUrl(portraitAssetId)} alt="" />}<AvatarFallback>✦</AvatarFallback></Avatar><strong title={characterName}>{characterName}</strong></div>
+        <div className="memory-owner" aria-label={`${characterName}的记忆`}>
+          <Avatar size="lg" className="after:border-0" aria-hidden="true">
+            <CharacterImage className="size-full rounded-full object-cover" assetId={thumbnailAssetId} />
+          </Avatar>
+          <strong title={characterName}>{characterName}</strong>
+        </div>
       </aside>
       <TabsContent value={kind} className="memory-panel" data-kind={kind} aria-label={`${category.label}内容`}>
         {error && <div role="alert" className="memory-error flex min-w-0 items-start gap-2 text-sm text-destructive"><CircleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden /><p className="min-w-0 flex-1 break-words">{error}</p><Button variant="outline" size="sm" onClick={refresh}>重试</Button></div>}

@@ -1,3 +1,7 @@
+#if defined(MARIONETTE_NEW_SHINING) || defined(STOCKINGS_NEW_SHINING)
+    #include "CharacterShining.hlsl"
+#endif
+
 TEXTURE2D(_ShiningCustomIDMask_V2); SAMPLER(sampler_ShiningCustomIDMask_V2);
 
 float3 SparkleRandom(float2 cell)
@@ -74,7 +78,7 @@ float3 PackedSparkles(Surface input, float2 uv, float3 N, float3 H)
     return tint.rgb * tint.w * weight;
 }
 
-float3 Shining(Surface input, float2 uv, float3 mask, float3 N, float3 H)
+float3 Shining(Surface input, float2 uv, float3 mask, float4 packed, float3 N, float3 H)
 {
     float3 color = 0;
     if (_PackedSparkles > 0.5)
@@ -89,7 +93,13 @@ float3 Shining(Surface input, float2 uv, float3 mask, float3 N, float3 H)
             DetailUV(input, uv, _ShiningUVSwitch_V2), _ShiningTiling_V2, _ShiningDensity_V2, _ShiningSize_V2, dot(N, H));
     }
     else if (_UseCharacterShining > 0.5)
+    {
+#if defined(MARIONETTE_NEW_SHINING) || defined(STOCKINGS_NEW_SHINING)
+        color += CharacterShining(uv, packed, input.positionWS);
+#else
         color += mask.b * _ShiningColor.rgb * _ShiningIntensity
             * Sparkles(uv, _ShiningTiling, _ShiningDensity, _ShiningSize, dot(N, H));
+#endif
+    }
     return color;
 }

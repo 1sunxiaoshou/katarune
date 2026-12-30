@@ -336,7 +336,7 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
       author: string | null;
       license: string | null;
       builtinPath: string;
-      portraitAssetId: string;
+      portraitAssetId: string | null;
       thumbnailAssetId: string | null;
       newAssets: readonly ReadyAssetRegistration[];
     }): StoredAvatarModel => {
@@ -522,63 +522,6 @@ export function createCharacterAssetRepository(db: KataruneDatabase) {
         const candidates = action.resources.map((resource) => resource.assetId);
         tx.delete(avatarActions).where(eq(avatarActions.id, id)).run();
         return deleteUnreferencedAssets(tx, candidates);
-      }),
-
-    setCharacterCustomPortrait: (
-      characterId: string,
-      asset: ReadyAssetRegistration | null,
-    ): string[] =>
-      db.transaction((tx) => {
-        const current = tx
-          .select({
-            id: characters.id,
-            customPortraitAssetId: characters.customPortraitAssetId,
-            customThumbnailAssetId: characters.customThumbnailAssetId,
-          })
-          .from(characters)
-          .where(eq(characters.id, characterId))
-          .get();
-        if (!current) throw new Error(`Character "${characterId}" was not found.`);
-        const now = new Date();
-        if (asset) {
-          insertReadyAssets(tx, [asset], now);
-        }
-        tx.update(characters)
-          .set({
-            customPortraitAssetId: asset?.id ?? null,
-            updatedAt: now,
-          })
-          .where(eq(characters.id, characterId))
-          .run();
-        return deleteUnreferencedAssets(tx, [current.customPortraitAssetId]);
-      }),
-
-    setCharacterCustomThumbnail: (
-      characterId: string,
-      asset: ReadyAssetRegistration | null,
-    ): string[] =>
-      db.transaction((tx) => {
-        const current = tx
-          .select({
-            id: characters.id,
-            customThumbnailAssetId: characters.customThumbnailAssetId,
-          })
-          .from(characters)
-          .where(eq(characters.id, characterId))
-          .get();
-        if (!current) throw new Error(`Character "${characterId}" was not found.`);
-        const now = new Date();
-        if (asset) {
-          insertReadyAssets(tx, [asset], now);
-        }
-        tx.update(characters)
-          .set({
-            customThumbnailAssetId: asset?.id ?? null,
-            updatedAt: now,
-          })
-          .where(eq(characters.id, characterId))
-          .run();
-        return deleteUnreferencedAssets(tx, [current.customThumbnailAssetId]);
       }),
   };
 }

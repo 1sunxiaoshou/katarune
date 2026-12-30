@@ -85,6 +85,16 @@ namespace Katarune.Avatar
             using var candidate = await StageAsync(package, presentation, token);
         }
 
+        public void UpdateOptions(AvatarOptionChange change)
+        {
+            if (State != AvatarRuntimeState.Ready || change?.options == null ||
+                !(Capabilities.Declaration is AvatarCharacterPackage package) || package.id != change.packageId ||
+                !package.prefab || !_active.RootTransform.TryGetComponent<PrefabEffects>(out var effects))
+                throw new InvalidOperationException("当前形象与选项不匹配。");
+            effects.ApplyOptions(change.options);
+            package.options = change.options;
+        }
+
         public Task UpdateActionAsync(AvatarActionChange change, CancellationToken token)
         {
             if (State != AvatarRuntimeState.Ready || !(_active?.Motion is PackageMotionInstance motion)

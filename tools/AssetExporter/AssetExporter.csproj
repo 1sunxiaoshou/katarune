@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AnimeStudioDir Condition="'$(AnimeStudioDir)' == ''">../../../AnimeStudio/bin</AnimeStudioDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="AnimeStudio" HintPath="$(AnimeStudioDir)/AnimeStudio.dll" />
+    <Reference Include="AnimeStudio.Utility" HintPath="$(AnimeStudioDir)/AnimeStudio.Utility.dll" />
+    <Reference Include="AnimeStudio.FBXWrapper" HintPath="$(AnimeStudioDir)/AnimeStudio.FBXWrapper.dll" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(AnimeStudioDir)/Newtonsoft.Json.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(AnimeStudioDir)/CNKeys.json" CopyToOutputDirectory="PreserveNewest" Link="CNKeys.json" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.FBXNative.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.FBXNative.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.Ooz.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.Ooz.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.ACL.MHY.dll" CopyToOutputDirectory="PreserveNewest" Link="x64/AnimeStudio.ACL.MHY.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.ACL.DB.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.ACL.DB.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.ACL.SR.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.ACL.SR.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.ACL.ZZZ.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.ACL.ZZZ.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.ACL.ZZZV2.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.ACL.ZZZV2.dll" />
+    <None Include="$(AnimeStudioDir)/AnimeStudio.PInvoke.dll" CopyToOutputDirectory="PreserveNewest" Link="AnimeStudio.PInvoke.dll" />
+    <None Include="$(AnimeStudioDir)/Texture2DDecoderNative.dll" CopyToOutputDirectory="PreserveNewest" Link="Texture2DDecoderNative.dll" />
+    <None Include="$(AnimeStudioDir)/libSkiaSharp.dll" CopyToOutputDirectory="PreserveNewest" Link="libSkiaSharp.dll" />
+  </ItemGroup>
+  <Target Name="CheckStudio" BeforeTargets="ResolveAssemblyReferences" Condition="!Exists('$(AnimeStudioDir)/AnimeStudio.dll')">
+    <Error Text="找不到 AnimeStudio.dll，请通过 -p:AnimeStudioDir=... 指定 AnimeStudio 的 bin 目录。" />
+  </Target>
+</Project>

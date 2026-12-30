@@ -11,9 +11,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/page-header";
-import type {
-  Character,
-} from "../../../shared/ipc";
 import type { PackageProgress } from "../../../shared/characterPackages";
 import { CharacterEditor, type CharacterSectionTab } from "./CharacterEditor";
 import { CharacterPortraitPanel } from "./CharacterPortraitPanel";
@@ -56,9 +53,6 @@ export function CharacterPage({
   if (controller.deleteCandidate !== null && controller.deleteCandidate !== presentedDelete) {
     setPresentedDelete(controller.deleteCandidate);
   }
-  const openAppearance = async (character: Character): Promise<void> => {
-    if (await controller.selectCharacter(character.id)) setActiveTab("appearance");
-  };
   useEffect(() => {
     if (!packageRequest || !selectedCharacter) return;
     const target = packageRequest.characterId ? controller.characters.find(c => c.id === packageRequest.characterId) : selectedCharacter;
@@ -104,22 +98,9 @@ export function CharacterPage({
                 controller.focusNameId === selectedCharacter.id
               }
               models={controller.models}
-              onClearPortrait={() =>
-                void controller.clearCharacterPortrait(selectedCharacter.id)
-              }
-              onClearThumbnail={() =>
-                void controller.clearCharacterThumbnail(selectedCharacter.id)
-              }
               onFocusNameHandled={controller.clearFocusName}
-              onInstallPackage={() => void controller.installPackage()}
               onRemovePackage={controller.removePackage}
               onBindPackage={(id) => void controller.bindPackage(selectedCharacter.id, id)}
-              onReplacePortrait={() =>
-                void controller.replaceCharacterPortrait(selectedCharacter.id)
-              }
-              onReplaceThumbnail={() =>
-                void controller.replaceCharacterThumbnail(selectedCharacter.id)
-              }
               onTabChange={setActiveTab}
               providers={controller.providers}
               onCharacterUpdated={controller.updateCharacter}
@@ -139,7 +120,6 @@ export function CharacterPage({
             onDeleteRequest={(character) =>
               void controller.requestCharacterDelete(character)
             }
-            onOpenAppearance={openAppearance}
             selectedId={selectedCharacter.id}
             scrollToId={controller.focusNameId}
             onSelect={(id) => void controller.selectCharacter(id)}
@@ -180,7 +160,7 @@ export function CharacterPage({
         onConfirm={controller.confirmCharacterDelete}
       />
       <Dialog
-        open={controller.importTask !== null && (importSteps.length > 0 || importOutcome !== null)}
+        open={controller.importingCharacter && (importSteps.length > 0 || importOutcome !== null)}
         onOpenChange={(open) => {
           if (!open && importOutcome) controller.dismissImport();
         }}
@@ -194,8 +174,7 @@ export function CharacterPage({
             <DialogTitle>
               {importOutcome?.kind === "failed" ? "导入失败"
                 : importOutcome?.kind === "cancelled" ? "已取消导入"
-                : controller.importTask === "package" ? "正在安装人物包"
-                  : "正在导入角色"}
+                : "正在导入角色"}
             </DialogTitle>
             <DialogDescription className="sr-only">显示导入步骤与当前状态。</DialogDescription>
           </DialogHeader>

@@ -104,6 +104,34 @@ describe("application body library", () => {
     expect(() => assemble({ actions: [{ ...action, playback: { ...action.playback, layer: "upperBody" } }] })).toThrow();
   });
 
+  it("provides 19 interactive actions for loli and lady and filters by native.interactiveActions", async () => {
+    const full = await loadBodyLibrary(root);
+    for (const bodyType of ["loli", "lady"] as const) {
+      const runtime = assemble({ bodyType }, full);
+      const interactions = runtime.actions.filter(a => !runtime.programActionIds?.includes(a.id));
+      expect(interactions).toHaveLength(19);
+      expect(interactions.some(a => a.key === "akimbo")).toBe(true);
+      expect(interactions.some(a => a.key === "read")).toBe(false);
+    }
+    const native = {
+      packageId: randomUUID(), platform: "StandaloneWindows64", modelSha256: "2".repeat(64),
+      interactiveActions: ["greet", "akimbo"],
+    };
+    const filtered = assemble({ bodyType: "loli", model: "avatar/model.prefab.bundle", native }, full);
+    const interactions = filtered.actions.filter(a => !filtered.programActionIds?.includes(a.id));
+    expect(interactions.map(a => a.key)).toEqual(["greet", "akimbo"]);
+    expect(filtered.grants.actions).toEqual(["greet", "akimbo"]);
+    const timing = { startBlend: .25, loopAt: .8, loopBlend: .2, loopOffset: .05,
+      exitBlend: .4, exitOffset: 0, returnAt: .9, returnBlend: .25 };
+    const withTiming = (value: unknown) => assemble({ bodyType: "loli", model: "avatar/model.prefab.bundle",
+      native: { ...native, interactionTimings: { akimbo: value } } }, full);
+    const timed = withTiming(timing);
+    expect(timed.actions.find(a => a.key === "akimbo")?.playback.interaction).toEqual(timing);
+    expect(timed.actions.find(a => a.key === "greet")?.playback.interaction).toBeUndefined();
+    expect(() => withTiming({ ...timing, loopAt: 1.1 })).toThrow();
+    expect(() => withTiming({ ...timing, exitOffset: .95 })).toThrow();
+  });
+
   it("publishes a complete update, rejects broken files and preserves a running snapshot", async () => {
     const temp = await mkdtemp(join(tmpdir(), "katarune-bodies-"));
     try {

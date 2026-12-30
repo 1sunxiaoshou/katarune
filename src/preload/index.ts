@@ -7,16 +7,18 @@ import {
 import { mcpApi } from "./mcp";
 import { liveApi } from "./live";
 import { APP_UPDATE_CHANNELS, appUpdateStateSchema, type AppUpdateState } from "../shared/appUpdates";
-import { PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema, type PackageBindRequest, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema, type PackageProgress } from "../shared/characterPackages";
+import {
+  PACKAGE_CHANNELS, packageListSchema, packageIdRequestSchema, characterPackageSchema, packageBindSchema,
+  type PackageBindRequest, packageImportRequestSchema, packageImportResultSchema, packageProgressSchema,
+  type PackageProgress, selectedPackageOptionsSchema, setPackageOptionSchema, type SetPackageOptionRequest,
+} from "../shared/characterPackages";
 import {
   CHARACTER_ASSET_CHANNELS,
   actionScopeSchema, toggleActionSchema, actionLibrarySchema, avatarActionSchema,
   actionImportFileKindSchema, importActionPackRequestSchema, importSingleActionRequestSchema, pickActionImportFileResultSchema, avatarActionListSchema,
   type ActionScope, type ToggleAction, type ActionImportFileKind, type ImportActionPackRequest, type ImportSingleActionRequest,
-  characterAssetCharacterRequestSchema,
   characterExportRequestSchema,
   characterImportRequestSchema,
-  type CharacterAssetCharacterRequest,
   type CharacterExportRequest,
   type CharacterImportRequest,
 } from "../shared/characterAssets";
@@ -57,7 +59,6 @@ import {
   deleteThreadMessagesRequestSchema,
   exportCharacterResultSchema,
   importCharacterResultSchema,
-  replaceCharacterImageResultSchema,
   initializeThreadResponseSchema,
   initializeThreadRequestSchema,
   type InitializeThreadRequest,
@@ -170,6 +171,10 @@ const api: KataruneApi = Object.freeze({
   cancelCharacterPackageImport: (value: { requestId: string }) => invokeValidated(PACKAGE_CHANNELS.cancel, operationSuccessSchema, packageImportRequestSchema.parse(value)),
   deleteCharacterPackage: (value: { id: string }) => invokeValidated(PACKAGE_CHANNELS.remove, operationSuccessSchema, packageIdRequestSchema.parse(value)),
   bindCharacterPackage: (value: PackageBindRequest) => invokeValidated(PACKAGE_CHANNELS.bind, characterSchema, packageBindSchema.parse(value)),
+  getCharacterPackageOptions: (value: PackageBindRequest) =>
+    invokeValidated(PACKAGE_CHANNELS.options, selectedPackageOptionsSchema, packageBindSchema.parse(value)),
+  setCharacterPackageOption: (value: SetPackageOptionRequest) =>
+    invokeValidated(PACKAGE_CHANNELS.setOption, operationSuccessSchema, setPackageOptionSchema.parse(value)),
   onCharacterPackageProgress: (listener: (value: PackageProgress) => void) => {
     const handle = (_event: Electron.IpcRendererEvent, value: unknown) => { const parsed = packageProgressSchema.safeParse(value); if (parsed.success) listener(parsed.data); };
     ipcRenderer.on(PACKAGE_CHANNELS.progress, handle); return () => { ipcRenderer.removeListener(PACKAGE_CHANNELS.progress, handle); };
@@ -181,10 +186,6 @@ const api: KataruneApi = Object.freeze({
   pickActionImportFile: (kind: ActionImportFileKind) => invokeValidated(CHARACTER_ASSET_CHANNELS.pickActionFile, pickActionImportFileResultSchema, actionImportFileKindSchema.parse(kind)),
   importSingleAvatarAction: (request: ImportSingleActionRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importSingleAction, avatarActionSchema, importSingleActionRequestSchema.parse(request)),
   importAvatarActionPack: (request: ImportActionPackRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importActionPack, avatarActionListSchema, importActionPackRequestSchema.parse(request)),
-  replaceCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replacePortrait, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
-  clearCharacterPortrait: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.clearPortrait, characterSchema, characterAssetCharacterRequestSchema.parse(request)),
-  replaceCharacterThumbnail: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.replaceThumbnail, replaceCharacterImageResultSchema, characterAssetCharacterRequestSchema.parse(request)),
-  clearCharacterThumbnail: (request: CharacterAssetCharacterRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.clearThumbnail, characterSchema, characterAssetCharacterRequestSchema.parse(request)),
   importCharacterFromPackage: (request: CharacterImportRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.importCharacter, importCharacterResultSchema, characterImportRequestSchema.parse(request)),
   cancelCharacterPackageFileImport: (request: CharacterImportRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.cancelImport, operationSuccessSchema, characterImportRequestSchema.parse(request)),
   exportCharacterToPackage: (request: CharacterExportRequest) => invokeValidated(CHARACTER_ASSET_CHANNELS.exportCharacter, exportCharacterResultSchema, characterExportRequestSchema.parse(request)),

@@ -7,6 +7,7 @@ import {
   packageIdRequestSchema,
   packageImportRequestSchema,
   packageBindSchema,
+  setPackageOptionSchema,
   type RuntimeCharacterPackage,
 } from "../../shared/characterPackages";
 import type { CharacterPackageService } from "../characters/characterPackageService";
@@ -78,6 +79,28 @@ export function registerCharacterPackageHandlers(
     });
   });
   diagnosticIpcMain.handle(PACKAGE_CHANNELS.list, () => service.list());
+  diagnosticIpcMain.handle(PACKAGE_CHANNELS.options, (_event, value: unknown) => {
+    const { characterId, packageId } = parseRequest(packageBindSchema, value);
+    return service.packageOptions(characterId, packageId);
+  });
+  diagnosticIpcMain.handle(PACKAGE_CHANNELS.setOption, (_event, value: unknown) => {
+    const change = parseRequest(setPackageOptionSchema, value);
+    return enqueue(async () => {
+      const { characterId, packageId } = change;
+      if (binding.has(characterId)) throw new OperationRejected("operation-in-progress");
+      const release = service.retain(packageId);
+      binding.add(characterId);
+      try {
+        const previous = avatar.activeActionsFor(characterId) ?? service.runtimeForCharacter(characterId);
+        const candidate = service.changeOption(previous, change);
+        await applyCharacterChange(db, avatar, characterId, previous, candidate,
+          () => db.setPackageOption(change), { options: true });
+      } finally {
+        binding.delete(characterId);
+        release();
+      }
+    });
+  });
   diagnosticIpcMain.handle(PACKAGE_CHANNELS.detail, (_event, value: unknown) =>
     service.detail(parseRequest(packageIdRequestSchema, value).id),
   );

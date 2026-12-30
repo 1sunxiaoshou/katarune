@@ -34,7 +34,6 @@ export {
   defaultCharacterConfigSchema,
   exportCharacterResultSchema,
   importCharacterResultSchema,
-  replaceCharacterImageResultSchema,
   updateCharacterRequestSchema,
 } from "./characters";
 export type {
@@ -46,7 +45,6 @@ export type {
   DefaultCharacterConfig,
   ExportCharacterResult,
   ImportCharacterResult,
-  ReplaceCharacterImageResult,
   UpdateCharacterRequest,
 } from "./characters";
 export {
@@ -700,6 +698,8 @@ export interface KataruneApi extends DiagnosticsApi, LiveApi, AgentToolsApi, Age
   cancelCharacterPackageImport(request: { requestId: string }): Promise<OperationSuccess>;
   deleteCharacterPackage(request: { id: string }): Promise<OperationSuccess>;
   bindCharacterPackage(request: import("./characterPackages").PackageBindRequest): Promise<Character>;
+  getCharacterPackageOptions(request: import("./characterPackages").PackageBindRequest): Promise<import("./characterPackages").SelectedPackageOptions>;
+  setCharacterPackageOption(request: import("./characterPackages").SetPackageOptionRequest): Promise<{ success: true }>;
   onCharacterPackageProgress(listener: (progress: import("./characterPackages").PackageProgress) => void): () => void;
   onOpenCharacterPackages(listener: (characterId: string | null) => void): () => void;
   prepareRealtimeAsr(request: import('./asr').RealtimeAsrRequest): Promise<import('./asr').AsrResult>;

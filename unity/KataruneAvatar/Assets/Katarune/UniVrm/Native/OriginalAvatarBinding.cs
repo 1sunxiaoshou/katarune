@@ -20,15 +20,114 @@ namespace Katarune.Avatar
         }
 
         [Serializable]
+        public struct ExpressionPhase
+        {
+            public float start;
+            public Shape[] shapes;
+
+            internal static int ActiveIndex(ExpressionPhase[] phases, float seconds)
+            {
+                if (phases != null)
+                    for (int i = phases.Length - 1; i >= 0; i--)
+                        if (seconds >= phases[i].start) return i;
+                return -1;
+            }
+        }
+
+        [Serializable]
         public struct Pair
         {
             public string action;
             public AnimationClip auxiliary;
             public AnimationClip replacement;
+            public AnimationClip adjust;
+            public AnimationClip adjustAuxiliary;
             public float period;
             public Shape[] shapes;
             public bool authoredGaze;
+            public ExpressionPhase[] expressions;
         }
+
+        [Serializable]
+        public struct SpeedChange
+        {
+            public string action;
+            public float time, value;
+        }
+
+        [Serializable]
+        public sealed class SpeedLayer
+        {
+            public string parameter;
+            public float speed, defaultValue, duration, sampleRate;
+            public SpeedChange[] changes;
+            public PrefabProps.BoneTrack[] tracks;
+            [NonSerialized] private string _action;
+            [NonSerialized] private ulong _sequence;
+            [NonSerialized] private double _origin, _phase;
+
+            internal void Validate(Transform skeleton, Transform hips)
+            {
+                if (string.IsNullOrWhiteSpace(parameter) || !float.IsFinite(speed + defaultValue + duration) ||
+                    !(speed > 0 && defaultValue >= 0 && duration > 0 && sampleRate > 0 && sampleRate <= 240) ||
+                    duration * sampleRate > 65535 || tracks == null || tracks.Length == 0 || tracks.Length > 256 ||
+                    changes == null || changes.Length > 2048)
+                    throw new InvalidDataException("附加动画层时钟无效。");
+                var last = new Dictionary<string, float>(StringComparer.Ordinal);
+                foreach (var c in changes)
+                {
+                    if (string.IsNullOrEmpty(c.action) || !float.IsFinite(c.value + c.time) || c.value < 0 || c.time < 0 ||
+                        last.TryGetValue(c.action, out var t) && c.time < t)
+                        throw new InvalidDataException("附加动画层参数无效。");
+                    last[c.action] = c.time;
+                }
+                foreach (var track in tracks)
+                {
+                    if (track == null || !track.target || hips.IsChildOf(track.target))
+                        throw new InvalidDataException("附加动画层不能覆盖角色根节点。");
+                    track.Validate(skeleton, Mathf.RoundToInt(duration * sampleRate) + 1);
+                }
+            }
+
+            // Only authored speed changes follow action time. The base layer keeps
+            // running when the body enters another phase or wraps its own loop.
+            internal float Sample(string action, float seconds, ulong sequence, float delta)
+            {
+                var hasChanges = false;
+                if (!string.IsNullOrEmpty(action) && float.IsFinite(seconds))
+                    foreach (var change in changes)
+                        if (change.action == action) { hasChanges = true; break; }
+                if (!hasChanges)
+                {
+                    _action = null;
+                    _phase += (double)speed * defaultValue * Math.Max(0f, delta);
+                }
+                else
+                {
+                    if (_action != action || _sequence != sequence)
+                    {
+                        _origin = _phase;
+                        _action = action;
+                        _sequence = sequence;
+                    }
+                    double integrated = 0;
+                    float previous = 0, rate = defaultValue;
+                    foreach (var change in changes)
+                    {
+                        if (change.action != action || change.time > seconds) continue;
+                        integrated += (double)(change.time - previous) * rate;
+                        previous = change.time;
+                        rate = change.value;
+                    }
+                    _phase = _origin + speed * (integrated + (double)Math.Max(0, seconds - previous) * rate);
+                }
+                _phase %= duration;
+                PrefabProps.BoneTrack.SampleAll(tracks, (float)_phase, duration, sampleRate);
+                return (float)_phase;
+            }
+        }
+
+        public SpeedLayer[] speedLayers = Array.Empty<SpeedLayer>();
 
         [Serializable]
         internal struct VrmaBone
@@ -42,6 +141,7 @@ namespace Katarune.Avatar
         public UnityEngine.Avatar avatar;
         public Transform skeleton;
         public string[] paths;
+        public string[] adjustPaths;
         public Pair[] pairs;
         public string bodyType;
 
@@ -108,6 +208,10 @@ namespace Katarune.Avatar
                 paths == null || paths.Length > 1024 || paths.Distinct().Count() != paths.Length ||
                 pairs == null || pairs.Length > 288 || pairs.Select(p => p.action).Distinct().Count() != pairs.Length)
                 throw new InvalidDataException("原始 Avatar 绑定无效。");
+            if (speedLayers is { Length: > 32 } || speedLayers?.Any(layer => layer == null) == true)
+                throw new InvalidDataException("附加动画层配置无效。");
+            if (speedLayers != null)
+                foreach (var layer in speedLayers) layer.Validate(skeleton, human.Hips);
             // Older packages have no VRMA calibration. Never accept a partial one.
             if (vrmaPose is { Length: > 0 })
             {
@@ -126,19 +230,55 @@ namespace Katarune.Avatar
                 if (!bone || bone == skeleton || !bone.IsChildOf(skeleton) || human.TryGetBoneForTransform(bone, out _))
                     throw new InvalidDataException("辅骨路径缺失或覆盖人体骨骼：" + path);
             }
+            if (adjustPaths is { Length: > 0 })
+            {
+                if (adjustPaths.Length > 1024 || adjustPaths.Distinct().Count() != adjustPaths.Length)
+                    throw new InvalidDataException("姿态修正辅骨路径无效。");
+                foreach (var path in adjustPaths)
+                {
+                    var bone = string.IsNullOrWhiteSpace(path) ? null : skeleton.Find(path);
+                    if (!bone || bone == skeleton || !bone.IsChildOf(skeleton) || human.TryGetBoneForTransform(bone, out _))
+                        throw new InvalidDataException("姿态修正辅骨路径缺失或覆盖人体骨骼：" + path);
+                }
+            }
+            static bool InvalidShapes(Shape[] shapes) => shapes is { Length: > 256 } || shapes != null &&
+                (shapes.Select(s => s.name).Distinct().Count() != shapes.Length ||
+                 shapes.Any(s => string.IsNullOrWhiteSpace(s.name) || s.name.Length > 128 ||
+                     s.weight == null || s.weight.length is < 1 or > 36000 ||
+                     s.weight.keys.Any(k => !float.IsFinite(k.time) || !float.IsFinite(k.value) ||
+                         float.IsNaN(k.inTangent) || float.IsNaN(k.outTangent))));
+
             foreach (var pair in pairs)
-                if (string.IsNullOrWhiteSpace(pair.action) || !pair.auxiliary ||
-                    pair.shapes is { Length: > 256 } || pair.shapes != null &&
-                    (pair.shapes.Select(s => s.name).Distinct().Count() != pair.shapes.Length ||
-                     pair.shapes.Any(s => string.IsNullOrWhiteSpace(s.name) || s.name.Length > 128 ||
-                         s.weight == null || s.weight.length is < 1 or > 36000 ||
-                         s.weight.keys.Any(k => !float.IsFinite(k.time) || !float.IsFinite(k.value)))) ||
+            {
+                var previous = -1f;
+                if (pair.expressions is { Length: > 0 })
+                {
+                    if (pair.expressions.Length > 128) throw new InvalidDataException("表情分段过多：" + pair.action);
+                    foreach (var phase in pair.expressions)
+                    {
+                        if (!float.IsFinite(phase.start) || phase.start < 0f || phase.start <= previous || phase.start >= pair.period ||
+                            phase.shapes == null || InvalidShapes(phase.shapes) ||
+                            pair.shapes != null && phase.shapes.Select(s => s.name).Intersect(pair.shapes.Select(s => s.name)).Any())
+                            throw new InvalidDataException("表情分段无效：" + pair.action);
+                        previous = phase.start;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(pair.action) || (!pair.auxiliary && !pair.adjust && !pair.adjustAuxiliary) ||
+                    InvalidShapes(pair.shapes) ||
                     pair.replacement && (pair.replacement.legacy || !pair.replacement.isHumanMotion ||
-                        pair.replacement.events.Length != 0 || pair.replacement.frameRate != pair.auxiliary.frameRate ||
-                        !CoversPeriod(pair.replacement, pair.period) || !CoversPeriod(pair.auxiliary, pair.period)) ||
-                    pair.auxiliary.legacy || pair.auxiliary.humanMotion || pair.auxiliary.events.Length != 0 ||
-                    !float.IsFinite(pair.period) || pair.period < 0 || pair.period > pair.auxiliary.length + 0.001f)
+                        pair.replacement.events.Length != 0 ||
+                        (pair.auxiliary && pair.replacement.frameRate != pair.auxiliary.frameRate) ||
+                        !CoversPeriod(pair.replacement, pair.period) ||
+                        (pair.auxiliary && !CoversPeriod(pair.auxiliary, pair.period))) ||
+                    pair.auxiliary && (pair.auxiliary.legacy || pair.auxiliary.humanMotion || pair.auxiliary.events.Length != 0 ||
+                        pair.period > pair.auxiliary.length + 0.001f) ||
+                    pair.adjust && (pair.adjust.legacy || !pair.adjust.isHumanMotion || pair.adjust.events.Length != 0 ||
+                        !CoversPeriod(pair.adjust, pair.period)) ||
+                    pair.adjustAuxiliary && (pair.adjustAuxiliary.legacy || pair.adjustAuxiliary.humanMotion ||
+                        pair.adjustAuxiliary.events.Length != 0 || !CoversPeriod(pair.adjustAuxiliary, pair.period)) ||
+                    !float.IsFinite(pair.period) || pair.period < 0)
                     throw new InvalidDataException("辅骨动作无效：" + pair.action);
+            }
         }
     }
 }

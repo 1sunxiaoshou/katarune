@@ -7,6 +7,7 @@ const modelInfo = z.object({
   sha256: z.string().length(64),
   sources: z.array(z.string()),
   channels: z.array(z.string()),
+  auxiliaryActions: z.array(z.string()).optional(),
 });
 const index = z.int().nonnegative();
 const expression = z.object({
@@ -53,8 +54,8 @@ async function inspectModel(file, errors, infoFile) {
 export async function preflight(runtime, errors, infoFile) {
   const { grants, expressions } = runtime;
   const allowed = runtime.actions.filter(a => grants.actions.includes(a.key));
-  let sources = [], channels = [];
-  try { if (runtime.model) ({ sources, channels } = await inspectModel(runtime.model, errors, infoFile)); }
+  let sources = [], channels = [], modelSha256;
+  try { if (runtime.model) ({ sources, channels, sha256: modelSha256 } = await inspectModel(runtime.model, errors, infoFile)); }
   catch (error) { errors.push("模型检查失败 " + error.message); }
   const used = new Set();
   const bindings = expressions.map(({ key, source }) => {
@@ -65,6 +66,7 @@ export async function preflight(runtime, errors, infoFile) {
   });
   return {
     ok: !errors.length, errors, bindings, channels, sources,
+    ...(modelSha256 && { modelSha256 }),
     ai: errors.length ? null : {
       actions: allowed.filter(a => a.playback.kind !== "performance").map(a => a.key),
       performances: allowed.filter(a => a.playback.kind === "performance").map(a => a.key),

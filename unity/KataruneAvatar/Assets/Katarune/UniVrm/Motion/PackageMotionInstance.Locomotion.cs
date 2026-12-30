@@ -226,23 +226,28 @@ namespace Katarune.Avatar
         private float _outgoingTime, _sampledBodyTime;
         private bool _outgoingOneShot;
         private bool _timedBlend;
+        private bool _phaseMix;
+        private float _phaseStart;
         // Evaluate the outgoing clip throughout the overlap, including its auxiliary tracks.
-        private bool MixTimed(IPackageMotionSource next, float seconds)
+        private bool MixTimed(IPackageMotionSource next, float seconds, float dt)
         {
             if (!_timedBlend || _outgoing == null || NativeSampler == null) return false;
             var body = _layers[0];
             if (body.Time >= body.Seconds) { _outgoing = null; return false; }
-            var t = Mathf.SmoothStep(0f, 1f, body.Time / body.Seconds);
-            var time = _outgoingTime + body.Time;
+            // The controller carries the fractional remainder past the authored exit.
+            var elapsed = _phaseMix ? Mathf.Max(0f, seconds - _phaseStart) : body.Time;
+            var t = _phaseMix ? Mathf.Clamp01(elapsed / body.Seconds) : Mathf.SmoothStep(0f, 1f, elapsed / body.Seconds);
+            var time = _outgoingTime + elapsed;
             if (_outgoingOneShot) time = Mathf.Min(time, _outgoing.Duration);
             else time %= _outgoing.Duration;
             NativePackageMotionSampler.SampleFace(_outgoing, AnimationTracks, time, 1f - t);
             NativePackageMotionSampler.SampleFace(next, AnimationTracks, seconds, t);
             NativeSampler.BeginMix();
             AddBodyInput(_outgoing, time, 1 - t);
-            if (_mirrorBody && t > 0f) return NativeSampler.EvaluateMix(_target, next, seconds, t);
+            var auxKey = BodyActionKey ?? "idle";
+            if (_mirrorBody && t > 0f) return NativeSampler.EvaluateMix(_target, next, seconds, t, dt, auxKey);
             if (!_mirrorBody) AddBodyInput(next, seconds, t);
-            return NativeSampler.EvaluateMix(_target, null, 0, 0);
+            return NativeSampler.EvaluateMix(_target, null, 0, 0, dt, auxKey);
         }
 
         internal void StartJump(string id, bool mirror, string from = null)

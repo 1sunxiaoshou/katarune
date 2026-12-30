@@ -1,16 +1,19 @@
-import { count, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import {
+  acceptsOption,
   characterPackageSchema,
   DEFAULT_PACKAGE_ID,
   primaryPlaybackFile,
   type CharacterPackage,
   type CharacterPackageManifest,
+  type SetPackageOptionRequest,
 } from "../../shared/characterPackages";
 import { deleteUnreferencedAssets } from "./characterAssetRepository";
 import {
   assets,
   characters,
   characterPackages,
+  characterPackageOptions as options,
   packageResources,
   packageActions,
   pendingAvatarChanges,
@@ -26,20 +29,28 @@ export interface PackageRegistration {
   builtin: boolean;
   sourceHash: string | null;
   manifest: CharacterPackageManifest;
-  portraitAssetId: string;
+  portraitAssetId: string | null;
   thumbnailAssetId: string | null;
   resources: { path: string; assetId: string }[];
   actions: CharacterPackage["actions"];
   newAssets: ReadyAssetRegistration[];
 }
+// The initial built-in descriptor is seeded before its images are registered.
+function imagesReady(row: typeof characterPackages.$inferSelect): boolean {
+  return (!row.manifest?.portrait || row.portraitAssetId !== null)
+    && (!row.manifest?.thumbnail || row.thumbnailAssetId !== null);
+}
+
 export function createCharacterPackageRepository(db: KataruneDatabase) {
+  const optionScope = (characterId: string, packageId: string) =>
+    and(eq(options.characterId, characterId), eq(options.packageId, packageId));
   const fetchCharacterPackage = (id: string): StoredCharacterPackage => {
     const row = db
       .select()
       .from(characterPackages)
       .where(eq(characterPackages.id, id))
       .get();
-    if (!row || !row.portraitAssetId)
+    if (!row || !imagesReady(row))
       throw new Error("角色包不存在或尚未准备完成。");
     if (row.manifest?.formatVersion !== 4)
       throw new Error("角色包格式已更新，请按 v4 清单重新导入。");
@@ -78,6 +89,26 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
   };
   return {
     fetchCharacterPackage,
+    packageOptionValues(characterId: string, packageId: string) {
+      return new Map(db.select().from(options).where(optionScope(characterId, packageId)).all()
+        .map(row => [row.key, row.value]));
+    },
+    setPackageOption({ characterId, packageId, key, value }: SetPackageOptionRequest) {
+      db.transaction(tx => {
+        const pack = tx.select({ manifest: characterPackages.manifest }).from(characters)
+          .innerJoin(characterPackages, eq(characters.packageId, characterPackages.id))
+          .where(and(eq(characters.id, characterId), eq(characters.packageId, packageId))).get();
+        const option = pack?.manifest.options?.find(o => o.key === key);
+        if (!option || (value !== null && !acceptsOption(option, value))) throw new Error("形象选项已变更。");
+        if (value === null) {
+          tx.delete(options).where(and(optionScope(characterId, packageId), eq(options.key, key))).run();
+          return;
+        }
+        tx.insert(options).values({ characterId, packageId, key, value }).onConflictDoUpdate({
+          target: [options.characterId, options.packageId, options.key], set: { value },
+        }).run();
+      });
+    },
     stageAvatarChange(change: typeof pendingAvatarChanges.$inferInsert, previousId: string) {
       db.transaction(tx => {
         const owner = tx.select({ packageId: characters.packageId }).from(characters)
@@ -91,17 +122,10 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
     },
     listCharacterPackages: (): CharacterPackage[] =>
       db
-        .select({ id: characterPackages.id, manifest: characterPackages.manifest })
+        .select()
         .from(characterPackages)
         .all()
-        .filter(
-          (row) => row.manifest?.formatVersion === 4 &&
-            db
-              .select({ portrait: characterPackages.portraitAssetId })
-              .from(characterPackages)
-              .where(eq(characterPackages.id, row.id))
-              .get()?.portrait,
-        )
+        .filter((row) => row.manifest?.formatVersion === 4 && imagesReady(row))
         .map((row) => {
           const {
             sourceHash: _h,
@@ -150,6 +174,11 @@ export function createCharacterPackageRepository(db: KataruneDatabase) {
           .values(row)
           .onConflictDoUpdate({ target: characterPackages.id, set: row })
           .run();
+        for (const saved of tx.select().from(options).where(eq(options.packageId, row.id)).all()) {
+          const def = row.manifest.options?.find(o => o.key === saved.key);
+          if (!def || !acceptsOption(def, saved.value))
+            tx.delete(options).where(and(optionScope(saved.characterId, row.id), eq(options.key, saved.key))).run();
+        }
         tx.delete(packageResources)
           .where(eq(packageResources.packageId, row.id))
           .run();

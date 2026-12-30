@@ -1,5 +1,6 @@
 import { loadBodyLibrary } from "../src/main/characters/bodyLibrary";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,23 @@ async function extract(
   return extractPackage(archive, target, signal, progress);
 }
 describe("character package import boundary", () => {
+  it("accepts only bounded, declarative native options with unique keys and valid defaults", () => {
+    const toggle = { type: "boolean", key: "eyeMask", name: "佩戴眼罩", default: true };
+    const form = { type: "enum", key: "form", name: "衣装", default: "dark",
+      choices: [{ value: "dark", name: "深色" }, { value: "light", name: "浅色" }] };
+    const parse = (...options: unknown[]) => parsePackageManifest(JSON.stringify({
+      ...manifest, model: "avatar.prefab.bundle", bodyType: "girl", options,
+      native: { packageId: "7d3c2d60-759a-40a9-8cc5-d6c64eb29aa7", platform: "StandaloneWindows64", modelSha256: "a".repeat(64) },
+    }));
+    expect(parse(toggle, form).options).toEqual([toggle, form]);
+    expect(() => parse(toggle, toggle)).toThrow();
+    expect(() => parse({ ...toggle, default: "true" })).toThrow();
+    expect(() => parse({ ...toggle, path: "Body" })).toThrow();
+    expect(() => parse({ ...form, default: "other" })).toThrow();
+    expect(() => parse({ ...form, choices: [form.choices[0], form.choices[0]] })).toThrow();
+    expect(() => parsePackageManifest(JSON.stringify({ ...manifest, options: [toggle] }))).toThrow();
+  });
+
   it("validates normalized air data independently of body type and rejects legacy cuts", async () => {
     const base = JSON.parse(await readFile("unity/KataruneAvatar/Assets/Katarune/Resources/OriginalMotion.json", "utf8"));
     const parse = (bodyType: string, motion: unknown) => parsePackageManifest(JSON.stringify({
@@ -68,6 +86,22 @@ describe("character package import boundary", () => {
     const doc = await readFile("docs/角色包规范.md", "utf8");
     const example = doc.split("## 2. 清单格式")[1]?.split("```json")[1]?.split("```")[0];
     expect(parsePackageManifest(example ?? "").aiExpressions).toEqual(["smile"]);
+  });
+  it("returns only the current verified prefab digest for the archive check", async () => {
+    const { preflight } = await import(new URL("../scripts/character-preflight.mjs", import.meta.url).href);
+    const directory = await mkdtemp(join(tmpdir(), "character-digest-"));
+    directories.push(directory);
+    const model = join(directory, "model.prefab.bundle");
+    const data = Buffer.from("UnityFS\0one");
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    await writeFile(model, data);
+    await writeFile(model + ".info.json", JSON.stringify({ sha256, channels: [], sources: [] }));
+    const runtime = { model, actions: [], expressions: [], grants: { actions: [], expressions: [] } };
+    expect(await preflight(runtime, [])).toMatchObject({ ok: true, modelSha256: sha256 });
+    await writeFile(model, "UnityFS\0two");
+    const stale = await preflight(runtime, []);
+    expect(stale).toMatchObject({ ok: false, errors: [expect.stringContaining("模型与绑定检查数据不一致")] });
+    expect(stale).not.toHaveProperty("modelSha256");
   });
   it("preflights a ZIP without a Player and reports missing files and unresolved expressions together", async () => {
     const { packGlb } = await import("./cameraGlbFixture.mjs");

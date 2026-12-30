@@ -142,7 +142,7 @@ namespace Katarune.Avatar.Editor
                 throw new InvalidDataException("Invalid humanoid indices");
         }
 
-        static void Import(string input, bool detailUV)
+        internal static void Import(string input, bool detailUV, string targetFolder = null)
         {
             var file = Directory.GetFiles(Path.Combine(input, "Model"), "*.fbx").Single();
             var json = JObject.Parse(File.ReadAllText(Path.Combine(input, "OriginalAvatar.json")));
@@ -167,8 +167,8 @@ namespace Katarune.Avatar.Editor
             }
 
             const string local = "Assets/KataruneLocal";
-            Directory.CreateDirectory(local);
-            var folder = local + "/Rig_" + Guid.NewGuid().ToString("N");
+            if (targetFolder == null) Directory.CreateDirectory(local);
+            var folder = targetFolder ?? local + "/Rig_" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(folder);
             Debug.Log("RIG_FOLDER " + json["Name"] + " " + folder);
             var model = folder + "/Model.fbx";
@@ -180,6 +180,7 @@ namespace Katarune.Avatar.Editor
             importer.useFileScale = false;
             importer.importAnimation = true;
             importer.preserveHierarchy = true;
+            OriginalAvatarBuilder.PreserveFbxOrder(importer);
             importer.SaveAndReimport();
             var root = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(model));
             try

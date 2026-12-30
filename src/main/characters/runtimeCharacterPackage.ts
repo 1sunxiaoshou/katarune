@@ -136,14 +136,20 @@ export function createRuntimeCharacterPackage(
   const controlKeys = new Set([manifest.idle?.base, manifest.body?.walk?.action,
     ...(manifest.body?.gaits ?? []).map(gait => gait.action)]);
   for (const action of pack.actions) if (controlKeys.has(action.key)) controlIds.add(action.id);
-  const actions = pack.actions.map(action => ({
+  const actions: RuntimeCharacterPackage["actions"] = pack.actions.map(action => ({
     ...action,
     playback: resolvePlayback(action.playback, resolvePath, controlIds.has(action.id), bundleHashes),
   }));
 
   if (library) {
-    for (const action of inherited)
-      actions.push({ ...action, playback: resolvePlayback(action.playback, path => join(library.root, path), controlIds.has(action.id), library.bundleHashes) });
+    for (const action of inherited) {
+      const playback = resolvePlayback(action.playback, path => join(library.root, path), controlIds.has(action.id), library.bundleHashes);
+      const interaction = !controlIds.has(action.id) && pack.manifest.native?.interactionTimings?.[action.key];
+      if (interaction && ((interaction.loopAt !== undefined) !== (playback.kind === "loop") ||
+          (playback.kind === "loop" && (!playback.enter || !playback.exit))))
+        throw new Error("互动过渡与体型动作不匹配 " + action.key);
+      actions.push({ ...action, playback: interaction ? { ...playback, interaction } : playback });
+    }
   }
 
   const actionId = (key: string) => {
@@ -164,6 +170,8 @@ export function createRuntimeCharacterPackage(
     id: pack.id,
     version: manifest.version,
     model,
+    ...(pack.manifest.options?.length
+      ? { options: pack.manifest.options.map(o => ({ key: o.key, value: String(o.default) })) } : {}),
     ...(manifest.model.endsWith(".prefab.bundle") ? { prefab: true } : {}),
     ...(bodyType ? { bodyType } : {}),
     // resolveBody removes the release metadata. Send the validated package's own

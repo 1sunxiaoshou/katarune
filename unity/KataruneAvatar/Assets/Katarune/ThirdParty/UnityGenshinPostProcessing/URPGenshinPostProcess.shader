@@ -5,6 +5,7 @@ Shader "Hidden/Katarune/KazePostProcess"
     HLSLINCLUDE
 
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
         #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
         #pragma multi_compile_local_fragment _ _BLOOM_COLOR _BLOOM_BRIGHTNESS
@@ -18,6 +19,7 @@ Shader "Hidden/Katarune/KazePostProcess"
         half _Exposure;
         half _Contrast;
         half _Saturation;
+        float _DesktopOutput;
 
         TEXTURE2D(_BloomTextureA);
         TEXTURE2D(_BloomTextureB);
@@ -124,12 +126,28 @@ Shader "Hidden/Katarune/KazePostProcess"
             return saturate(c0 / c1);
         }
 
+        // DWM consumes premultiplied sRGB. The camera target is still linear here.
+        float3 DesktopColor(float3 straight, float coverage)
+        {
+            if (coverage >= 1) return straight;
+            return SRGBToLinear(LinearToSRGB(saturate(straight)) * coverage);
+        }
+
+        float4 DesktopResolve(Varyings input) : SV_TARGET
+        {
+            float2 uv = UnityStereoTransformScreenSpaceTex(input.texcoord);
+            float4 src = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv);
+            float alpha = saturate(src.a);
+            if (alpha <= 0) return 0;
+            return float4(DesktopColor(src.rgb / alpha, alpha), alpha);
+        }
+
         half4 ColorGrading(Varyings input) : SV_TARGET
         {
             float2 uv = UnityStereoTransformScreenSpaceTex(input.texcoord);
             half4 baseMap = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv);
-            half alpha = baseMap.a;
-            // Return straight RGB and never extend bloom into transparent pixels.
+            half alpha = saturate(baseMap.a);
+            // Grade straight RGB without extending bloom into transparent pixels.
             if (alpha <= 0) return 0;
             half3 color = baseMap.rgb / alpha;
 
@@ -157,6 +175,7 @@ Shader "Hidden/Katarune/KazePostProcess"
             half luma = dot(color, half3(0.2126, 0.7152, 0.0722));
             color = lerp(luma, color, _Saturation);
 
+            if (_DesktopOutput > 0) color = DesktopColor(color, alpha);
             return float4(color, alpha);
         }
 
@@ -260,6 +279,15 @@ Shader "Hidden/Katarune/KazePostProcess"
             #pragma vertex Vert
             #pragma fragment ColorGrading
 
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "DesktopResolve"
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment DesktopResolve
             ENDHLSL
         }
     }

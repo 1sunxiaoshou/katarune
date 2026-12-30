@@ -822,8 +822,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/talk-enter.bundle", "motion": "girl/talk.bundle", "exit": "girl/talk-exit.bundle" },
           "id": "2fef940a-fb02-54ed-9b4a-301b60ec1a81",
           "interactive": true,
-          "sha256": "6daae60320d2187ee5508255c19506e980a1ea3028d43381e7b9704296395008",
-          "enterSha256": "cc030d3a33542f6aa198a2b5760d8ac0141031456856c76d1ed5743e2b4d2283",
+          "sha256": "25d2b9da2292de9f46973e85ee30c701be0710f859502e5bf4d15f3c63375d23",
+          "enterSha256": "65328e3473abed0932c94db57505cb590c86a2b2545547680091dd6919aa3bd8",
           "exitSha256": "d3648faca1ce30fd38bcdfbdba5361f1ae99f7397f25f9a1fdc222e24fcd6613"
         },
         {
@@ -833,8 +833,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/think-enter.bundle", "motion": "girl/think.bundle", "exit": "girl/think-exit.bundle" },
           "id": "338d0fc2-64e4-53fa-a82d-402dee6d3e00",
           "interactive": true,
-          "sha256": "a42e716a22a7118e59630f1f563a71e191e6255bf36d48499ae9b617d3c2eac9",
-          "enterSha256": "0265130d73d4a7328592be66da7f401ea569d588ddb485cea093de1b2928b957",
+          "sha256": "d8c1d229df6145cf44c275d0a0ef6d179e1548f07f8ed5ae98e88d9342aa17cb",
+          "enterSha256": "f749a7dcfa7af67fe313a63ae54401b581e8c87f8e963764173e0ebbefcc1372",
           "exitSha256": "671906155caa7414a67cba68b6340ca4c1fb74bc86e3381207aa6f59b5c23dbc"
         },
         {
@@ -844,8 +844,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/cheer-enter.bundle", "motion": "girl/cheer.bundle", "exit": "girl/cheer-exit.bundle" },
           "id": "a196fc16-a76c-5154-b407-03e8073813c5",
           "interactive": true,
-          "sha256": "6af939ebd78f5fea897cf3ee421710d5b4e74409628e5591cdb7907ceb0a2240",
-          "enterSha256": "0b0912aa67a136293a28f35b7c697209e1378fbd9b4d6a82c9a07a32d59d6a8e",
+          "sha256": "80a60f63033002f909a000902df2c1d5093ffb53f327b63d48668d25579cb2bf",
+          "enterSha256": "a9cf0a22065c3fe2b3ae31f7f1f9745bcdb7a146cbcbc396aa57eabab65397d3",
           "exitSha256": "e6cf6cbbe86fbdfcb325dae8fdf6a994ad4228ba4c1c78e5efbd20e062b22a65"
         },
         {
@@ -864,8 +864,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/confused-enter.bundle", "motion": "girl/confused.bundle", "exit": "girl/confused-exit.bundle" },
           "id": "1165337e-e4f9-5102-9a3f-5605a5a2089f",
           "interactive": true,
-          "sha256": "222078c95e09cce5a9912bccbe21b13fddf8d684afcae33b7152353c3397de76",
-          "enterSha256": "b8101cd9fdf039c1673aba7be055b013a7986177a9f32ed768c522d7281e7a42",
+          "sha256": "8eb6f94c492f7b8d94318dbad113391e28488c3469224c195a90ad665839229b",
+          "enterSha256": "88bb359f59fcc2bd4277f704909c1634cc7536013e55eee795df020e13b614ea",
           "exitSha256": "dd7f742c7745f72c562e3bce059b52f45fae2faa68b391e2034c1b0e3de112c5"
         },
         {
@@ -875,8 +875,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/shrug-enter.bundle", "motion": "girl/shrug.bundle", "exit": "girl/shrug-exit.bundle" },
           "id": "d089497d-11bd-5ef5-91a7-8c7269c5ae58",
           "interactive": true,
-          "sha256": "50c602874913300e17051b3eab30c908429feac425e037c7902973d3f756d9be",
-          "enterSha256": "8c18269bc3ef4ec25fe04b0209b89ca80f3eadfcaca5ba3e130f3be1665ee835",
+          "sha256": "b18f0ea41dc2efce13c1651ab12244d4c52265e4e1a23557fafb8cd7ce7cdfdc",
+          "enterSha256": "6ad9a8c88671dfe188758be1ec3d521660ca4314768237a6953e68e30d37a439",
           "exitSha256": "ccf8258987c9d6758ea5e18f67da4b5d83ab46235638ed464e3705f13bffc0a5"
         },
         {
@@ -886,8 +886,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/point-enter.bundle", "motion": "girl/point.bundle", "exit": "girl/point-exit.bundle" },
           "id": "b44bd7f0-0567-56ef-8bc2-e4457b7d6690",
           "interactive": true,
-          "sha256": "6edc5b23c7bd9c77b97818242dde987e2d480d8e7a6ac66eb3c8ebd8d1493103",
-          "enterSha256": "631a5de1a6af011ccdf8cd0a3babc4f0aabe629c17a81aee9289d00330da87b0",
+          "sha256": "04bd5ae0db535dbd2d2498556603cdca78ad3e38dbccf1d266c9cfb3a331959e",
+          "enterSha256": "be8dd0b63845c12ef7b0c5a68b0400d2b8dd670f6ca33dbf4b565522dd2a1f6d",
           "exitSha256": "7df204673e0f20d54b3e505d993c0fd1e2f17ddb4de1afee6f27f95590a691f4"
         },
         {
@@ -897,8 +897,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/akimbo-enter.bundle", "motion": "girl/akimbo.bundle", "exit": "girl/akimbo-exit.bundle" },
           "id": "c1be7a9f-f390-56db-ad1b-e3a832843422",
           "interactive": true,
-          "sha256": "a64fac77351de3abee0722a91495e6231df3bd853604286a7ed23f87dfc0cb91",
-          "enterSha256": "a047b5b6f25f33694dfbf668e442ca05259c20215e02f1b9c9189d03c69adcd1",
+          "sha256": "799f5b53dc64a250798439ab9ad54c0048aa1295acc4189ca742b26c725b48bf",
+          "enterSha256": "7b9d3f36a8c6f9dcdc93fb35a029fa31cc2a230cdacc83dffa8b646d19ef7ab5",
           "exitSha256": "b3777c549b5588101d8461e4b8e9a657cb31c0d31018ca4a1e971c360645f5b0"
         },
         {
@@ -908,8 +908,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/hold-arms-enter.bundle", "motion": "girl/hold-arms.bundle", "exit": "girl/hold-arms-exit.bundle" },
           "id": "88ffc8d9-dc7e-530f-941f-675a93261c20",
           "interactive": true,
-          "sha256": "9a6fb5ed51fd9975853d2d8a17b2a510f30df30bd40c54566007c5cc5f4e7f97",
-          "enterSha256": "9b23041bd31704f637415efd7ad4e805093c528755f552fa39cc9a11588e63c2",
+          "sha256": "58fe3aa6ed4a27d3cf6a62ad5b7f79f636c10b6670fa55ac3ec4069d9a8d709a",
+          "enterSha256": "2fc893a7911ee7b9d234045b08659b3186a9917b770fc8d0b240a998f65e035d",
           "exitSha256": "22f5ef62a4537edd1e049cfd99838e9d3ea9aeb112a48d84e329f098b3a9c830"
         },
         {
@@ -919,8 +919,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/afraid-enter.bundle", "motion": "girl/afraid.bundle", "exit": "girl/afraid-exit.bundle" },
           "id": "c9de8ba9-a6ba-5e2b-a6fb-410c8a981478",
           "interactive": true,
-          "sha256": "9f2a291a5c0001597b6ae5dda9f9b8d1a08be99ceac715044ab3d1b0f43e8ac3",
-          "enterSha256": "cb225dca1f2faa3824c4db79f915d7f4bd7299b9a4d31eca7c8b592cf137e911",
+          "sha256": "bdaa55927e4196c0966e195c5af899143deebcdd0e94f81da956fafe9d72f4bd",
+          "enterSha256": "b24760ea60f0f309f6dd3850f4499b4aad4cf4f7e99b7035fafe2c6089f166b6",
           "exitSha256": "f11b49cc94dec78f8395e30386abe317b8f6c7cae21c0d68c15ae79a7df9b466"
         },
         {
@@ -930,8 +930,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/downcast-enter.bundle", "motion": "girl/downcast.bundle", "exit": "girl/downcast-exit.bundle" },
           "id": "aeb25b39-ce01-52d7-a432-0676fcadfa49",
           "interactive": true,
-          "sha256": "4ecb96f75cc484f9e8b99463433f1b439b2189bc1cfe74ab7e60a311ceb1b736",
-          "enterSha256": "176a07b51c2f5cb5d815ea9c0063c206b85c093d7c4c90c655ce0f58b90f0d8a",
+          "sha256": "850ffc9dab1274a7fca3ba84a252ab91540334e0704eb87c24cbdb188bc9566f",
+          "enterSha256": "fb8db90b05974738ac98fdf081a274adadcba134d1e4eaca8f635e79b682fe41",
           "exitSha256": "41b3cce1b4e1bd3b43b31911e036d4006c19fd1c7beaf4054cf69e277b0db82b"
         },
         {
@@ -941,8 +941,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/alert-enter.bundle", "motion": "girl/alert.bundle", "exit": "girl/alert-exit.bundle" },
           "id": "e73377da-5167-58f1-94b4-0fa6243883a0",
           "interactive": true,
-          "sha256": "1de4f59ba5ef1b9bfe25f5ff570fb86646b0dc038c5fad73dd6851661cdad919",
-          "enterSha256": "455008a659cd6fe231928977a713d160245d5709dce3f9d63b9527f9866b4c66",
+          "sha256": "6372705738ec1378a4f4a2e57b72aba19fc67a5626414e0c9718d109a4789e4e",
+          "enterSha256": "19dc65f95cec61fc86f7430fb7eed826882786fd5e17efe75442f81405fccdeb",
           "exitSha256": "a4981741b8da5ccbcf32d242d8e519134c50dd81c052086c99cecfc139890685"
         },
         {
@@ -974,8 +974,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/point-left-enter.bundle", "motion": "girl/point-left.bundle", "exit": "girl/point-left-exit.bundle" },
           "id": "32860933-e6f7-5ca6-ada6-7a0adfce0c04",
           "interactive": true,
-          "sha256": "9dc5e23c8fc65fa8947d508992cd672b3a8c1ec4ee7e4b7e4f162d27674fa2b4",
-          "enterSha256": "2dab1052bedfa5895c73db805b3336b9c142e36c37fcc1db6cdc8e9c680404b6",
+          "sha256": "725652dc8768bf9ee3f4c6b71167657878d1c5430ac4529088f5c3e9ad7d72a9",
+          "enterSha256": "247a2454f81c4bea5589f4e1bcaf4293a69bbbbed6086e1159bdfa17b1f419a8",
           "exitSha256": "0bec74251a815786ff05657be32a19799ecfe45fd5c2f22a026909d30a008a5a"
         },
         {
@@ -985,8 +985,8 @@
           "playback": { "layer": "body", "kind": "loop", "enter": "girl/point-right-enter.bundle", "motion": "girl/point-right.bundle", "exit": "girl/point-right-exit.bundle" },
           "id": "7acc0821-e346-5cc5-bc00-8c8a1ab2cd39",
           "interactive": true,
-          "sha256": "9859bb58f520f3f8445665b5c57454f75152522b78fe5f3da7e569f4778b9271",
-          "enterSha256": "da4046e30c3428dbb91a4d1ab991499b5b1d1c4a8d65c0fac5f2a54d2dc16b45",
+          "sha256": "687092f2203a41d948ae4174784453c94bab2e5b4474f87fef58ba7afe517800",
+          "enterSha256": "7ce2aed77f5f4a31be702ce86a4c51245cda147b726dc82949e8b441bb34927d",
           "exitSha256": "483fba05840bb62dedcd22269a8e5afc7ed4bfae503aa3c306a39f7a429eaa4c"
         }
       ]
@@ -1605,6 +1605,203 @@
           "playback": { "layer": "body", "kind": "loop", "motion": "loli/fall-loop.bundle", "blendSeconds": 0.1 },
           "id": "29fc85e2-c9e0-5d0a-af80-4b66cd682efa",
           "sha256": "27f3be0884a3a07fe2eeaa49d6450fe699f6ac67a6931a5d399807157cfecd55"
+        },
+        {
+          "key": "greet",
+          "name": "问候",
+          "description": "问候动作。",
+          "playback": { "layer": "upperBody", "kind": "oneShot", "motion": "loli/greet.bundle" },
+          "id": "d57b42e5-8bca-55e2-8bbb-2ed8580c4d93",
+          "interactive": true,
+          "sha256": "92391bae13690fff7f90343b66b0ded9c325454463bbfe8486e0fc8e33e46e9b"
+        },
+        {
+          "key": "nod",
+          "name": "点头",
+          "description": "点头动作。",
+          "playback": { "layer": "head", "kind": "oneShot", "motion": "loli/nod.bundle" },
+          "id": "33fc66bb-ef2b-5a41-b507-0bd3c7aa433b",
+          "interactive": true,
+          "sha256": "1d1ad7785d6042340d01f1f5220fb17ac103c6d445abe8f90fa7e9fda7102a84"
+        },
+        {
+          "key": "shake-head",
+          "name": "摇头",
+          "description": "摇头动作。",
+          "playback": { "layer": "head", "kind": "oneShot", "motion": "loli/shake-head.bundle" },
+          "id": "5d0eeb6c-0ee9-5d0f-866e-3bbdfd51385f",
+          "interactive": true,
+          "sha256": "f23e669ad76cc0e095d4993f97091f289c25a95b5f15f7ee0df949c8433565e4"
+        },
+        {
+          "key": "talk-gesture",
+          "name": "说话手势",
+          "description": "说话手势动作。",
+          "playback": { "layer": "upperBody", "kind": "oneShot", "motion": "loli/talk-gesture.bundle" },
+          "id": "c29fad85-432b-5412-bdea-e9773d0f580d",
+          "interactive": true,
+          "sha256": "6846d0e152425a503c7fa005c63836a16f26b1bb0b6c457493a7521a301b34df"
+        },
+        {
+          "key": "clap",
+          "name": "鼓掌",
+          "description": "鼓掌动作。",
+          "playback": { "layer": "upperBody", "kind": "oneShot", "motion": "loli/clap.bundle" },
+          "id": "c895aa26-26b2-5d5c-9845-4359f0f092d6",
+          "interactive": true,
+          "sha256": "7bde43caa96da44e0fd4835b6b4c536c6b38246f1497034289ba26b595b53e76"
+        },
+        {
+          "key": "talk",
+          "name": "交谈",
+          "description": "交谈动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/talk-enter.bundle", "motion": "loli/talk.bundle", "exit": "loli/talk-exit.bundle" },
+          "id": "0e92c1b1-5713-5a92-963b-aff356a0d165",
+          "interactive": true,
+          "sha256": "fb7f9facc269e9ee113a53e3e4c7711ceb26d37f21c0f39358a9e2d7079622e6",
+          "enterSha256": "fb49477dd8e68b1a09597acaf6a9feb158fcab92a99d5fa18deca8db4f6e2afb",
+          "exitSha256": "d353b7d7ed95d6419867db60a96be891fe63d0ceffadfa5be4d0663e0483844d"
+        },
+        {
+          "key": "think",
+          "name": "思考",
+          "description": "思考动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/think-enter.bundle", "motion": "loli/think.bundle", "exit": "loli/think-exit.bundle" },
+          "id": "bbc899be-863c-501a-9fe9-70aabcae8933",
+          "interactive": true,
+          "sha256": "aca5981d1398327b81750ca33cf1be5900fd007ac39fb06a4273fb434e4a0ac3",
+          "enterSha256": "d599c7f960e480fe58a1fbe56b186e103b5a1523a04b6be8be1ebdaed9533ee0",
+          "exitSha256": "162f107106a31cbaaf6b74d02f90ccc49910653e6de05dc600d64a7dc5e2c512"
+        },
+        {
+          "key": "cheer",
+          "name": "欢呼",
+          "description": "欢呼动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/cheer-enter.bundle", "motion": "loli/cheer.bundle", "exit": "loli/cheer-exit.bundle" },
+          "id": "529cf8c4-e892-5da9-be6b-c0175ada966d",
+          "interactive": true,
+          "sha256": "37a5cf45256fc43dffa980bcade3437d3cdf795d08fc468e5d63aa0064f215ea",
+          "enterSha256": "f0f74b2ac55d519216f66d33386f9688716b1ba538656b32ab4a3c4cce1d4385",
+          "exitSha256": "02868ca3e48f0ee8b13e924e9bdf611c8d76cfac3557bd643b2aa0b6fb23f825"
+        },
+        {
+          "key": "encourage",
+          "name": "鼓励",
+          "description": "鼓励动作。",
+          "playback": { "layer": "body", "kind": "oneShot", "motion": "loli/encourage.bundle" },
+          "id": "7fa9efbd-1da0-568f-bd38-ee34c9610332",
+          "interactive": true,
+          "sha256": "117871bea720c37a58c083d22014cac04a976c0dc72adb9d2907cbc194e318b8"
+        },
+        {
+          "key": "confused",
+          "name": "疑惑",
+          "description": "疑惑动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/confused-enter.bundle", "motion": "loli/confused.bundle", "exit": "loli/confused-exit.bundle" },
+          "id": "da811f90-3378-5f25-90cd-250525134876",
+          "interactive": true,
+          "sha256": "624aac45819493aff7fbcbdb2e0bd45cb6645f9da2522bb7ae8c653ae644e579",
+          "enterSha256": "566681ce1e1dd628c1788bb090995ba53f9b2eb19694da7438695bbfec94a992",
+          "exitSha256": "63b3eac948225174723d29c6fc4d3ec4e4f527e237564f3d08de74d6078c631e"
+        },
+        {
+          "key": "shrug",
+          "name": "耸肩",
+          "description": "耸肩动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/shrug-enter.bundle", "motion": "loli/shrug.bundle", "exit": "loli/shrug-exit.bundle" },
+          "id": "20469b08-740c-55fc-bd99-ab270841c932",
+          "interactive": true,
+          "sha256": "93bd1d9472d8f37f1f81f5ada202dbb23062b51fc2ec597f03785aac075a594b",
+          "enterSha256": "bb4cfa583777b07dbf42f8ded28f5b5e6465cacfdba8e58b6cb2dbcc18e95892",
+          "exitSha256": "f2459a70758eeaf607ad677918ad2330d88381763078639720854df765c71369"
+        },
+        {
+          "key": "point",
+          "name": "向前指",
+          "description": "向前指动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/point-enter.bundle", "motion": "loli/point.bundle", "exit": "loli/point-exit.bundle" },
+          "id": "580f6b69-b3d3-5103-81a1-bb34dfdbc44d",
+          "interactive": true,
+          "sha256": "2bd914eefba525592868f59107a40fe1ed2d8ef60f26867bf4310c1e7cda58ec",
+          "enterSha256": "2ecca5e0781dabe1d9fb8a2de7ef69a0375562b83b92db03e0018e3509d98262",
+          "exitSha256": "9fd94ca910a411ee799c827bc84487de2070e8a54cace03f32f0d5d170ca9d44"
+        },
+        {
+          "key": "akimbo",
+          "name": "叉腰",
+          "description": "叉腰动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/akimbo-enter.bundle", "motion": "loli/akimbo.bundle", "exit": "loli/akimbo-exit.bundle" },
+          "id": "8d7b24b6-787a-5916-94e3-1501daf78d26",
+          "interactive": true,
+          "sha256": "dd6aa6f36cd490528069c3a01d2f157eaef79a32a035f8f642a3a1517b3e15b1",
+          "enterSha256": "6a738b5848ddb8e5d88d09026f2f3a29686cd4e027041661ea55849c353f882f",
+          "exitSha256": "59ab75286d16ed8a8f5b96c8ed31f13a888c3307750b277407146a2537700bb1"
+        },
+        {
+          "key": "hold-arms",
+          "name": "抱臂",
+          "description": "抱臂动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/hold-arms-enter.bundle", "motion": "loli/hold-arms.bundle", "exit": "loli/hold-arms-exit.bundle" },
+          "id": "8f8b48fb-16da-5bd1-8259-f82e25873c37",
+          "interactive": true,
+          "sha256": "3b8892b7b7e964744741894a079b04553aad51fca1ffcd45c0137f74cb81530d",
+          "enterSha256": "e8e40523f39d4b464718c094b17a7073c4ab0e5851dcd31442e6a63ac7404eb7",
+          "exitSha256": "cf1134a6025da026f30c52557f9a8ce9fd3def37e9cf2d6ea53f600544df9496"
+        },
+        {
+          "key": "afraid",
+          "name": "害怕",
+          "description": "害怕动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/afraid-enter.bundle", "motion": "loli/afraid.bundle", "exit": "loli/afraid-exit.bundle" },
+          "id": "1a126881-4c0d-5f49-a1c2-caa7c555ce30",
+          "interactive": true,
+          "sha256": "f856b46f45e63bd6c0f0d4516d4fee7b770a616e308362a176d48d36d893ec99",
+          "enterSha256": "f07b47db27b24697abd2c49f9f33c66c958bf121316515adbab6a1466548a9df",
+          "exitSha256": "71565ad037e26505ad4b6a0df0671f862fa179ba5bde0c8b0ef5089732230d79"
+        },
+        {
+          "key": "downcast",
+          "name": "低落",
+          "description": "低落动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/downcast-enter.bundle", "motion": "loli/downcast.bundle", "exit": "loli/downcast-exit.bundle" },
+          "id": "374205bd-a8ae-5cbb-98b7-9a93053b7acc",
+          "interactive": true,
+          "sha256": "ea1a5c81b830e02512ad1d951a3d7cf5fb95ba507064cb699a041c0bb5205564",
+          "enterSha256": "f3d05ec5738baebe857122f6f4780ed21d3136e59d9a41356bf1b12e73f71908",
+          "exitSha256": "baf783a4d7cd2419476fe4c0c736687c1c981087b02e7749e237829e475aa2bd"
+        },
+        {
+          "key": "alert",
+          "name": "警觉",
+          "description": "警觉动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/alert-enter.bundle", "motion": "loli/alert.bundle", "exit": "loli/alert-exit.bundle" },
+          "id": "677f4563-91f8-5948-ab0c-b64f0a16ad3d",
+          "interactive": true,
+          "sha256": "8b1574099f3e8c0a920089f82b100a5c6d66e5fe5481dba0ceee8de180ea9297",
+          "enterSha256": "3c0aa1382cb2caf4af6f46c95bf89c660aea032684665edf8b5b560a5946cef6",
+          "exitSha256": "505506d84a23e7d645c49d2e6e6cda85ef1459e529c6406df7b82bf463a61476"
+        },
+        {
+          "key": "point-left",
+          "name": "向左指",
+          "description": "持续向左指",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/point-left-enter.bundle", "motion": "loli/point-left.bundle", "exit": "loli/point-left-exit.bundle" },
+          "id": "d4529774-71ec-5b4c-98e4-213e6dcb7015",
+          "interactive": true,
+          "sha256": "4ea80e6033253e488936be1b4456f4d9e19c0c59bac1d9c6fb85de50d4b8552f",
+          "enterSha256": "42a0c032e2094bf46bcd15e1def787ecb535c10023b01da599a3641f5a786629",
+          "exitSha256": "9d48f7dc4f575db15eafffa4c379eac08a95922d02caf520318d98f838213399"
+        },
+        {
+          "key": "point-right",
+          "name": "向右指",
+          "description": "持续向右指",
+          "playback": { "layer": "body", "kind": "loop", "enter": "loli/point-right-enter.bundle", "motion": "loli/point-right.bundle", "exit": "loli/point-right-exit.bundle" },
+          "id": "01f5eaa8-2aca-59f5-8c48-994fa4fa00a1",
+          "interactive": true,
+          "sha256": "67b0e29e3668f9ee8555d99d9c7ecd9c64fb630ef44e18c5e965a842ebc9c3c1",
+          "enterSha256": "6fc96168a1d0739a0d48f988529327bce84485cb21dba99730eb8b63aaaebf1e",
+          "exitSha256": "9070740f07d27c0dc6eb5f49d290699c5d5fa22078fe2489552edadd623f531a"
         }
       ]
     },
@@ -2214,6 +2411,203 @@
           "playback": { "layer": "body", "kind": "oneShot", "motion": "lady/dive-entry.bundle", "blendSeconds": 0.1599999964237213 },
           "id": "da422233-7bdf-555d-82b3-d7557b3adecb",
           "sha256": "f371e4fc692deb076b9bb9c9fd926a18e68eef126d622c476ecc2bcafffce465"
+        },
+        {
+          "key": "greet",
+          "name": "问候",
+          "description": "问候动作。",
+          "playback": { "layer": "upperBody", "kind": "oneShot", "motion": "lady/greet.bundle" },
+          "id": "ae50f412-2350-5047-b94e-9f0b92df51d9",
+          "interactive": true,
+          "sha256": "66a2a23a154ec81f9e43df7d33b2103a7a0eb6130981f78b51fbb6c0af2ae048"
+        },
+        {
+          "key": "nod",
+          "name": "点头",
+          "description": "点头动作。",
+          "playback": { "layer": "head", "kind": "oneShot", "motion": "lady/nod.bundle" },
+          "id": "20149cc6-0341-5f23-aa08-b1c469f60150",
+          "interactive": true,
+          "sha256": "f8a7b7c5b0307e440b03b034e595c88fdcbf072ff3f9da20f10ed3a2f1efb1a8"
+        },
+        {
+          "key": "shake-head",
+          "name": "摇头",
+          "description": "摇头动作。",
+          "playback": { "layer": "head", "kind": "oneShot", "motion": "lady/shake-head.bundle" },
+          "id": "2129f13b-8af4-581f-92e2-175d03232585",
+          "interactive": true,
+          "sha256": "8d2f5f5644d23a6fe8c48c98c67feabbbfca66895445c15d902b05d6753da3e0"
+        },
+        {
+          "key": "talk-gesture",
+          "name": "说话手势",
+          "description": "说话手势动作。",
+          "playback": { "layer": "upperBody", "kind": "oneShot", "motion": "lady/talk-gesture.bundle" },
+          "id": "a7590461-2ab7-54f3-acd0-339e70941454",
+          "interactive": true,
+          "sha256": "53270ba28de55db58f26f814d8a9ef045157ff2c480f8a12094e37f7d0f40bd2"
+        },
+        {
+          "key": "clap",
+          "name": "鼓掌",
+          "description": "鼓掌动作。",
+          "playback": { "layer": "upperBody", "kind": "oneShot", "motion": "lady/clap.bundle" },
+          "id": "6c9be16a-f8d6-53fb-97ba-b9cbed276476",
+          "interactive": true,
+          "sha256": "8774ca06cd0278ee02cd30274775e208f74e93570683c530b769003ba1987133"
+        },
+        {
+          "key": "talk",
+          "name": "交谈",
+          "description": "交谈动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/talk-enter.bundle", "motion": "lady/talk.bundle", "exit": "lady/talk-exit.bundle" },
+          "id": "58167739-78d6-5f98-b89a-ffe6349ab21a",
+          "interactive": true,
+          "sha256": "6510ef4541e5284100630119d7c099d8da8e1da95c5009b819a1beec12ccaf30",
+          "enterSha256": "3c279140bcabd643a48956b814ceb7858c71cd90b6b747d310cfb18079bd9a61",
+          "exitSha256": "e942b884c09bce5a0377895a09cf1e94dfb2536741eb2eb66797e32bc98c48e3"
+        },
+        {
+          "key": "think",
+          "name": "思考",
+          "description": "思考动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/think-enter.bundle", "motion": "lady/think.bundle", "exit": "lady/think-exit.bundle" },
+          "id": "16887b09-c1ab-5a19-b1f3-eb07ff4fca15",
+          "interactive": true,
+          "sha256": "fa37d8ac86b9e7c9780116f0ee1115515884e276cddceeb09e50ca93bc34e06a",
+          "enterSha256": "d8fb1299d842834b9d7225c15511888b5d3dc624cd639ee8f211ffb6a8db53dc",
+          "exitSha256": "23c6d6ac0dd9397ec2c1e3e72a99b57b25cf04a0bb5030955b10a89ef192fff8"
+        },
+        {
+          "key": "cheer",
+          "name": "欢呼",
+          "description": "欢呼动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/cheer-enter.bundle", "motion": "lady/cheer.bundle", "exit": "lady/cheer-exit.bundle" },
+          "id": "fa95f139-ac82-5463-af9a-80a6482bb533",
+          "interactive": true,
+          "sha256": "d1540f84b8b4261859b6b9807411009572746bfd519a0b274aad885e2da95c7b",
+          "enterSha256": "07bc3ed827fb708d2e5d43e55340d0ea0c8279bb2182cb2c195e74df9d34110b",
+          "exitSha256": "e360d26b8413bdabdea419c13b3ae789b482a1b30187ebd6942bc9ad1412418e"
+        },
+        {
+          "key": "encourage",
+          "name": "鼓励",
+          "description": "鼓励动作。",
+          "playback": { "layer": "body", "kind": "oneShot", "motion": "lady/encourage.bundle" },
+          "id": "8b966d2f-1c4c-5879-b7a3-8f113326ec02",
+          "interactive": true,
+          "sha256": "3f676529e061f2aa08bf4cf584283f46e77c9848bef63523bf487af35990900a"
+        },
+        {
+          "key": "confused",
+          "name": "疑惑",
+          "description": "疑惑动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/confused-enter.bundle", "motion": "lady/confused.bundle", "exit": "lady/confused-exit.bundle" },
+          "id": "1873b78b-0f4c-546f-8af7-378f52f9b957",
+          "interactive": true,
+          "sha256": "8018b872716b97dda4297521efdf2aa2436e9afba89729800d77a13736417ca1",
+          "enterSha256": "dd15bce37091c561db8d29adf6d81f38d3c0e7bb9e2566fc1324314ba2464ceb",
+          "exitSha256": "16ef8f2c5a1e1eed281039e0e04e83fc9ffa51ea898f084330c7354a3a8f3491"
+        },
+        {
+          "key": "shrug",
+          "name": "耸肩",
+          "description": "耸肩动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/shrug-enter.bundle", "motion": "lady/shrug.bundle", "exit": "lady/shrug-exit.bundle" },
+          "id": "2fea9d79-1ed0-52b5-be92-19c10211c62c",
+          "interactive": true,
+          "sha256": "a26ac3e88a38bd6f9380d20129d254d24a907be94e43b64618a1a051ec899d77",
+          "enterSha256": "2c0d4d996d542d186266b926224e590fad9140205b99641881ce178cb432bd2e",
+          "exitSha256": "c480794b492add475f3135194d0bb5c28dee74147b8cd51776cc126ed9021e96"
+        },
+        {
+          "key": "point",
+          "name": "向前指",
+          "description": "向前指动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/point-enter.bundle", "motion": "lady/point.bundle", "exit": "lady/point-exit.bundle" },
+          "id": "5660df9e-288c-5e62-af68-08072934404c",
+          "interactive": true,
+          "sha256": "ea56bac4d172540b16d380b2f5aae4318cf2134ee28815a75bb48e6b3fb58cb7",
+          "enterSha256": "8bd7c65d088fd90994424429cc5d958286eaa9ad60195608814321e9a3903939",
+          "exitSha256": "d565fc1d08abf134852f2ed3d79c3e0e2e7e8aefdb53bd7d827c9038601b7f27"
+        },
+        {
+          "key": "akimbo",
+          "name": "叉腰",
+          "description": "叉腰动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/akimbo-enter.bundle", "motion": "lady/akimbo.bundle", "exit": "lady/akimbo-exit.bundle" },
+          "id": "a6a3aed5-e41a-511b-b0b9-77d566a120aa",
+          "interactive": true,
+          "sha256": "7106a5775bfc7156cc878bebf3720a560bd47b55dfa110d7e14c691b41442654",
+          "enterSha256": "21cf91039ec35d7285942c10555984d5499d54f5d5c4b4d2750ffa5aa609aa3e",
+          "exitSha256": "3e295626d12d6eec377e36fc029fb750317e8ba75750d0f894e347747ba8daf7"
+        },
+        {
+          "key": "hold-arms",
+          "name": "抱臂",
+          "description": "抱臂动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/hold-arms-enter.bundle", "motion": "lady/hold-arms.bundle", "exit": "lady/hold-arms-exit.bundle" },
+          "id": "6b5c374d-0002-54fb-9a45-a90e59c2ad75",
+          "interactive": true,
+          "sha256": "0f4833d6dcdf3ba33c693b322b291f88ba6135d93771f7781e6a8322798a718c",
+          "enterSha256": "7e0d8d31d1f306154c717932589fb65e6ac2c3d62ba846bd90c9c1b0e7a2ff42",
+          "exitSha256": "6106bc0d3c3d00f2eb7d4cf7650b62397f1acab38d98f7899de7decc9baee229"
+        },
+        {
+          "key": "afraid",
+          "name": "害怕",
+          "description": "害怕动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/afraid-enter.bundle", "motion": "lady/afraid.bundle", "exit": "lady/afraid-exit.bundle" },
+          "id": "b32c7713-bd02-5bfb-9a4a-43a6d2093f3d",
+          "interactive": true,
+          "sha256": "500ed7250403bf9adaf5af4917567b89aae9e0eb54c836abd4799df4afc24d2e",
+          "enterSha256": "853962264c3f57c836cac035f134c07b7e5f9527529fc7f38bac48af463f039a",
+          "exitSha256": "635bc6690c69b232434e3137ba06538d65eea8ad64c7c077be1b912d7cd95ede"
+        },
+        {
+          "key": "downcast",
+          "name": "低落",
+          "description": "低落动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/downcast-enter.bundle", "motion": "lady/downcast.bundle", "exit": "lady/downcast-exit.bundle" },
+          "id": "62e2fc57-fb16-5c4b-a510-7ef6c480d86c",
+          "interactive": true,
+          "sha256": "8b2b0e7be423c3556cff39983674ef78e82e77ce0fbc2d2d93db8131ba413fb6",
+          "enterSha256": "9250ff201dd8712b0326ba80c94bc55c1bce7831815eb67dbc5f631126e2e198",
+          "exitSha256": "ac029b41e6c197dcd417fd77dd139ad4b3717b9815481cdc98eb470d7b728b7e"
+        },
+        {
+          "key": "alert",
+          "name": "警觉",
+          "description": "警觉动作。",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/alert-enter.bundle", "motion": "lady/alert.bundle", "exit": "lady/alert-exit.bundle" },
+          "id": "7d88e400-6ff9-5e71-82a3-99879e17da9d",
+          "interactive": true,
+          "sha256": "eec99b3aa58d9555ce30d16d1f088634c87efbae3a2667acfc51f9705db9b486",
+          "enterSha256": "bffa49d45ab377ab32956435c57c59786fec93d1fb7a252d941026fc9b9b2f26",
+          "exitSha256": "0c583804914b1dc949c6c8878e52aedeffb599060efa6d9d3d2b43b0118a7a08"
+        },
+        {
+          "key": "point-left",
+          "name": "向左指",
+          "description": "持续向左指",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/point-left-enter.bundle", "motion": "lady/point-left.bundle", "exit": "lady/point-left-exit.bundle" },
+          "id": "540c6191-47b1-5d44-ac1f-8ecc6b773f98",
+          "interactive": true,
+          "sha256": "909b2602c2fead1a6c8de75672aa74e95fdd8d5960408056c6e9cedd1a4cf3f7",
+          "enterSha256": "54aa01b14379e71d49e2b3f244a47e42fa049b09cdc1dcc5f6655d9affe69342",
+          "exitSha256": "5c4c1f527327e33321412179de484c5f0fd3c41db04134685bb0476d2dc3377c"
+        },
+        {
+          "key": "point-right",
+          "name": "向右指",
+          "description": "持续向右指",
+          "playback": { "layer": "body", "kind": "loop", "enter": "lady/point-right-enter.bundle", "motion": "lady/point-right.bundle", "exit": "lady/point-right-exit.bundle" },
+          "id": "a55e5aaa-6ea2-597d-aeef-9c70b0790ffe",
+          "interactive": true,
+          "sha256": "84722c7cf33ceb20ee435e22f305c7dc1b5ecc1e8423ed6605dd1f6e7fc07fc8",
+          "enterSha256": "df8e81a137a9c0249b66332c3e1d9a6ff0e65f8ac25d327bf5d193c650df7c5b",
+          "exitSha256": "a05946de38ab4871a31472578525d772819bf0efda87a8c2878638a843f235a0"
         }
       ]
     }
